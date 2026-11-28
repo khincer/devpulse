@@ -1,0 +1,38 @@
+[package]
+name = "devpulse-desktop"
+edition.workspace = true
+version.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[[bin]]
+name = "devpulse-desktop"
+path = "src/main.rs"
+test = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+devpulse-core = { path = "../crates/devpulse-core", features = ["specta"] }
+devpulse-adapters = { path = "../crates/devpulse-adapters" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive", "uuid"] }
+specta-typescript = "=0.0.15"
+serde.workspace = true
+tokio = { workspace = true, features = ["time", "sync"] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
+uuid.workspace = true
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tempfile = "3"

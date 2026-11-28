@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Permit the main local window to invoke the Devpulse project API and subscribe to events.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-list-projects",
+    "allow-register-project",
+    "allow-set-project-trust",
+    "allow-capture-snapshot",
+    "allow-list-snapshots",
+    "allow-compare-snapshots",
+    "allow-list-toolchain",
+    "allow-inspect-environment",
+    "allow-refresh-all"
+  ]
+}

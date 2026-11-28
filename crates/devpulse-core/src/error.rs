@@ -1,0 +1,26 @@
+use serde::Serialize;
+use thiserror::Error;
+
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreError {
+    #[error("Select an existing project folder.")]
+    InvalidProjectFolder,
+    #[error("This folder is already registered.")]
+    AlreadyRegistered,
+    #[error("Project not found.")]
+    ProjectNotFound,
+    #[error("Trust the project folder before running Git.")]
+    NotTrusted,
+    #[error("Git is not installed or was not found on PATH.")]
+    CliNotFound,
+    #[error("The project folder is not a Git worktree root.")]
+    NotGitRoot,
+    #[error("Git status failed.")]
+    CliExecutionFailed,
+    #[error("Git status timed out.")]
+    CliTimeout,
+    #[error("The local project database operation failed.")]
+    Storage,
+}

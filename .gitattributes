@@ -1,0 +1,2 @@
+# SQLx validates applied migrations against their exact source bytes.
+crates/devpulse-adapters/migrations/*.sql -text whitespace=-blank-at-eof,cr-at-eol

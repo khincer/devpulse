@@ -1,0 +1,135 @@
+﻿import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Project } from "./desktop";
+import { desktop } from "./desktop";
+import { ProjectEnvironment, Toolchain } from "./Inspection";
+import { ProjectOverview, projectsKey, snapshotsKey } from "./ProjectOverview";
+import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+
+const views = [
+  { id: "overview", title: "Overview", icon: "snapshot" },
+  { id: "environment", title: "Environment", icon: "environment" },
+  { id: "toolchain", title: "Toolchain", icon: "toolchain" },
+] as const;
+type View = typeof views[number]["id"];
+
+export function App() {
+  const client = useQueryClient();
+  const [view, setView] = useState<View>("overview");
+  const [selectedId, setSelectedId] = useState("");
+  const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
+  const registration = useMutation({
+    mutationFn: desktop.registerProject,
+    onSuccess: (project) => {
+      if (!project) return;
+      client.setQueryData<Project[]>(projectsKey, (items) => [
+        ...(items ?? []).filter((item) => item.id !== project.id),
+        project,
+      ]);
+      setSelectedId(project.id);
+      setView("overview");
+      void client.invalidateQueries({ queryKey: projectsKey });
+    },
+  });
+  const projectList = projects.data ?? [];
+  const selected = projectList.find((project) => project.id === selectedId) ?? projectList[0];
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let stopped = false;
+    void desktop.onSnapshotCaptured((projectId) => {
+      if (stopped) return;
+      const filter = { queryKey: snapshotsKey(projectId), exact: true };
+      // Invalidation alone can reuse an initial read started before the capture.
+      void client.cancelQueries(filter).then(() => {
+        if (!stopped) return client.invalidateQueries(filter);
+      });
+    }).then((unlisten) => {
+      if (stopped) unlisten();
+      else dispose = unlisten;
+    }, () => undefined);
+    return () => {
+      stopped = true;
+      dispose?.();
+    };
+  }, [client]);
+
+  return (
+    <>
+      <a className="skip-link" href="#workspace">Skip to workspace</a>
+      <header className="app-bar">
+        <div className="brand">
+          <span className="brand-mark"><Icon name="pulse" size={22} /></span>
+          <span>Devpulse</span>
+        </div>
+        <span className="app-caption">Local developer workspace</span>
+        <span className="mode-label">Local only</span>
+      </header>
+      <div className="shell">
+        <aside className="rail" aria-label="Workspace sidebar">
+          <nav className="views" aria-label="Workspace sections">
+            <p className="eyebrow">Workspace</p>
+            {views.map((item) => (
+              <button type="button" className="rail-action"
+                aria-current={view === item.id ? "page" : undefined}
+                key={item.id} onClick={() => setView(item.id)}>
+                <Icon name={item.icon} size={18} />{item.title}
+              </button>
+            ))}
+          </nav>
+          <nav className="project-nav" aria-label="Local projects">
+            <div className="rail-title">
+              <p className="eyebrow">Projects ({projectList.length})</p>
+              <button className="add-icon" type="button" title="Add project" aria-label="Add project"
+                disabled={registration.isPending} onClick={() => registration.mutate()}>
+                <Icon name="add" size={19} />
+              </button>
+            </div>
+            {projectList.length ? (
+              <ul>{projectList.map((project) => (
+                <li key={project.id}>
+                  <button type="button" className="rail-action project-link"
+                    aria-current={project.id === selected?.id ? "true" : undefined}
+                    onClick={() => { setSelectedId(project.id); if (view === "toolchain") setView("overview"); }}
+                    title={displayPath(project.root_path)}>
+                    <Icon name="folder" size={17} />
+                    <span>{project.name}</span>
+                    {!project.trusted ? <Icon name="lock" size={14} /> : null}
+                  </button>
+                </li>
+              ))}</ul>
+            ) : <p className="rail-empty">{projects.isPending ? "Loading projects…" : "No folders registered."}</p>}
+          </nav>
+        </aside>
+        <main id="workspace" className="workspace" tabIndex={-1}>
+          <div className="workspace-content">
+            <ErrorNotice error={registration.error} />
+            {view === "toolchain" ? <Toolchain /> : projects.isPending ? (
+              <p className="section-note" role="status">Loading projects…</p>
+            ) : projects.isError ? (
+              <>
+                <h1>Project registry</h1>
+                <ErrorNotice error={projects.error} />
+                <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
+              </>
+            ) : selected ? view === "environment" ? (
+              <ProjectEnvironment project={selected} key={selected.id} />
+            ) : <ProjectOverview project={selected} key={selected.id} /> : (
+              <section className="panel welcome" aria-labelledby="welcome-heading">
+                <div className="welcome-icon"><Icon name="folder" size={28} /></div>
+                <p className="eyebrow">{view === "environment" ? "Environment" : "Projects"}</p>
+                <h1 id="welcome-heading">Register a project folder</h1>
+                <p>Choose a local folder to track Git status and inspect environment keys. Registering it does not run Git.</p>
+                <button type="button" className="button primary" disabled={registration.isPending}
+                  onClick={() => registration.mutate()}>
+                  <Icon name="add" size={19} />{registration.isPending ? "Opening folder picker…" : "Choose project folder"}
+                </button>
+                <SignalTrack history={[]} />
+              </section>
+            )}
+          </div>
+        </main>
+      </div>
+    </>
+  );
+}
