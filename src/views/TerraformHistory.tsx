@@ -1,7 +1,7 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { desktop } from "./desktop";
-import type { Project, TerraformRun } from "./desktop";
-import { ErrorNotice, Icon } from "./ui";
+import { desktop } from "../desktop";
+import type { Project, TerraformRun } from "../desktop";
+import { ErrorNotice, Icon } from "../ui";
 
 const outcomes = {
   no_changes: { label: "No changes", detail: "Terraform did not propose any changes.", warning: false },

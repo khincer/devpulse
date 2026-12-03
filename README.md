@@ -81,11 +81,9 @@ devpulse/
 │   └── devpulse-adapters/    # Git, local inspection, and SQLx SQLite implementations
 │       └── migrations/      # Database schema and versioned changes
 ├── src/                    # React desktop workbench
-│   ├── ProjectOverview.tsx  # Git status, snapshot history, and comparisons
-│   ├── DeploymentTimeline.tsx # Provider history, filters, and record details
-│   ├── MonitorHistory.tsx    # Saved HTTP and process check results
-│   ├── TerraformHistory.tsx  # Terraform preview summaries
-│   ├── Inspection.tsx       # CLI inventory and masked environment summaries
+│   ├── App.tsx              # Workspace shell and navigation
+│   ├── views/               # One screen per file, with screen-specific tests
+│   ├── desktop.ts           # Shared desktop API
 │   └── bindings.ts          # Generated TypeScript commands and events
 ├── src-tauri/               # Tauri host and desktop configuration
 │   ├── src/                 # IPC commands, tray, single instance, and refresh driver

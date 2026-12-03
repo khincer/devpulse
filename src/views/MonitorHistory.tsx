@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { desktop } from "./desktop";
-import type { MonitorRecord, Project } from "./desktop";
-import { ErrorNotice, Icon } from "./ui";
+import { desktop } from "../desktop";
+import type { MonitorRecord, Project } from "../desktop";
+import { ErrorNotice, Icon } from "../ui";
 
 const PAGE_SIZE = 20;
 const kinds = { http: "HTTP", process: "Process" } satisfies Record<MonitorRecord["kind"], string>;

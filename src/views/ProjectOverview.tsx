@@ -1,8 +1,8 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { GitStatusReport, Project, SnapshotDiff } from "./desktop";
-import { desktop } from "./desktop";
-import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+import type { GitStatusReport, Project, SnapshotDiff } from "../desktop";
+import { desktop } from "../desktop";
+import { displayPath, ErrorNotice, Icon, SignalTrack } from "../ui";
 
 export const projectsKey = ["projects"] as const;
 export const snapshotsKey = (projectId: string) => ["snapshots", projectId] as const;

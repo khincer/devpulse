@@ -2,12 +2,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
-import { DeploymentTimeline } from "./DeploymentTimeline";
-import { ProjectEnvironment, Toolchain } from "./Inspection";
-import { MonitorHistory } from "./MonitorHistory";
-import { ProjectOverview, projectsKey, snapshotsKey } from "./ProjectOverview";
-import { TerraformHistory } from "./TerraformHistory";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+import { DeploymentTimeline } from "./views/DeploymentTimeline";
+import { EnvironmentView } from "./views/EnvironmentView";
+import { MonitorHistory } from "./views/MonitorHistory";
+import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
+import { TerraformHistory } from "./views/TerraformHistory";
+import { ToolchainView } from "./views/ToolchainView";
 
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
@@ -110,7 +111,7 @@ export function App() {
         <main id="workspace" className="workspace" tabIndex={-1}>
           <div className="workspace-content">
             <ErrorNotice error={registration.error} />
-            {view === "toolchain" ? <Toolchain /> : projects.isPending ? (
+            {view === "toolchain" ? <ToolchainView /> : projects.isPending ? (
               <p className="section-note" role="status">Loading projects…</p>
             ) : projects.isError ? (
               <>
@@ -119,7 +120,7 @@ export function App() {
                 <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
               </>
             ) : selected ? view === "environment" ? (
-              <ProjectEnvironment project={selected} key={selected.id} />
+              <EnvironmentView project={selected} key={selected.id} />
             ) : view === "deployments" ? (
               <DeploymentTimeline project={selected} key={selected.id} />
             ) : view === "monitoring" ? (

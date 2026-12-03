@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { desktop } from "./desktop";
-import type { DeploymentRecord, DeployProvider, Project, ProviderError, ProviderOutcome } from "./desktop";
-import { ErrorNotice, Icon } from "./ui";
+import { desktop } from "../desktop";
+import type { DeploymentRecord, DeployProvider, Project, ProviderError, ProviderOutcome } from "../desktop";
+import { ErrorNotice, Icon } from "../ui";
 
 const providers: Record<DeployProvider, string> = {
   gh: "GitHub",

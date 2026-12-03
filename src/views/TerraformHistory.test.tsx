@@ -2,11 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { App } from "./App";
-import { desktop } from "./desktop";
-import type { Project, TerraformRun } from "./desktop";
+import { App } from "../App";
+import { desktop } from "../desktop";
+import type { Project, TerraformRun } from "../desktop";
 
-vi.mock("./desktop", () => ({
+vi.mock("../desktop", () => ({
   desktop: {
     listProjects: vi.fn(),
     listSnapshots: vi.fn(),
