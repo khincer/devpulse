@@ -4,7 +4,9 @@ use std::{
     time::Duration,
 };
 
-use devpulse_adapters::{GitInspector, LocalProjectRoot, SqliteProjectRepository};
+use devpulse_adapters::{
+    GitInspector, LocalMonitorProbe, LocalProjectRoot, SqliteProjectRepository,
+};
 use devpulse_core::{CoreError, Project, ProjectService, ProjectSnapshot, Scheduler};
 use serde::Serialize;
 use specta::Type;
@@ -22,10 +24,12 @@ pub(crate) type DesktopProjectService =
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const CAPTURE_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const MONITOR_INTERVAL: Duration = Duration::from_secs(60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
     pub dialogs: Mutex<()>,
+    pub terraform_preview: Mutex<()>,
     refresh: Mutex<()>,
     _logs: WorkerGuard,
 }
@@ -50,6 +54,7 @@ impl AppState {
         Ok(Self {
             projects,
             dialogs: Mutex::new(()),
+            terraform_preview: Mutex::new(()),
             refresh: Mutex::new(()),
             _logs: guard,
         })
@@ -98,10 +103,30 @@ impl AppState {
         }
         Ok(captured)
     }
+
+    pub(crate) async fn check_monitors(
+        &self,
+        app: &AppHandle,
+        project_id: Uuid,
+    ) -> Result<u32, CoreError> {
+        let checked = self
+            .projects
+            .check_monitors(project_id, &LocalMonitorProbe)
+            .await?;
+        if checked > 0 && (MonitorsChecked { project_id }).emit(app).is_err() {
+            tracing::warn!(%project_id, "Monitor observations persisted but window notification failed");
+        }
+        Ok(checked)
+    }
 }
 
 #[derive(Clone, Serialize, Type, Event)]
 pub(crate) struct SnapshotCaptured {
+    project_id: Uuid,
+}
+
+#[derive(Clone, Serialize, Type, Event)]
+pub(crate) struct MonitorsChecked {
     project_id: Uuid,
 }
 
@@ -123,6 +148,17 @@ pub(crate) fn data_directory(app: &AppHandle) -> Result<PathBuf, Box<dyn std::er
 }
 
 pub(crate) fn start_scheduler(app: AppHandle) {
+    start_periodic(app.clone(), ScheduledCheck::Snapshot, CAPTURE_INTERVAL);
+    start_periodic(app, ScheduledCheck::Monitoring, MONITOR_INTERVAL);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ScheduledCheck {
+    Snapshot,
+    Monitoring,
+}
+
+fn start_periodic(app: AppHandle, check: ScheduledCheck, cadence: Duration) {
     tauri::async_runtime::spawn(async move {
         let mut scheduler = Scheduler::default();
         let mut timer = interval(SCAN_INTERVAL);
@@ -141,15 +177,20 @@ pub(crate) fn start_scheduler(app: AppHandle) {
                 projects
                     .into_iter()
                     .filter(|project| project.trusted)
-                    .map(|project| (project.id, CAPTURE_INTERVAL)),
+                    .map(|project| (project.id, cadence)),
             );
             for task in scheduler.due_tasks() {
                 let project_id = task.target_id();
-                let result = state.capture(&app, project_id).await;
+                let result = match check {
+                    ScheduledCheck::Snapshot => state.capture(&app, project_id).await.map(|_| ()),
+                    ScheduledCheck::Monitoring => {
+                        state.check_monitors(&app, project_id).await.map(|_| ())
+                    }
+                };
                 if let Err(error) = &result
                     && *error != CoreError::NotTrusted
                 {
-                    tracing::warn!(%project_id, %error, "Scheduled capture failed");
+                    tracing::warn!(%project_id, ?check, %error, "Scheduled check failed");
                 }
                 scheduler.finish(task, result.is_ok());
             }

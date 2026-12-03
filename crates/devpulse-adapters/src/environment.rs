@@ -86,7 +86,7 @@ fn inspect_files(root: &Path) -> Result<Vec<EnvFileSummary>, CoreError> {
 }
 
 #[cfg(windows)]
-fn open_local_file(path: &Path) -> Option<fs::File> {
+pub(crate) fn open_local_file(path: &Path) -> Option<fs::File> {
     use std::ffi::OsString;
     use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
 
@@ -124,7 +124,7 @@ fn open_local_file(path: &Path) -> Option<fs::File> {
 }
 
 #[cfg(unix)]
-fn open_local_file(path: &Path) -> Option<fs::File> {
+pub(crate) fn open_local_file(path: &Path) -> Option<fs::File> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     let file = fs::OpenOptions::new()

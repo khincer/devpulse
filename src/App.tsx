@@ -2,12 +2,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
+import { DeploymentTimeline } from "./DeploymentTimeline";
 import { ProjectEnvironment, Toolchain } from "./Inspection";
+import { MonitorHistory } from "./MonitorHistory";
 import { ProjectOverview, projectsKey, snapshotsKey } from "./ProjectOverview";
+import { TerraformHistory } from "./TerraformHistory";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
 
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
+  { id: "deployments", title: "Deployments", icon: "deployment" },
+  { id: "monitoring", title: "Monitoring", icon: "pulse" },
+  { id: "terraform", title: "Terraform", icon: "toolchain" },
   { id: "environment", title: "Environment", icon: "environment" },
   { id: "toolchain", title: "Toolchain", icon: "toolchain" },
 ] as const;
@@ -63,7 +69,7 @@ export function App() {
           <span>Devpulse</span>
         </div>
         <span className="app-caption">Local developer workspace</span>
-        <span className="mode-label">Local only</span>
+        <span className="mode-label">Local storage</span>
       </header>
       <div className="shell">
         <aside className="rail" aria-label="Workspace sidebar">
@@ -114,12 +120,22 @@ export function App() {
               </>
             ) : selected ? view === "environment" ? (
               <ProjectEnvironment project={selected} key={selected.id} />
+            ) : view === "deployments" ? (
+              <DeploymentTimeline project={selected} key={selected.id} />
+            ) : view === "monitoring" ? (
+              <MonitorHistory project={selected} key={selected.id} />
+            ) : view === "terraform" ? (
+              <TerraformHistory project={selected} key={selected.id} />
             ) : <ProjectOverview project={selected} key={selected.id} /> : (
               <section className="panel welcome" aria-labelledby="welcome-heading">
                 <div className="welcome-icon"><Icon name="folder" size={28} /></div>
-                <p className="eyebrow">{view === "environment" ? "Environment" : "Projects"}</p>
+                <p className="eyebrow">{view === "overview" ? "Projects" : views.find((item) => item.id === view)?.title}</p>
                 <h1 id="welcome-heading">Register a project folder</h1>
-                <p>Choose a local folder to track Git status and inspect environment keys. Registering it does not run Git.</p>
+                <p>{view === "deployments"
+                  ? "Choose a local project folder before importing its deployment history."
+                  : view === "monitoring" ? "Choose a local project folder to view its HTTP and process checks."
+                  : view === "terraform" ? "Choose a local project folder to preview Terraform changes."
+                  : "Choose a local folder to track Git status and inspect environment keys. Registering it does not run Git."}</p>
                 <button type="button" className="button primary" disabled={registration.isPending}
                   onClick={() => registration.mutate()}>
                   <Icon name="add" size={19} />{registration.isPending ? "Opening folder picker…" : "Choose project folder"}

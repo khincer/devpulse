@@ -1,4 +1,4 @@
-type SymbolName = "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock";
+type SymbolName = "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment";
 
 const paths: Record<SymbolName, React.ReactNode> = {
   pulse: <path d="M2 12h5l2.5-6 4 12 2.5-6H22" />,
@@ -11,6 +11,7 @@ const paths: Record<SymbolName, React.ReactNode> = {
   lock: <><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2" /></>,
   branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10m12-10c0 5-3 5-6 5H6" /></>,
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
+  deployment: <><path d="M6 7v10m5-12h9m-9 7h9m-9 7h9" /><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /></>,
 };
 
 export function Icon({ name, size = 18 }: { name: SymbolName; size?: number }) {

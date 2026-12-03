@@ -11,7 +11,7 @@ pub enum CoreError {
     AlreadyRegistered,
     #[error("Project not found.")]
     ProjectNotFound,
-    #[error("Trust the project folder before running Git.")]
+    #[error("Trust the project folder before running local tools.")]
     NotTrusted,
     #[error("Git is not installed or was not found on PATH.")]
     CliNotFound,
@@ -21,6 +21,10 @@ pub enum CoreError {
     CliExecutionFailed,
     #[error("Git status timed out.")]
     CliTimeout,
+    #[error("The project monitor configuration is invalid.")]
+    InvalidMonitorConfig,
+    #[error("A Terraform preview is already in progress.")]
+    TerraformBusy,
     #[error("The local project database operation failed.")]
     Storage,
 }

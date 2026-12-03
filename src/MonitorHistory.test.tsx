@@ -1,0 +1,157 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import { desktop } from "./desktop";
+import type { MonitorRecord, Project } from "./desktop";
+
+vi.mock("./desktop", () => ({
+  desktop: {
+    listProjects: vi.fn(),
+    listSnapshots: vi.fn(),
+    onSnapshotCaptured: vi.fn(),
+    listMonitorHistory: vi.fn(),
+    checkMonitors: vi.fn(),
+    onMonitorsChecked: vi.fn(),
+  },
+}));
+
+const project: Project = {
+  id: "project",
+  name: "example-repo",
+  root_path: "C:\\projects\\example-repo",
+  trusted: true,
+};
+const healthy: MonitorRecord = {
+  name: "Local API",
+  kind: "http",
+  status: "healthy",
+  checked_at: "2026-11-27T12:00:00Z",
+  http_status: 200,
+  latency_ms: 5,
+};
+const unhealthy: MonitorRecord = {
+  ...healthy,
+  status: "unhealthy",
+  checked_at: "2026-11-27T12:01:00Z",
+  http_status: 503,
+};
+const processCheck: MonitorRecord = {
+  name: "Worker",
+  kind: "process",
+  status: "unavailable",
+  checked_at: "2026-11-27T12:01:00Z",
+  http_status: null,
+  latency_ms: null,
+};
+
+async function launch() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000 } } });
+  render(
+    <QueryClientProvider client={client}>
+      <App />
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Monitoring" }));
+  return user;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(desktop.listProjects).mockResolvedValue([project]);
+  vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
+  vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
+  vi.mocked(desktop.listMonitorHistory).mockResolvedValue([]);
+  vi.mocked(desktop.onMonitorsChecked).mockResolvedValue(vi.fn());
+});
+
+afterEach(cleanup);
+
+describe("project monitoring", () => {
+  it("keeps both HTTP and process results visible without allowing checks for an untrusted folder", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: false }]);
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([unhealthy, processCheck, healthy]);
+    await launch();
+
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(within(latest).getAllByText("Local API")).toHaveLength(1);
+    expect(within(latest).getByText("HTTP 503")).toBeTruthy();
+    expect(within(latest).getByText("5 ms")).toBeTruthy();
+    expect(within(latest).getByText("Unavailable")).toBeTruthy();
+    expect(within(latest).queryByText("HTTP 200")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Check history" })).getByText("HTTP 200")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("reads saved results after a manual check even if the desktop event does not arrive", async () => {
+    vi.mocked(desktop.checkMonitors).mockImplementation(async () => {
+      vi.mocked(desktop.listMonitorHistory).mockResolvedValue([healthy]);
+      return 1;
+    });
+    const user = await launch();
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    expect(desktop.checkMonitors).toHaveBeenCalledWith(project.id);
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(latest).findByText("HTTP 200")).toBeTruthy();
+    expect(screen.getByText("1 check recorded.")).toBeTruthy();
+  });
+
+  it("describes process presence without claiming application health", async () => {
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([
+      { ...processCheck, status: "healthy" },
+      { ...processCheck, name: "Background service", status: "unhealthy" },
+    ]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(latest).findByText("Running")).toBeTruthy();
+    expect(within(latest).getByText("Not running")).toBeTruthy();
+  });
+
+  it("explains the project config location after a check finds no monitors", async () => {
+    vi.mocked(desktop.checkMonitors).mockResolvedValue(0);
+    const user = await launch();
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByText("No checks configured.")).toBeTruthy();
+    expect(screen.getByText(".devpulse/monitors.json")).toBeTruthy();
+  });
+
+  it("keeps saved history readable when a manual check fails", async () => {
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([healthy]);
+    vi.mocked(desktop.checkMonitors).mockRejectedValue(new Error("Monitor configuration is invalid."));
+    const user = await launch();
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("invalid");
+    const history = screen.getByRole("region", { name: "Check history" });
+    expect(within(history).getByText("HTTP 200")).toBeTruthy();
+  });
+
+  it("replaces an in-flight history read only for events from the selected project", async () => {
+    let finishStale: (results: MonitorRecord[]) => void = () => undefined;
+    const stale = new Promise<MonitorRecord[]>((resolve) => { finishStale = resolve; });
+    vi.mocked(desktop.listMonitorHistory).mockReturnValueOnce(stale).mockResolvedValue([healthy]);
+    await launch();
+    await waitFor(() => expect(desktop.listMonitorHistory).toHaveBeenCalledTimes(1));
+    const notify = vi.mocked(desktop.onMonitorsChecked).mock.calls[0][0];
+    await act(async () => notify("another-project"));
+    expect(desktop.listMonitorHistory).toHaveBeenCalledTimes(1);
+    await act(async () => notify(project.id));
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(latest).findByText("HTTP 200")).toBeTruthy();
+    await act(async () => finishStale([]));
+    expect(within(latest).getByText("HTTP 200")).toBeTruthy();
+  });
+
+  it("reads scheduled results saved while Monitoring was closed", async () => {
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([healthy]);
+    const user = await launch();
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(latest).findByText("HTTP 200")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Overview" }));
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([unhealthy, healthy]);
+    await user.click(screen.getByRole("button", { name: "Monitoring" }));
+    const reopened = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(reopened).findByText("HTTP 503")).toBeTruthy();
+  });
+});

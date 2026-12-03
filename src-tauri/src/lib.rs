@@ -25,8 +25,17 @@ fn api() -> Builder<Wry> {
             list_toolchain,
             inspect_environment,
             refresh_all,
+            list_deployments,
+            refresh_deployments,
+            list_monitor_history,
+            check_monitors,
+            list_terraform_runs,
+            preview_terraform,
         ])
-        .events(collect_events![runtime::SnapshotCaptured])
+        .events(collect_events![
+            runtime::SnapshotCaptured,
+            runtime::MonitorsChecked
+        ])
 }
 
 fn bindings_path() -> PathBuf {

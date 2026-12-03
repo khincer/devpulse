@@ -822,12 +822,14 @@ dependencies = [
 
 [[package]]
 name = "devpulse-adapters"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
  "devpulse-core",
+ "futures-util",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "specta",
@@ -841,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "devpulse-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -855,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "devpulse-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "devpulse-adapters",
  "devpulse-core",

@@ -14,6 +14,12 @@
     "allow-compare-snapshots",
     "allow-list-toolchain",
     "allow-inspect-environment",
-    "allow-refresh-all"
+    "allow-refresh-all",
+    "allow-list-deployments",
+    "allow-refresh-deployments",
+    "allow-list-monitor-history",
+    "allow-check-monitors",
+    "allow-list-terraform-runs",
+    "allow-preview-terraform"
   ]
 }

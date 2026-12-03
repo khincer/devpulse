@@ -1,5 +1,9 @@
+use devpulse_adapters::{CliDeploymentProvider, LocalTerraformPlanner};
 use devpulse_adapters::{CliToolStatus, ProjectEnvReport, inspect_project_env, inspect_toolchain};
-use devpulse_core::{CoreError, Project, ProjectSnapshot, SnapshotDiff};
+use devpulse_core::{
+    CoreError, DeployProvider, DeploymentRecord, MonitorRecord, Project, ProjectSnapshot,
+    ProviderOutcome, SnapshotDiff, TerraformRun,
+};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::oneshot;
@@ -61,7 +65,7 @@ pub(crate) async fn set_project_trust(
     let (respond, confirmation) = oneshot::channel();
     app.dialog()
         .message(format!(
-            "Allow Devpulse to run project tools in this folder? Review the folder and its contents first.\n\n{}",
+            "Allow Devpulse to run project tools and configured local health checks for this folder? Review its contents first.\n\n{}",
             project.root_path.display()
         ))
         .title("Trust this project folder")
@@ -137,4 +141,102 @@ pub(crate) async fn refresh_all(
     state: State<'_, AppState>,
 ) -> Result<u32, CoreError> {
     state.refresh_all(&app).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn list_deployments(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Vec<DeploymentRecord>, CoreError> {
+    state.projects.list_deployments(project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn refresh_deployments(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    provider: Option<DeployProvider>,
+) -> Result<Vec<ProviderOutcome>, CoreError> {
+    let providers = provider
+        .as_ref()
+        .map_or(DeployProvider::ALL.as_slice(), std::slice::from_ref);
+    state
+        .projects
+        .refresh_deployments(project_id, providers, &CliDeploymentProvider::discover())
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn list_monitor_history(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Vec<MonitorRecord>, CoreError> {
+    state.projects.list_monitor_history(project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn check_monitors(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<u32, CoreError> {
+    state.check_monitors(&app, project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn list_terraform_runs(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Vec<TerraformRun>, CoreError> {
+    state.projects.list_terraform_runs(project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn preview_terraform(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Option<TerraformRun>, CoreError> {
+    let _preview = state
+        .terraform_preview
+        .try_lock()
+        .map_err(|_| CoreError::TerraformBusy)?;
+    let project = state.project(project_id).await?;
+    if !project.trusted {
+        return Err(CoreError::NotTrusted);
+    }
+    let approved = {
+        let _dialog = state.dialogs.lock().await;
+        let (respond, confirmation) = oneshot::channel();
+        app.dialog()
+            .message(format!(
+                "Run Terraform plan in this folder and its selected workspace? Planning can run provider and data source code, contact configured services, and acquire a state lock. Devpulse will not apply the plan.\n\n{}",
+                project.root_path.display()
+            ))
+            .title("Preview Terraform changes")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Run preview".to_owned(),
+                "Cancel".to_owned(),
+            ))
+            .show(move |approved| {
+                let _ = respond.send(approved);
+            });
+        confirmation.await.unwrap_or(false)
+    };
+    if !approved {
+        return Ok(None);
+    }
+
+    state
+        .projects
+        .preview_terraform(project_id, &LocalTerraformPlanner)
+        .await
+        .map(Some)
 }

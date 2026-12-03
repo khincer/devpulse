@@ -15,6 +15,63 @@ From the window, choose **Add folder** to register a Git worktree. Registration 
 
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
+## Deployment history
+
+Open **Deployments** for a project to filter its saved history or inspect a record. **Refresh** makes read-only requests for a trusted project using the installed CLI and its existing sign-in. Refresh errors do not remove saved history. Devpulse does not deploy, sign in, or run a repo-defined command.
+
+| Provider | Project scope |
+| --- | --- |
+| GitHub | GitHub.com `origin`; Actions runs and GitHub deployments |
+| Vercel | Project linked through `.vercel/project.json`; Vercel CLI with the `api` command |
+| Railway | Linked project, environment, and service; Railway CLI |
+| AWS | The CloudFormation stacks and ECS services explicitly listed in `.devpulse/deployments.json` |
+
+Example AWS configuration; omit the resource list you do not use:
+
+```json
+{
+  "aws": {
+    "profile": "dev",
+    "region": "us-east-1",
+    "cloudformation_stacks": ["my-stack"],
+    "ecs_services": [{"cluster": "my-cluster", "service": "my-service"}]
+  }
+}
+```
+
+Use a profile with read-only access to the configured targets. Do not put tokens or keys in the project file.
+
+Refreshes fetch recent history, not a complete archive. For CloudFormation, Devpulse reads the 50 most recent events per stack and lists stack-level transitions only; a busy update can fill that window with resource-level events.
+
+## Local monitoring
+
+To opt in, add `.devpulse/monitors.json` to a trusted project:
+
+```json
+{
+  "checks": [
+    {"name": "Local web", "kind": "http", "url": "http://127.0.0.1:3000/health"},
+    {"name": "Local worker", "kind": "process", "executable": "worker.exe"}
+  ]
+}
+```
+
+Open **Monitoring** and choose **Check now** to test the configuration. Devpulse also checks trusted projects about once a minute while the desktop app runs, including when it is in the tray. Revoking trust prevents new checks; existing history remains visible.
+
+Configure at most eight checks with distinct names in a manifest no larger than 16 KiB. HTTP checks use GET over plain HTTP against a literal loopback address, such as `127.0.0.1` or `[::1]`. Use an endpoint meant for health checks. Devpulse does not use proxies, follow redirects, or send credentials, and treats only 2xx responses as healthy. A connection failure or two-second timeout is unavailable, not an HTTP response. Process checks match an ASCII Windows `.exe` basename case-insensitively across the local machine. A match does not prove that this project launched the process. Devpulse never starts or stops it.
+
+SQLite keeps the latest 500 observations per project: check name, type, status, time, and HTTP status and latency when available. Target URLs, executable names, response bodies, and process arguments are not recorded. Removing or editing a check does not erase its earlier results.
+
+## Terraform preview
+
+Install Terraform 1.1 or later, put its native executable on PATH, and initialize the project's Terraform root in your terminal. Register the root module from a local Windows drive. Select a workspace and supply required variables through the normal Terraform configuration before you open **Terraform → Preview changes**.
+
+Devpulse asks for confirmation every time. Planning can run provider and data source code, contact configured services, and acquire a state lock. Use only projects and providers you trust. HCP Terraform and the legacy `remote` execution backend are not supported in Devpulse.
+
+Devpulse uses the workspace selected on disk and ignores environment overrides for the workspace, data directory, CLI arguments, and diagnostic logging. It never runs init, applies changes, or saves a plan file. A preview is limited to one minute. If a preview times out, check whether the backend still holds a state lock before retrying.
+
+History keeps the latest 100 previews per project: timestamps, outcome, and resource change counts only. Devpulse does not store diagnostics or state. Use your terminal to inspect detailed errors or changes; Terraform output there can contain sensitive information.
+
 ## File tree
 
 ```text
@@ -25,13 +82,16 @@ devpulse/
 │       └── migrations/      # Database schema and versioned changes
 ├── src/                    # React desktop workbench
 │   ├── ProjectOverview.tsx  # Git status, snapshot history, and comparisons
+│   ├── DeploymentTimeline.tsx # Provider history, filters, and record details
+│   ├── MonitorHistory.tsx    # Saved HTTP and process check results
+│   ├── TerraformHistory.tsx  # Terraform preview summaries
 │   ├── Inspection.tsx       # CLI inventory and masked environment summaries
 │   └── bindings.ts          # Generated TypeScript commands and events
 ├── src-tauri/               # Tauri host and desktop configuration
 │   ├── src/                 # IPC commands, tray, single instance, and refresh driver
 │   └── capabilities/        # Webview permissions
 ├── .github/workflows/       # Windows build and test checks
-├── docs/superpowers/plans/  # Phase 1 scope and verification checklist
+├── docs/superpowers/plans/  # Phase scope and verification checklists
 ├── Cargo.toml               # Shared Rust workspace configuration
 └── package.json             # Frontend tools and commands
 ```
@@ -54,4 +114,15 @@ pnpm tauri build --debug --no-bundle
 
 The debug desktop build produces `target/debug/devpulse-desktop.exe`. Regenerate `src/bindings.ts` after changing Rust IPC with `cargo run -p devpulse-desktop -- --export-bindings`. A Rust test checks that the repository bindings match the native command definitions.
 
-See the [foundation plan](docs/superpowers/plans/2026-11-27-foundation.md) for the individual slices. Deployment history, HTTP and process monitoring, and Terraform operations are later phases.
+## Build the Windows installer
+
+From Windows x64 with the MSVC toolchain and the `x86_64-pc-windows-msvc` Rust target:
+
+```powershell
+pnpm install --frozen-lockfile
+node ./node_modules/@tauri-apps/cli/tauri.js build --ci --target x86_64-pc-windows-msvc --bundles nsis --no-sign -- --locked
+```
+
+The unsigned per-user setup executable goes to `target/x86_64-pc-windows-msvc/release/bundle/nsis/` unless you set `CARGO_TARGET_DIR`. If WebView2 is missing, the installer needs internet access to download its bootstrapper. Use a disposable Windows VM for installation and upgrade checks. See the [Phase 5 verification checklist](docs/superpowers/plans/2026-12-02-windows-installers.md).
+
+See the [foundation](docs/superpowers/plans/2026-11-27-foundation.md), [deployment history](docs/superpowers/plans/2026-11-28-deployment-history.md), [local monitoring](docs/superpowers/plans/2026-12-01-local-monitoring.md), and [Terraform preview](docs/superpowers/plans/2026-12-01-terraform-preview.md) plans.

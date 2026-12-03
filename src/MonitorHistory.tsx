@@ -1,0 +1,161 @@
+import { useEffect, useState } from "react";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { desktop } from "./desktop";
+import type { MonitorRecord, Project } from "./desktop";
+import { ErrorNotice, Icon } from "./ui";
+
+const PAGE_SIZE = 20;
+const kinds = { http: "HTTP", process: "Process" } satisfies Record<MonitorRecord["kind"], string>;
+const statuses = {
+  http: { healthy: "Healthy", unhealthy: "Unhealthy", unavailable: "Unavailable" },
+  process: { healthy: "Running", unhealthy: "Not running", unavailable: "Unavailable" },
+} satisfies Record<MonitorRecord["kind"], Record<MonitorRecord["status"], string>>;
+const checkedTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+const monitorHistoryKey = (projectId: string) => ["monitor-history", projectId] as const;
+
+function monitorKey(record: MonitorRecord) {
+  return `${record.kind}:${record.name}`;
+}
+
+function latestByMonitor(records: MonitorRecord[]) {
+  const latest = new Map<string, MonitorRecord>();
+  for (const record of records) {
+    const key = monitorKey(record);
+    if (!latest.has(key)) latest.set(key, record);
+  }
+  return [...latest.values()];
+}
+
+function MonitorRow({ record }: { record: MonitorRecord }) {
+  const date = new Date(record.checked_at);
+  return (
+    <li className="monitor-row">
+      <div className="monitor-name">
+        <strong>{record.name}</strong>
+        <span>{kinds[record.kind]}</span>
+      </div>
+      <div className="monitor-outcome">
+        <strong data-status={record.status}>{statuses[record.kind][record.status]}</strong>
+        {record.http_status !== null ? <span>HTTP {record.http_status}</span> : null}
+        {record.latency_ms !== null ? <span>{record.latency_ms} ms</span> : null}
+      </div>
+      {Number.isNaN(date.getTime()) ? <span>Time unavailable</span> :
+        <time dateTime={record.checked_at}>{checkedTime.format(date)}</time>}
+    </li>
+  );
+}
+
+export function MonitorHistory({ project }: { project: Project }) {
+  const client = useQueryClient();
+  const projectId = project.id;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const queryKey = monitorHistoryKey(projectId);
+  const mutationKey = ["check-monitors", projectId] as const;
+  const history = useQuery({
+    queryKey,
+    queryFn: () => desktop.listMonitorHistory(projectId),
+    refetchOnMount: "always",
+  });
+  const checking = useIsMutating({ mutationKey, exact: true }) > 0;
+  const check = useMutation({
+    mutationKey,
+    mutationFn: () => desktop.checkMonitors(projectId),
+    onSettled: async () => {
+      const filter = { queryKey, exact: true };
+      await client.cancelQueries(filter);
+      await client.invalidateQueries(filter);
+    },
+  });
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    let stopped = false;
+    const filter = { queryKey: monitorHistoryKey(projectId), exact: true };
+    void desktop.onMonitorsChecked((changedProjectId) => {
+      if (stopped || changedProjectId !== projectId) return;
+      void client.cancelQueries(filter).then(() => {
+        if (!stopped) return client.invalidateQueries(filter);
+      });
+    }).then((unlisten) => {
+      if (stopped) unlisten();
+      else dispose = unlisten;
+    }, () => undefined);
+    return () => {
+      stopped = true;
+      dispose?.();
+    };
+  }, [client, projectId]);
+
+  const records = history.data ?? [];
+  const latest = latestByMonitor(records);
+  const noChecks = check.isSuccess && check.data === 0;
+
+  return (
+    <>
+      <header className="page-heading">
+        <div className="heading-text">
+          <p className="eyebrow">{project.name}</p>
+          <h1>Monitoring</h1>
+          <p>Check local HTTP responses and see whether Windows processes are running.</p>
+        </div>
+        <button className="button primary" type="button" disabled={!project.trusted || checking}
+          onClick={() => check.mutate()}>
+          <Icon name="pulse" size={17} />
+          {checking ? "Checking…" : "Check now"}
+        </button>
+      </header>
+      {!project.trusted ? (
+        <p className="notice"><strong>Folder not trusted.</strong> Grant trust in Overview to run checks. Saved results remain available.</p>
+      ) : null}
+      <ErrorNotice error={check.error} />
+      {check.isSuccess ? (
+        <p className="save-status" role="status">
+          {noChecks ? "No checks configured." : `${check.data} ${check.data === 1 ? "check" : "checks"} recorded.`}
+        </p>
+      ) : null}
+      <section className="panel" aria-labelledby="monitor-latest">
+        <div className="panel-heading">
+          <div>
+            <h2 id="monitor-latest">Latest results</h2>
+            <p>Most recent saved result for each check.</p>
+          </div>
+        </div>
+        {history.isPending ? <p className="section-note" role="status">Loading saved checks…</p> : null}
+        {history.isError ? (
+          <div className="request-error">
+            <ErrorNotice error={history.error} />
+            <button className="button secondary" type="button" onClick={() => void history.refetch()}>Retry history</button>
+          </div>
+        ) : null}
+        {latest.length > 0 ? (
+          <ul className="monitor-list">
+            {latest.map((record) => <MonitorRow key={monitorKey(record)} record={record} />)}
+          </ul>
+        ) : history.isSuccess ? <p className="section-note">No saved checks yet.</p> : null}
+        {project.trusted && (noChecks || (history.isSuccess && !latest.length)) ? (
+          <p className="monitor-config">Add checks to <code>.devpulse/monitors.json</code> in the project folder.</p>
+        ) : null}
+      </section>
+      {records.length > 0 ? (
+        <section className="panel" aria-labelledby="monitor-history">
+          <div className="panel-heading">
+            <h2 id="monitor-history">Check history</h2>
+            <span className="snapshot-state">{Math.min(visibleCount, records.length)} of {records.length} results</span>
+          </div>
+          <ol className="monitor-list">
+            {records.slice(0, visibleCount).map((record, index) => (
+              <MonitorRow key={`${monitorKey(record)}:${record.checked_at}:${index}`} record={record} />
+            ))}
+          </ol>
+          {records.length > visibleCount ? (
+            <div className="monitor-pagination">
+              <button className="button secondary" type="button" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
+                Show older checks
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+    </>
+  );
+}

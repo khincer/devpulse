@@ -82,7 +82,7 @@ async fn dotenv_scan_skips_oversized_files() {
 }
 
 #[tokio::test]
-async fn phase_one_migration_reserves_schema_without_storing_secret_values() {
+async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("devpulse.db");
     let _repository = SqliteProjectRepository::open(&database).await.unwrap();
@@ -93,6 +93,7 @@ async fn phase_one_migration_reserves_schema_without_storing_secret_values() {
         "deployments",
         "monitor_samples",
         "monitor_targets",
+        "project_monitor_history",
         "project_snapshots",
         "projects",
         "secret_keys",

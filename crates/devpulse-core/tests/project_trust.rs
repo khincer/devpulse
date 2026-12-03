@@ -1,17 +1,21 @@
 use std::{
     collections::HashMap,
+    future::Future,
     path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    task::Poll,
 };
 
 use async_trait::async_trait;
 use devpulse_core::{
     CoreError, GitStatusReport, Project, ProjectRepository, ProjectRootResolver, ProjectService,
-    ProjectSnapshot, VcsInspector,
+    ProjectSnapshot, TerraformOutcome, TerraformPlanner, TerraformPreview, TerraformRepository,
+    TerraformRun, VcsInspector,
 };
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -59,6 +63,35 @@ impl ProjectRepository for Store {
             .filter(|s| s.project_id == id)
             .cloned()
             .collect())
+    }
+}
+
+#[async_trait]
+impl TerraformRepository for Store {
+    async fn list_terraform_runs(&self, _: Uuid) -> Result<Vec<TerraformRun>, CoreError> {
+        unreachable!("This test does not read Terraform history")
+    }
+
+    async fn append_terraform_run(&self, _: Uuid, _: &TerraformRun) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct PausedPlanner {
+    entered: Notify,
+    release: Notify,
+}
+
+#[async_trait]
+impl TerraformPlanner for PausedPlanner {
+    async fn preview(&self, _: &Project) -> TerraformPreview {
+        self.entered.notify_one();
+        self.release.notified().await;
+        TerraformPreview {
+            outcome: TerraformOutcome::Failed,
+            counts: None,
+        }
     }
 }
 
@@ -128,4 +161,33 @@ async fn registering_and_revoking_a_project_deny_git_inspection() {
         service.list_snapshots(project.id).await.unwrap(),
         vec![snapshot]
     );
+}
+
+#[tokio::test]
+async fn a_revocation_queued_behind_a_preview_still_precedes_later_git_launches() {
+    let git = Inspector::default();
+    let service = ProjectService::new(Store::default(), &git, Root);
+    let project = service
+        .register_project(Path::new("project"))
+        .await
+        .unwrap();
+    service.set_project_trust(project.id, true).await.unwrap();
+    let planner = PausedPlanner::default();
+
+    let (run, ()) = tokio::join!(service.preview_terraform(project.id, &planner), async {
+        planner.entered.notified().await;
+        let mut revoke = std::pin::pin!(service.set_project_trust(project.id, false));
+        let mut capture = std::pin::pin!(service.capture_snapshot(project.id));
+        std::future::poll_fn(|context| {
+            assert!(revoke.as_mut().poll(context).is_pending());
+            assert!(capture.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        planner.release.notify_one();
+        assert!(!revoke.await.unwrap().trusted);
+        assert_eq!(capture.await, Err(CoreError::NotTrusted));
+    });
+    assert!(run.is_ok());
+    assert_eq!(git.0.load(Ordering::Relaxed), 0);
 }

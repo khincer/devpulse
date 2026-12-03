@@ -10,6 +10,12 @@ fn main() {
             "list_toolchain",
             "inspect_environment",
             "refresh_all",
+            "list_deployments",
+            "refresh_deployments",
+            "list_monitor_history",
+            "check_monitors",
+            "list_terraform_runs",
+            "preview_terraform",
         ]),
     ))
     .expect("configure Devpulse capabilities");

@@ -15,10 +15,17 @@ export const commands = {
 	listToolchain: (options?: InvokeOptions) => typedError<CliToolStatus_Serialize[], CoreError>(__TAURI_INVOKE("list_toolchain", undefined, options)),
 	inspectEnvironment: (projectId: string, options?: InvokeOptions) => typedError<ProjectEnvReport, CoreError>(__TAURI_INVOKE("inspect_environment", { projectId }, options)),
 	refreshAll: (options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("refresh_all", undefined, options)),
+	listDeployments: (projectId: string, options?: InvokeOptions) => typedError<DeploymentRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_deployments", { projectId }, options)),
+	refreshDeployments: (projectId: string, provider: DeployProvider | null, options?: InvokeOptions) => typedError<ProviderOutcome_Serialize[], CoreError>(__TAURI_INVOKE("refresh_deployments", { projectId, provider }, options)),
+	listMonitorHistory: (projectId: string, options?: InvokeOptions) => typedError<MonitorRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_monitor_history", { projectId }, options)),
+	checkMonitors: (projectId: string, options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("check_monitors", { projectId }, options)),
+	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
+	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
 };
 
 /** Events */
 export const events = {
+	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
 };
 
@@ -43,7 +50,33 @@ export type CliToolStatus_Serialize = {
 	auth_state: CliProbeState,
 };
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "terraform_busy" | "storage";
+
+export type DeployProvider = "gh" | "vercel" | "railway" | "aws";
+
+export type DeploymentRecord = DeploymentRecord_Serialize | DeploymentRecord_Deserialize;
+
+export type DeploymentRecord_Deserialize = {
+	provider: DeployProvider,
+	external_id: string,
+	title: string,
+	state: string,
+	occurred_at: string,
+	environment?: string | null,
+	revision?: string | null,
+	url?: string | null,
+};
+
+export type DeploymentRecord_Serialize = {
+	provider: DeployProvider,
+	external_id: string,
+	title: string,
+	state: string,
+	occurred_at: string,
+	environment: string | null,
+	revision: string | null,
+	url: string | null,
+};
 
 export type EnvEntry = {
 	name: string,
@@ -83,6 +116,34 @@ export type GitStatusReport_Serialize = {
 	conflicted: number,
 };
 
+export type MonitorKind = "http" | "process";
+
+export type MonitorRecord = MonitorRecord_Serialize | MonitorRecord_Deserialize;
+
+export type MonitorRecord_Deserialize = {
+	name: string,
+	kind: MonitorKind,
+	status: MonitorStatus,
+	checked_at: string,
+	http_status?: number | null,
+	latency_ms?: number | null,
+};
+
+export type MonitorRecord_Serialize = {
+	name: string,
+	kind: MonitorKind,
+	status: MonitorStatus,
+	checked_at: string,
+	http_status: number | null,
+	latency_ms: number | null,
+};
+
+export type MonitorStatus = "healthy" | "unhealthy" | "unavailable";
+
+export type MonitorsChecked = {
+	project_id: string,
+};
+
 export type Project = {
 	id: string,
 	name: string,
@@ -111,6 +172,22 @@ export type ProjectSnapshot_Serialize = {
 	git: GitStatusReport_Serialize,
 };
 
+export type ProviderError = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out";
+
+export type ProviderOutcome = ProviderOutcome_Serialize | ProviderOutcome_Deserialize;
+
+export type ProviderOutcome_Deserialize = {
+	provider: DeployProvider,
+	imported: number,
+	error?: ProviderError | null,
+};
+
+export type ProviderOutcome_Serialize = {
+	provider: DeployProvider,
+	imported: number,
+	error: ProviderError | null,
+};
+
 export type SnapshotCaptured = {
 	project_id: string,
 };
@@ -127,6 +204,33 @@ export type SnapshotDiff = {
 	unstaged: number,
 	untracked: number,
 	conflicted: number,
+};
+
+export type TerraformCounts = {
+	add: number,
+	change: number,
+	remove: number,
+	import: number,
+};
+
+export type TerraformOutcome = "no_changes" | "changes" | "failed" | "timed_out" | "cli_unavailable" | "invalid_output" | "unsupported_backend";
+
+export type TerraformRun = TerraformRun_Serialize | TerraformRun_Deserialize;
+
+export type TerraformRun_Deserialize = {
+	id: string,
+	outcome: TerraformOutcome,
+	counts?: TerraformCounts | null,
+	started_at: string,
+	finished_at: string,
+};
+
+export type TerraformRun_Serialize = {
+	id: string,
+	outcome: TerraformOutcome,
+	counts: TerraformCounts | null,
+	started_at: string,
+	finished_at: string,
 };
 
 /* Tauri Specta runtime */

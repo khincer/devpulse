@@ -1,11 +1,18 @@
-use std::path::Path;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+    sync::{Arc, Weak},
+};
 
 use chrono::Utc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 use crate::{
-    CoreError, Project, ProjectRepository, ProjectRootResolver, ProjectSnapshot, VcsInspector,
+    CoreError, DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentProvider, DeploymentRecord,
+    DeploymentRepository, MONITOR_BATCH_LIMIT, MonitorProbe, MonitorRecord, MonitorRepository,
+    Project, ProjectRepository, ProjectRootResolver, ProjectSnapshot, ProviderError,
+    ProviderOutcome, TerraformPlanner, TerraformRepository, TerraformRun, VcsInspector,
 };
 
 pub struct ProjectService<R, V, F> {
@@ -13,6 +20,159 @@ pub struct ProjectService<R, V, F> {
     vcs: V,
     folders: F,
     trust_gate: Mutex<()>,
+    project_gates: Mutex<HashMap<Uuid, Weak<Mutex<()>>>>,
+}
+
+impl<R, V, F> ProjectService<R, V, F>
+where
+    R: ProjectRepository + TerraformRepository,
+    V: VcsInspector,
+    F: ProjectRootResolver,
+{
+    pub async fn list_terraform_runs(&self, id: Uuid) -> Result<Vec<TerraformRun>, CoreError> {
+        self.project(id).await?;
+        self.repository.list_terraform_runs(id).await
+    }
+
+    pub async fn preview_terraform(
+        &self,
+        id: Uuid,
+        planner: &impl TerraformPlanner,
+    ) -> Result<TerraformRun, CoreError> {
+        let _project = self.lock_project(id).await;
+        let project = self.project(id).await?;
+        if !project.trusted {
+            return Err(CoreError::NotTrusted);
+        }
+        let started_at = Utc::now();
+        let preview = planner.preview(&project).await.normalized();
+        let run = TerraformRun {
+            id: Uuid::new_v4(),
+            outcome: preview.outcome,
+            counts: preview.counts,
+            started_at,
+            finished_at: Utc::now().max(started_at),
+        };
+        self.repository.append_terraform_run(id, &run).await?;
+        Ok(run)
+    }
+}
+
+impl<R, V, F> ProjectService<R, V, F>
+where
+    R: ProjectRepository + MonitorRepository,
+    V: VcsInspector,
+    F: ProjectRootResolver,
+{
+    pub async fn list_monitor_history(&self, id: Uuid) -> Result<Vec<MonitorRecord>, CoreError> {
+        self.project(id).await?;
+        self.repository.list_monitor_history(id).await
+    }
+
+    pub async fn check_monitors(
+        &self,
+        id: Uuid,
+        probe: &impl MonitorProbe,
+    ) -> Result<u32, CoreError> {
+        let _project = self.lock_project(id).await;
+        let _gate = self.trust_gate.lock().await;
+        let project = self.project(id).await?;
+        if !project.trusted {
+            return Err(CoreError::NotTrusted);
+        }
+
+        let records = probe.check(&project).await?;
+        if records.len() > MONITOR_BATCH_LIMIT {
+            return Err(CoreError::InvalidMonitorConfig);
+        }
+        let mut names = HashSet::new();
+        if records
+            .iter()
+            .any(|record| !record.is_valid() || !names.insert(record.name.as_str()))
+        {
+            return Err(CoreError::InvalidMonitorConfig);
+        }
+        if !records.is_empty() {
+            self.repository.append_monitor_history(id, &records).await?;
+        }
+        Ok(records.len() as u32)
+    }
+}
+
+impl<R, V, F> ProjectService<R, V, F>
+where
+    R: ProjectRepository + DeploymentRepository,
+    V: VcsInspector,
+    F: ProjectRootResolver,
+{
+    pub async fn list_deployments(&self, id: Uuid) -> Result<Vec<DeploymentRecord>, CoreError> {
+        self.project(id).await?;
+        self.repository.list_deployments(id).await
+    }
+
+    pub async fn refresh_deployments(
+        &self,
+        id: Uuid,
+        providers: &[DeployProvider],
+        fetcher: &impl DeploymentProvider,
+    ) -> Result<Vec<ProviderOutcome>, CoreError> {
+        if providers.is_empty() && !self.project(id).await?.trusted {
+            return Err(CoreError::NotTrusted);
+        }
+        let mut outcomes: Vec<ProviderOutcome> = Vec::new();
+        for &provider in providers {
+            if outcomes.iter().any(|outcome| outcome.provider == provider) {
+                continue;
+            }
+            let _project = self.lock_project(id).await;
+            let _gate = self.trust_gate.lock().await;
+            let project = self.project(id).await?;
+            if !project.trusted {
+                return Err(CoreError::NotTrusted);
+            }
+            let result = fetcher
+                .fetch(&project, provider)
+                .await
+                .and_then(|records| normalize_batch(provider, records));
+            let (imported, error) = match result {
+                Ok(records) => {
+                    if !records.is_empty() {
+                        self.repository.merge_deployments(id, &records).await?;
+                    }
+                    (records.len() as u32, None)
+                }
+                Err(error) => (0, Some(error)),
+            };
+            outcomes.push(ProviderOutcome {
+                provider,
+                imported,
+                error,
+            });
+        }
+        Ok(outcomes)
+    }
+}
+
+fn normalize_batch(
+    provider: DeployProvider,
+    records: Vec<DeploymentRecord>,
+) -> Result<Vec<DeploymentRecord>, ProviderError> {
+    if records.len() > DEPLOYMENT_CACHE_LIMIT {
+        return Err(ProviderError::InvalidResponse);
+    }
+    let mut unique = BTreeMap::new();
+    for record in records {
+        if !record.is_valid_for(provider) {
+            return Err(ProviderError::InvalidResponse);
+        }
+        if unique
+            .get(&record.external_id)
+            .is_none_or(|existing: &DeploymentRecord| existing.occurred_at <= record.occurred_at)
+        {
+            unique.insert(record.external_id.clone(), record);
+        }
+    }
+    Ok(unique.into_values().collect())
 }
 
 impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectService<R, V, F> {
@@ -22,6 +182,7 @@ impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectServi
             vcs,
             folders,
             trust_gate: Mutex::new(()),
+            project_gates: Mutex::new(HashMap::new()),
         }
     }
 
@@ -47,12 +208,27 @@ impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectServi
     }
 
     pub async fn set_project_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
+        // A queued Terraform revocation must not hold the gate used by unrelated project tools.
+        let _project = self.lock_project(id).await;
         let _gate = self.trust_gate.lock().await;
         self.repository.set_trust(id, trusted).await
     }
 
+    async fn lock_project(&self, id: Uuid) -> OwnedMutexGuard<()> {
+        let mut gates = self.project_gates.lock().await;
+        gates.retain(|_, gate| gate.strong_count() > 0);
+        let gate = gates.get(&id).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let gate = Arc::new(Mutex::new(()));
+            gates.insert(id, Arc::downgrade(&gate));
+            gate
+        });
+        drop(gates);
+        gate.lock_owned().await
+    }
+
     pub async fn capture_snapshot(&self, id: Uuid) -> Result<ProjectSnapshot, CoreError> {
         // A revoke waits for an active capture and takes effect before later captures can launch Git.
+        let _project = self.lock_project(id).await;
         let _gate = self.trust_gate.lock().await;
         let project = self.project(id).await?;
         if !project.trusted {

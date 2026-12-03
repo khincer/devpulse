@@ -2,7 +2,12 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
-use devpulse_core::{CoreError, Project, ProjectRepository, ProjectSnapshot};
+use devpulse_core::{
+    CoreError, DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentRecord, DeploymentRepository,
+    MONITOR_HISTORY_LIMIT, MonitorRecord, MonitorRepository, Project, ProjectRepository,
+    ProjectSnapshot, TERRAFORM_HISTORY_LIMIT, TerraformCounts, TerraformOutcome,
+    TerraformRepository, TerraformRun,
+};
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
@@ -145,6 +150,279 @@ impl ProjectRepository for SqliteProjectRepository {
             })
         })
         .collect()
+    }
+}
+
+#[async_trait]
+impl DeploymentRepository for SqliteProjectRepository {
+    async fn list_deployments(&self, project_id: Uuid) -> Result<Vec<DeploymentRecord>, CoreError> {
+        sqlx::query_as::<_, DeploymentRow>(
+            "SELECT provider, external_id, title, state, occurred_at, environment, revision, url
+             FROM deployments WHERE project_id = ?
+             ORDER BY occurred_at DESC, provider, external_id LIMIT ?",
+        )
+        .bind(project_id.to_string())
+        .bind(DEPLOYMENT_CACHE_LIMIT as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(DeploymentRecord::try_from)
+        .collect()
+    }
+
+    async fn merge_deployments(
+        &self,
+        project_id: Uuid,
+        deployments: &[DeploymentRecord],
+    ) -> Result<(), CoreError> {
+        let project_id = project_id.to_string();
+        let mut transaction = self.pool.begin().await.map_err(storage)?;
+        for record in deployments {
+            sqlx::query(
+                "INSERT INTO deployments (id, project_id, provider, external_id, title, state,
+                 occurred_at, environment, revision, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(project_id, provider, external_id) DO UPDATE SET
+                 title = excluded.title, state = excluded.state, occurred_at = excluded.occurred_at,
+                 environment = excluded.environment, revision = excluded.revision, url = excluded.url
+                 WHERE excluded.occurred_at > deployments.occurred_at
+                    OR (excluded.occurred_at = deployments.occurred_at
+                        AND (excluded.state <> 'unknown' OR deployments.state = 'unknown'))",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&project_id)
+            .bind(record.provider.as_str())
+            .bind(&record.external_id)
+            .bind(&record.title)
+            .bind(&record.state)
+            .bind(record.occurred_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
+            .bind(record.environment.as_deref())
+            .bind(record.revision.as_deref())
+            .bind(record.url.as_deref())
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage)?;
+        }
+        sqlx::query(
+            "DELETE FROM deployments WHERE rowid IN (
+                SELECT rowid FROM deployments WHERE project_id = ?
+                ORDER BY occurred_at DESC, provider, external_id LIMIT -1 OFFSET ?
+             )",
+        )
+        .bind(project_id)
+        .bind(DEPLOYMENT_CACHE_LIMIT as i64)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+
+        transaction.commit().await.map_err(storage)
+    }
+}
+
+#[async_trait]
+impl MonitorRepository for SqliteProjectRepository {
+    async fn list_monitor_history(
+        &self,
+        project_id: Uuid,
+    ) -> Result<Vec<MonitorRecord>, CoreError> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT record_json FROM project_monitor_history WHERE project_id = ?
+             ORDER BY checked_at DESC, id DESC LIMIT ?",
+        )
+        .bind(project_id.to_string())
+        .bind(MONITOR_HISTORY_LIMIT as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(|json| serde_json::from_str(&json).map_err(|_| CoreError::Storage))
+        .collect()
+    }
+
+    async fn append_monitor_history(
+        &self,
+        project_id: Uuid,
+        records: &[MonitorRecord],
+    ) -> Result<(), CoreError> {
+        let project_id = project_id.to_string();
+        let mut transaction = self.pool.begin().await.map_err(storage)?;
+        for record in records {
+            let json = serde_json::to_string(record).map_err(|_| CoreError::Storage)?;
+            sqlx::query(
+                "INSERT INTO project_monitor_history (project_id, checked_at, record_json)
+                 VALUES (?, ?, ?)",
+            )
+            .bind(&project_id)
+            .bind(
+                record
+                    .checked_at
+                    .to_rfc3339_opts(SecondsFormat::Nanos, true),
+            )
+            .bind(json)
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage)?;
+        }
+        sqlx::query(
+            "DELETE FROM project_monitor_history WHERE id IN (
+                SELECT id FROM project_monitor_history WHERE project_id = ?
+                ORDER BY checked_at DESC, id DESC LIMIT -1 OFFSET ?
+             )",
+        )
+        .bind(project_id)
+        .bind(MONITOR_HISTORY_LIMIT as i64)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+
+        transaction.commit().await.map_err(storage)
+    }
+}
+
+#[async_trait]
+impl TerraformRepository for SqliteProjectRepository {
+    async fn list_terraform_runs(&self, project_id: Uuid) -> Result<Vec<TerraformRun>, CoreError> {
+        sqlx::query_as::<_, TerraformRunRow>(
+            "SELECT id, state, started_at, finished_at, add_count, change_count, remove_count, import_count
+             FROM terraform_runs WHERE project_id = ? AND preview_metadata = 1
+             ORDER BY started_at DESC, rowid DESC LIMIT ?",
+        )
+        .bind(project_id.to_string())
+        .bind(TERRAFORM_HISTORY_LIMIT as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(TerraformRun::try_from)
+        .collect()
+    }
+
+    async fn append_terraform_run(
+        &self,
+        project_id: Uuid,
+        run: &TerraformRun,
+    ) -> Result<(), CoreError> {
+        if !run.is_valid() {
+            return Err(CoreError::Storage);
+        }
+        let project_id = project_id.to_string();
+        let mut transaction = self.pool.begin().await.map_err(storage)?;
+        sqlx::query(
+            "INSERT INTO terraform_runs (id, project_id, workspace, action, state,
+                started_at, finished_at, preview_metadata, add_count, change_count, remove_count, import_count)
+             VALUES (?, ?, '', 'plan', ?, ?, ?, 1, ?, ?, ?, ?)",
+        )
+        .bind(run.id.to_string())
+        .bind(&project_id)
+        .bind(run.outcome.as_str())
+        .bind(run.started_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
+        .bind(run.finished_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
+        .bind(run.counts.map(|counts| counts.add))
+        .bind(run.counts.map(|counts| counts.change))
+        .bind(run.counts.map(|counts| counts.remove))
+        .bind(run.counts.map(|counts| counts.import))
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+        sqlx::query(
+            "DELETE FROM terraform_runs WHERE rowid IN (
+                SELECT rowid FROM terraform_runs WHERE project_id = ? AND preview_metadata = 1
+                ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET ?
+             )",
+        )
+        .bind(project_id)
+        .bind(TERRAFORM_HISTORY_LIMIT as i64)
+        .execute(&mut *transaction)
+        .await
+        .map_err(storage)?;
+        transaction.commit().await.map_err(storage)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct TerraformRunRow {
+    id: String,
+    state: String,
+    started_at: String,
+    finished_at: String,
+    add_count: Option<u32>,
+    change_count: Option<u32>,
+    remove_count: Option<u32>,
+    import_count: Option<u32>,
+}
+
+impl TryFrom<TerraformRunRow> for TerraformRun {
+    type Error = CoreError;
+
+    fn try_from(row: TerraformRunRow) -> Result<Self, Self::Error> {
+        let counts = match (
+            row.add_count,
+            row.change_count,
+            row.remove_count,
+            row.import_count,
+        ) {
+            (Some(add), Some(change), Some(remove), Some(import)) => Some(TerraformCounts {
+                add,
+                change,
+                remove,
+                import,
+            }),
+            (None, None, None, None) => None,
+            _ => return Err(CoreError::Storage),
+        };
+        let timestamp = |value: &str| {
+            DateTime::parse_from_rfc3339(value)
+                .map(|time| time.with_timezone(&Utc))
+                .map_err(|_| CoreError::Storage)
+        };
+        let run = Self {
+            id: row.id.parse().map_err(|_| CoreError::Storage)?,
+            outcome: TerraformOutcome::parse(&row.state).ok_or(CoreError::Storage)?,
+            counts,
+            started_at: timestamp(&row.started_at)?,
+            finished_at: timestamp(&row.finished_at)?,
+        };
+        run.is_valid().then_some(run).ok_or(CoreError::Storage)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct DeploymentRow {
+    provider: String,
+    external_id: String,
+    title: String,
+    state: String,
+    occurred_at: String,
+    environment: Option<String>,
+    revision: Option<String>,
+    url: Option<String>,
+}
+
+impl TryFrom<DeploymentRow> for DeploymentRecord {
+    type Error = CoreError;
+
+    fn try_from(row: DeploymentRow) -> Result<Self, Self::Error> {
+        let provider = DeployProvider::ALL
+            .into_iter()
+            .find(|provider| provider.as_str() == row.provider)
+            .ok_or(CoreError::Storage)?;
+        let occurred_at = DateTime::parse_from_rfc3339(&row.occurred_at)
+            .map_err(|_| CoreError::Storage)?
+            .with_timezone(&Utc);
+        Ok(Self {
+            provider,
+            title: if row.title.is_empty() {
+                row.external_id.clone()
+            } else {
+                row.title
+            },
+            external_id: row.external_id,
+            state: row.state,
+            occurred_at,
+            environment: row.environment,
+            revision: row.revision,
+            url: row.url,
+        })
     }
 }
 

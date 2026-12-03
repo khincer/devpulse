@@ -14,6 +14,18 @@ fn rust_command_contract_generates_current_typescript_bindings() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let generated = std::fs::read_to_string(generated_path).unwrap();
+    for entry in ["listMonitorHistory:", "checkMonitors:", "monitorsChecked:"] {
+        assert!(generated.contains(entry), "missing monitoring IPC: {entry}");
+    }
+    for entry in ["listTerraformRuns:", "previewTerraform:"] {
+        assert!(generated.contains(entry), "missing Terraform IPC: {entry}");
+    }
+    for entry in ["applyTerraform:", "destroyTerraform:", "runTerraform:"] {
+        assert!(
+            !generated.contains(entry),
+            "unexpected Terraform IPC: {entry}"
+        );
+    }
     let committed =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/bindings.ts"))
             .unwrap();
