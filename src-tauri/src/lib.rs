@@ -1,5 +1,8 @@
+mod activity;
 mod commands;
+mod project_notes;
 mod runtime;
+mod startup;
 mod tray;
 
 use std::{
@@ -10,6 +13,7 @@ use std::{
 use tauri::{Manager, WindowEvent, Wry};
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
+use crate::{activity::*, project_notes::*};
 use crate::{commands::*, runtime::AppState};
 
 fn api() -> Builder<Wry> {
@@ -22,11 +26,17 @@ fn api() -> Builder<Wry> {
             capture_snapshot,
             list_snapshots,
             compare_snapshots,
+            get_project_note,
+            save_project_note,
             list_toolchain,
             inspect_environment,
             refresh_all,
             list_deployments,
             refresh_deployments,
+            get_project_activity,
+            get_actions_run_detail,
+            startup::get_startup_state,
+            startup::set_startup_enabled,
             list_monitor_history,
             check_monitors,
             list_terraform_runs,
@@ -51,11 +61,15 @@ pub fn export_bindings(destination: Option<&Path>) -> Result<(), Box<dyn Error>>
 
 pub fn run() -> tauri::Result<()> {
     let api = api();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::show_main_window(app);
+    let show_on_launch = startup::opens_main_window(std::env::args_os());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            if startup::opens_main_window(argv) {
+                tray::show_main_window(app);
+            }
         }))
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+    builder
         .invoke_handler(api.invoke_handler())
         .setup(move |app| {
             let data_dir = runtime::data_directory(app.handle())?;
@@ -63,6 +77,9 @@ pub fn run() -> tauri::Result<()> {
             app.manage(state);
             api.mount_events(app);
             tray::install(app.handle())?;
+            if show_on_launch {
+                tray::show_main_window(app.handle());
+            }
             runtime::start_scheduler(app.handle().clone());
             tracing::info!("Devpulse started");
             Ok(())

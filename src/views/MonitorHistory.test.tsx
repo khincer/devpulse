@@ -8,6 +8,7 @@ import type { MonitorRecord, Project } from "../desktop";
 
 vi.mock("../desktop", () => ({
   desktop: {
+    getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
     listSnapshots: vi.fn(),
     onSnapshotCaptured: vi.fn(),

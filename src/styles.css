@@ -362,3 +362,31 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
   .rail-action[aria-current] { outline: 1px solid Highlight; }
   .signal-track span, .mode-label::before { forced-color-adjust: none; background: CanvasText; }
 }
+
+.deployment-day-controls, .deployment-day-controls > div, .deployment-row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.deployment-day-controls { justify-content: space-between; margin-block-end: .75rem; }
+.deployment-day-controls time { font-weight: 600; }
+.deployment-row-controls { justify-content: flex-end; margin-block-start: .75rem; }
+
+.delivery-state { display: flex; align-items: center; gap: .5rem; }
+.delivery-state .button { text-align: start; }
+.delivery-state small { display: block; color: var(--muted); }
+.actions-diagram { max-inline-size: 100%; overflow: auto; margin-block: .75rem; }
+.actions-diagram svg { display: block; max-width: 100%; height: auto; }
+.actions-diagram :is(.node rect, .cluster rect) { fill: var(--surface); stroke: var(--muted); }
+.actions-diagram :is(.node text, .cluster-label text) { fill: currentColor; }
+.actions-diagram .flowchart-link { stroke: var(--muted); fill: none; }
+.actions-diagram marker path { stroke: var(--muted); fill: var(--muted); }
+.actions-diagram .active rect { stroke: var(--accent); stroke-width: 3px; }
+.actions-job-list { display: grid; gap: .75rem; padding-inline-start: 1.5rem; }
+.actions-job-list h3 { margin-block-end: .25rem; overflow-wrap: anywhere; }
+.actions-job-list ol { display: grid; gap: .4rem; padding-inline-start: .75rem; }
+.actions-job-list ol li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .65rem; }
+.actions-job-list ol li[data-active] { border-inline-start: 2px solid var(--accent); padding-inline-start: .5rem; }
+.actions-job-list strong { overflow-wrap: anywhere; }
+.actions-job-list li span { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); }

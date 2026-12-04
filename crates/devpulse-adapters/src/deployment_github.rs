@@ -73,7 +73,7 @@ fn github_command() -> Result<Command, ProviderError> {
     Ok(command)
 }
 
-fn github_api(endpoint: &str) -> Result<Command, ProviderError> {
+pub(crate) fn github_api(endpoint: &str) -> Result<Command, ProviderError> {
     let mut command = github_command()?;
     command
         .args([
@@ -89,7 +89,7 @@ fn github_api(endpoint: &str) -> Result<Command, ProviderError> {
     Ok(command)
 }
 
-async fn read_origin(root: &Path) -> Result<String, ProviderError> {
+pub(crate) async fn read_origin(root: &Path) -> Result<String, ProviderError> {
     if !tokio::fs::metadata(root.join(".git"))
         .await
         .is_ok_and(|entry| entry.is_file() || entry.is_dir())

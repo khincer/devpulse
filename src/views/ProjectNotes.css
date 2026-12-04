@@ -1,0 +1,31 @@
+.project-note-text {
+  border-block-start: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+
+.project-note-editor {
+  display: grid;
+  gap: .55rem;
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--line);
+}
+
+.project-note-editor textarea {
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  padding: .65rem .75rem;
+  resize: vertical;
+  border: 1px solid var(--control-line);
+  border-radius: .3rem;
+  background: var(--surface-low);
+  color: var(--text);
+  font: inherit;
+}
+
+.project-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-block-start: .2rem;
+}

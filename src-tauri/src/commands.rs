@@ -53,6 +53,7 @@ pub(crate) async fn set_project_trust(
     trusted: bool,
 ) -> Result<Project, CoreError> {
     if !trusted {
+        let _activity = state.lock_activity(project_id).await;
         return state.projects.set_project_trust(project_id, false).await;
     }
 
@@ -80,6 +81,7 @@ pub(crate) async fn set_project_trust(
     if !confirmation.await.unwrap_or(false) {
         return state.project(project_id).await;
     }
+    let _activity = state.lock_activity(project_id).await;
     state.projects.set_project_trust(project_id, true).await
 }
 

@@ -7,6 +7,7 @@ import { desktop } from "./desktop";
 
 vi.mock("./desktop", () => ({
   desktop: {
+    getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
     registerProject: vi.fn(),
     setProjectTrust: vi.fn(),
@@ -14,6 +15,10 @@ vi.mock("./desktop", () => ({
     listSnapshots: vi.fn(),
     compareSnapshots: vi.fn(),
     inspectEnvironment: vi.fn(),
+    listDeployments: vi.fn(),
+    getProjectActivity: vi.fn(),
+    getActionsRunDetail: vi.fn(),
+    getProjectNote: vi.fn().mockResolvedValue(null),
     listToolchain: vi.fn(),
     refreshAll: vi.fn(),
     onSnapshotCaptured: vi.fn(),
@@ -44,6 +49,7 @@ const older = {
   captured_at: "2026-11-24T10:00:00Z",
   git: { ...git, branch: "dev" },
 };
+const run = { run_id: "91234567890123456", attempt: 2, workflow_name: "Ship staging", pr_number: null };
 const latest = {
   id: "new",
   project_id: project.id,
@@ -64,6 +70,11 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(desktop.listProjects).mockResolvedValue([]);
   vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
+  vi.mocked(desktop.listDeployments).mockResolvedValue([]);
+  vi.mocked(desktop.getProjectNote).mockResolvedValue(null);
+  vi.mocked(desktop.getProjectActivity).mockResolvedValue({
+    status: { kind: "idle" }, checked_at: "2026-11-28T14:00:00Z",
+  });
   vi.mocked(desktop.inspectEnvironment).mockResolvedValue({
     files: [],
     os_names: [],
@@ -75,6 +86,33 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("project workbench", () => {
+  it("opens the precise run independently of the history day and drops the selection on project change", async () => {
+    const other = { ...project, id: "other", name: "other-project", trusted: true };
+    vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: true }, other]);
+    vi.mocked(desktop.getProjectActivity).mockResolvedValue({
+      status: { kind: "deploying", run, target: "Staging", step: "Publish image" },
+      checked_at: "2026-11-28T14:00:00Z",
+    });
+    let completeRun!: () => void;
+    vi.mocked(desktop.getActionsRunDetail).mockImplementation(() => new Promise((resolve) => {
+      completeRun = () => resolve({ run, jobs: [] });
+    }));
+
+    launch();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Deploying.*Staging.*Publish image/i }));
+    const heading = await screen.findByRole("heading", { name: "GitHub Actions run" });
+    expect(document.activeElement).toBe(heading);
+    expect(desktop.getActionsRunDetail).toHaveBeenCalledWith(project.id, run.run_id, 2);
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(screen.getByRole("heading", { name: "GitHub Actions run" })).toBeTruthy();
+    expect(desktop.getActionsRunDetail).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: other.name }));
+    completeRun();
+    expect(screen.queryByRole("heading", { name: "GitHub Actions run" })).toBeNull();
+    expect(desktop.getActionsRunDetail).not.toHaveBeenCalledWith(other.id, run.run_id, 2);
+  });
+
   it("shows a copyable Windows path and keeps capture disabled if native trust is declined", async () => {
     const nativePath = String.raw`\\?\C:\projects\example-repo`;
     const selected = { ...project, root_path: nativePath };

@@ -1,0 +1,14 @@
+.environment-disclosure > summary {
+  cursor: pointer;
+  display: list-item;
+  list-style-position: inside;
+  border-radius: inherit;
+}
+
+.environment-disclosure > summary h2 {
+  display: inline;
+}
+
+.environment-disclosure > .environment-description {
+  padding-block-start: 0;
+}

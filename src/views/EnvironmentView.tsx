@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { Project } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
+import "./EnvironmentView.css";
 
 export function EnvironmentView({ project }: { project: Project }) {
   const inspection = useQuery({
@@ -25,12 +26,12 @@ export function EnvironmentView({ project }: { project: Project }) {
       {inspection.isPending ? <p className="section-note" role="status">Scanning environment keys…</p> : null}
       {inspection.data && (
         <div className="details-panels">
-          <section className="panel inventory-panel" aria-labelledby="env-file-heading">
-            <div className="panel-heading">
-              <div>
-                <h2 id="env-file-heading">Project .env files</h2>
-                <p>Values are never displayed. Only keys and whether they are set are shown.</p>
-              </div>
+          <details className="panel inventory-panel environment-disclosure" open>
+            <summary className="panel-heading">
+              <h2>Project .env files</h2>
+            </summary>
+            <div className="panel-heading environment-description">
+              <p>Values are never displayed. Only keys and whether they are set are shown.</p>
             </div>
             {inspection.data.files.length ? inspection.data.files.map((file) => (
               <section className="inventory-group" key={file.name} aria-label={file.name}>
@@ -47,18 +48,18 @@ export function EnvironmentView({ project }: { project: Project }) {
                 ) : <p className="section-note">No recognized keys.</p>}
               </section>
             )) : <p className="section-note">No readable .env files found in the project root.</p>}
-          </section>
-          <section className="panel inventory-panel" aria-labelledby="os-env-heading">
-            <div className="panel-heading">
-              <div>
-                <h2 id="os-env-heading">OS environment names</h2>
-                <p>Names from the Devpulse process environment. Values are omitted.</p>
-              </div>
+          </details>
+          <details className="panel inventory-panel environment-disclosure" open>
+            <summary className="panel-heading">
+              <h2>OS environment names</h2>
+            </summary>
+            <div className="panel-heading environment-description">
+              <p>Names from the Devpulse process environment. Values are omitted.</p>
             </div>
             {inspection.data.os_names.length ? (
               <ul className="name-list">{inspection.data.os_names.map((name) => <li key={name}><code>{name}</code></li>)}</ul>
             ) : <p className="section-note">No environment names were reported.</p>}
-          </section>
+          </details>
         </div>
       )}
     </>

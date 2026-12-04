@@ -1,15 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { desktop } from "../desktop";
+import { DeploymentTimeline } from "./DeploymentTimeline";
 
 vi.mock("../desktop", () => ({
   desktop: {
+    getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
     listSnapshots: vi.fn(),
     listDeployments: vi.fn(),
+    getProjectActivity: vi.fn(),
+    getProjectNote: vi.fn().mockResolvedValue(null),
     refreshDeployments: vi.fn(),
     onSnapshotCaptured: vi.fn(),
   },
@@ -22,24 +26,24 @@ const project = {
   trusted: true,
 };
 
-const workflow = {
+const deployment = {
   provider: "gh" as const,
-  external_id: "workflow:123",
-  title: "Build cargo package",
+  external_id: "deployment:123",
+  title: "Main deployment",
   state: "success",
-  occurred_at: "2026-11-28T14:00:00Z",
+  occurred_at: new Date(2026, 10, 28, 14).toISOString(),
   environment: null,
   revision: "abcdef012345",
   url: "https://github.com/example/workbench/actions/runs/123",
 };
 
 const preview = {
-  ...workflow,
+  ...deployment,
   provider: "vercel" as const,
   external_id: "preview:45",
   title: "Preview deployment",
   state: "failed",
-  occurred_at: "2026-11-28T13:00:00Z",
+  occurred_at: new Date(2026, 10, 28, 13).toISOString(),
   environment: "preview",
   revision: null,
   url: null,
@@ -54,41 +58,49 @@ async function openTimeline() {
 }
 
 beforeEach(() => {
+  vi.setSystemTime(new Date(2026, 10, 28, 16));
   vi.resetAllMocks();
   vi.mocked(desktop.listProjects).mockResolvedValue([project]);
   vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
-  vi.mocked(desktop.listDeployments).mockResolvedValue([workflow, preview]);
+  vi.mocked(desktop.listDeployments).mockResolvedValue([deployment, preview]);
+  vi.mocked(desktop.getProjectActivity).mockResolvedValue({
+    status: { kind: "idle" }, checked_at: new Date().toISOString(),
+  });
+  vi.mocked(desktop.getProjectNote).mockResolvedValue(null);
   vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("deployment timeline", () => {
   it("filters by provider and status and returns focus when Escape closes details", async () => {
     const user = await openTimeline();
-    const workflowButton = await screen.findByRole("button", { name: /Build cargo package/ });
+    const deploymentButton = await screen.findByRole("button", { name: /Main deployment/ });
     const provider = screen.getByRole("combobox", { name: "Provider" });
     const status = screen.getByRole("combobox", { name: "Status" });
     await user.selectOptions(provider, "vercel");
-    expect(screen.queryByRole("button", { name: /Build cargo package/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Main deployment/ })).toBeNull();
     await user.selectOptions(status, "success");
     expect(screen.getByText("No deployments match these filters.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    const restoredWorkflow = screen.getByRole("button", { name: /Build cargo package/ });
-    expect(restoredWorkflow).not.toBe(workflowButton);
-    await user.click(restoredWorkflow);
-    const drawer = screen.getByRole("dialog", { name: "Build cargo package" });
+    const restoredDeployment = screen.getByRole("button", { name: /Main deployment/ });
+    expect(restoredDeployment).not.toBe(deploymentButton);
+    await user.click(restoredDeployment);
+    const drawer = screen.getByRole("dialog", { name: "Main deployment" });
     expect(within(drawer).getByText("abcdef012345")).toBeTruthy();
     expect(within(drawer).queryByRole("link")).toBeNull();
     fireEvent(drawer, new Event("cancel", { cancelable: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(restoredWorkflow);
+    expect(document.activeElement).toBe(restoredDeployment);
   });
 
   it("keeps cached history and reports provider outcomes separately", async () => {
-    const fresh = { ...workflow, external_id: "workflow:124", title: "New deployment" };
+    const fresh = { ...deployment, external_id: "deployment:124", title: "New deployment" };
     vi.mocked(desktop.refreshDeployments).mockImplementation(async () => {
-      vi.mocked(desktop.listDeployments).mockResolvedValue([fresh, workflow, preview]);
+      vi.mocked(desktop.listDeployments).mockResolvedValue([fresh, deployment, preview]);
       return [
         { provider: "gh", imported: 1, error: null },
         { provider: "vercel", imported: 0, error: "auth_required" },
@@ -109,7 +121,7 @@ describe("deployment timeline", () => {
   it("reads cached history without invoking provider tools for an untrusted project", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: false }]);
     const user = await openTimeline();
-    expect(await screen.findByRole("button", { name: /Build cargo package/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Main deployment/ })).toBeTruthy();
     const refresh = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh history" });
     expect(refresh.disabled).toBe(true);
     await user.click(refresh);
@@ -117,13 +129,13 @@ describe("deployment timeline", () => {
   });
 
   it("shows records saved before a refresh was interrupted", async () => {
-    const saved = { ...workflow, external_id: "workflow:125", title: "Saved before revocation" };
+    const saved = { ...deployment, external_id: "deployment:125", title: "Saved before revocation" };
     vi.mocked(desktop.refreshDeployments).mockImplementation(async () => {
-      vi.mocked(desktop.listDeployments).mockResolvedValue([saved, workflow, preview]);
+      vi.mocked(desktop.listDeployments).mockResolvedValue([saved, deployment, preview]);
       throw new Error("Folder trust was revoked.");
     });
     const user = await openTimeline();
-    await screen.findByRole("button", { name: /Build cargo package/ });
+    await screen.findByRole("button", { name: /Main deployment/ });
     await user.click(screen.getByRole("button", { name: "Refresh history" }));
     expect(await screen.findByText("Folder trust was revoked.")).toBeTruthy();
     expect(await screen.findByRole("button", { name: /Saved before revocation/ })).toBeTruthy();
@@ -145,15 +157,66 @@ describe("deployment timeline", () => {
 
   it("treats provider status casing as display formatting, not a separate filter", async () => {
     vi.mocked(desktop.listDeployments).mockResolvedValue([
-      workflow,
+      deployment,
       { ...preview, state: "SUCCESS" },
     ]);
     const user = await openTimeline();
-    await screen.findByRole("button", { name: /Build cargo package/ });
+    await screen.findByRole("button", { name: /Main deployment/ });
     const status = screen.getByRole("combobox", { name: "Status" });
     expect(within(status).getAllByRole("option", { name: "Success" })).toHaveLength(1);
     await user.selectOptions(status, "success");
-    expect(screen.getByRole("button", { name: /Build cargo package/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Main deployment/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Preview deployment/ })).toBeTruthy();
+  });
+
+  it("resets the row page when navigating days, changing filters, or returning to Today", async () => {
+    const rows = Array.from({ length: 26 }, (_, index) => ({
+      ...deployment,
+      external_id: `deployment:${index + 1}`,
+      title: `Deployment number ${index + 1}`,
+      occurred_at: new Date(2026, 10, 28, 14, 59 - index).toISOString(),
+    }));
+    vi.mocked(desktop.listDeployments).mockResolvedValue([
+      ...rows,
+      { ...preview, title: "Yesterday's deployment", occurred_at: new Date(2026, 10, 27, 14).toISOString() },
+    ]);
+    const user = await openTimeline();
+    expect(await screen.findByText("Deployment number 1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Yesterday's deployment/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Deployment number 26/ })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Next day" }).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByRole("button", { name: /Deployment number 26/ })).toBeTruthy();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Provider" }), "gh");
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(screen.getByText("No deployments match these filters.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("button", { name: /Yesterday's deployment/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+  });
+
+  it("follows today across midnight until a day is selected", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 28, 23, 59, 59));
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(["deployments", project.id], [
+      deployment,
+      { ...preview, title: "New calendar day", occurred_at: new Date(2026, 10, 29, 0).toISOString() },
+    ]);
+    render(<QueryClientProvider client={client}><DeploymentTimeline project={project} /></QueryClientProvider>);
+    expect(screen.getByRole("button", { name: /Main deployment/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /New calendar day/ })).toBeNull();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("button", { name: /New calendar day/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    vi.setSystemTime(new Date(2026, 10, 30, 12));
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(screen.getByRole("button", { name: /Main deployment/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(screen.getByText(/No saved deployments for this day/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Next day" }).disabled).toBe(true);
   });
 });

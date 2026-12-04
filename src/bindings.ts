@@ -12,11 +12,17 @@ export const commands = {
 	captureSnapshot: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize, CoreError>(__TAURI_INVOKE("capture_snapshot", { projectId }, options)),
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
+	getProjectNote: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_project_note", { projectId }, options)),
+	saveProjectNote: (projectId: string, text: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("save_project_note", { projectId, text }, options)),
 	listToolchain: (options?: InvokeOptions) => typedError<CliToolStatus_Serialize[], CoreError>(__TAURI_INVOKE("list_toolchain", undefined, options)),
 	inspectEnvironment: (projectId: string, options?: InvokeOptions) => typedError<ProjectEnvReport, CoreError>(__TAURI_INVOKE("inspect_environment", { projectId }, options)),
 	refreshAll: (options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("refresh_all", undefined, options)),
 	listDeployments: (projectId: string, options?: InvokeOptions) => typedError<DeploymentRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_deployments", { projectId }, options)),
 	refreshDeployments: (projectId: string, provider: DeployProvider | null, options?: InvokeOptions) => typedError<ProviderOutcome_Serialize[], CoreError>(__TAURI_INVOKE("refresh_deployments", { projectId, provider }, options)),
+	getProjectActivity: (projectId: string, options?: InvokeOptions) => typedError<ActivitySnapshot_Serialize, CoreError>(__TAURI_INVOKE("get_project_activity", { projectId }, options)),
+	getActionsRunDetail: (projectId: string, runId: string, attempt: number, options?: InvokeOptions) => typedError<ActionsRunDetail_Serialize, CoreError>(__TAURI_INVOKE("get_actions_run_detail", { projectId, runId, attempt }, options)),
+	getStartupState: (options?: InvokeOptions) => typedError<StartupState, StartupError>(__TAURI_INVOKE("get_startup_state", undefined, options)),
+	setStartupEnabled: (enabled: boolean, options?: InvokeOptions) => typedError<StartupState, StartupError>(__TAURI_INVOKE("set_startup_enabled", { enabled }, options)),
 	listMonitorHistory: (projectId: string, options?: InvokeOptions) => typedError<MonitorRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_monitor_history", { projectId }, options)),
 	checkMonitors: (projectId: string, options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("check_monitors", { projectId }, options)),
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
@@ -30,6 +36,64 @@ export const events = {
 };
 
 /* Types */
+export type ActionsJob = {
+	name: string,
+	status: string,
+	steps: ActionsStep[],
+};
+
+export type ActionsRunDetail = ActionsRunDetail_Serialize | ActionsRunDetail_Deserialize;
+
+export type ActionsRunDetail_Deserialize = {
+	run: ActionsRunRef_Deserialize,
+	jobs: ActionsJob[],
+};
+
+export type ActionsRunDetail_Serialize = {
+	run: ActionsRunRef_Serialize,
+	jobs: ActionsJob[],
+};
+
+export type ActionsRunRef = ActionsRunRef_Serialize | ActionsRunRef_Deserialize;
+
+export type ActionsRunRef_Deserialize = {
+	run_id: string,
+	attempt: number,
+	workflow_name: string,
+	pr_number?: number | null,
+};
+
+export type ActionsRunRef_Serialize = {
+	run_id: string,
+	attempt: number,
+	workflow_name: string,
+	pr_number: number | null,
+};
+
+export type ActionsStep = {
+	number: number,
+	name: string,
+	status: string,
+};
+
+export type ActivitySnapshot = ActivitySnapshot_Serialize | ActivitySnapshot_Deserialize;
+
+export type ActivitySnapshot_Deserialize = {
+	status: ActivityStatus_Deserialize,
+	checked_at: string,
+};
+
+export type ActivitySnapshot_Serialize = {
+	status: ActivityStatus_Serialize,
+	checked_at: string,
+};
+
+export type ActivityStatus = ActivityStatus_Serialize | ActivityStatus_Deserialize;
+
+export type ActivityStatus_Deserialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Deserialize } | { kind: "deployment_ci"; run: ActionsRunRef_Deserialize } | { kind: "deploying"; run: ActionsRunRef_Deserialize; target?: string | null; step?: string | null } | { kind: "unavailable" };
+
+export type ActivityStatus_Serialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Serialize } | { kind: "deployment_ci"; run: ActionsRunRef_Serialize } | { kind: "deploying"; run: ActionsRunRef_Serialize; target: string | null; step: string | null } | { kind: "unavailable" };
+
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";
 
 export type CliToolStatus = CliToolStatus_Serialize | CliToolStatus_Deserialize;
@@ -50,7 +114,7 @@ export type CliToolStatus_Serialize = {
 	auth_state: CliProbeState,
 };
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
 
 export type DeployProvider = "gh" | "vercel" | "railway" | "aws";
 
@@ -204,6 +268,13 @@ export type SnapshotDiff = {
 	unstaged: number,
 	untracked: number,
 	conflicted: number,
+};
+
+export type StartupError = "startup_unavailable" | "startup_operation_failed" | "startup_registration_conflict";
+
+export type StartupState = {
+	available: boolean,
+	enabled: boolean,
 };
 
 export type TerraformCounts = {

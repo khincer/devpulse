@@ -848,6 +848,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "serde",
+ "serde_json",
  "specta",
  "thiserror 2.0.21",
  "tokio",
@@ -875,6 +876,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
+ "winreg",
 ]
 
 [[package]]

@@ -15,13 +15,38 @@ From the window, choose **Add folder** to register a Git worktree. Registration 
 
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
+In the installed Windows app, turn on **Start with Windows** in the sidebar to open Devpulse in the tray when you sign in. The setting is off by default and applies only to your Windows account. Opening Devpulse yourself still shows the window.
+
+## Live GitHub Actions activity
+
+In a trusted project with a GitHub.com `origin`, add `.devpulse/activity.json` to tell Devpulse which workflows represent pull-request CI and deployment. Devpulse reads GitHub Actions through the `gh` CLI's existing sign-in; it cannot start, retry, or cancel a run. Select an active Overview status to open that run in Deployments.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    { "workflow_id": "12345678", "event": "pull_request", "role": "pr_ci" },
+    {
+      "workflow_id": "87654321",
+      "event": "push",
+      "role": "deployment",
+      "job": "Rollout",
+      "step": "Publish release",
+      "branches": { "staging": "Staging", "main": "Main" }
+    }
+  ]
+}
+```
+
+Use the numeric workflow ID, not the run ID or workflow name. Job and step names must match GitHub's display names exactly. Omit `step` if the whole job represents rollout. Devpulse does not treat deployment-status links as proof of the target environment: it uses the exact configured branch mapping, or shows the target as unavailable. Missing activity configuration does not affect saved deployments.
+
 ## Deployment history
 
-Open **Deployments** for a project to filter its saved history or inspect a record. **Refresh** makes read-only requests for a trusted project using the installed CLI and its existing sign-in. Refresh errors do not remove saved history. Devpulse does not deploy, sign in, or run a repo-defined command.
+Open **Deployments** to browse provider-reported deployments one local calendar day at a time. The list shows fetched history, not a complete provider audit. **Refresh** makes read-only requests for a trusted project using the installed CLI and its existing sign-in. Refresh errors do not remove saved history. Devpulse does not deploy, sign in, or run a repo-defined command.
 
 | Provider | Project scope |
 | --- | --- |
-| GitHub | GitHub.com `origin`; Actions runs and GitHub deployments |
+| GitHub | GitHub.com `origin`; deployment records in history, Actions runs in live activity |
 | Vercel | Project linked through `.vercel/project.json`; Vercel CLI with the `api` command |
 | Railway | Linked project, environment, and service; Railway CLI |
 | AWS | The CloudFormation stacks and ECS services explicitly listed in `.devpulse/deployments.json` |

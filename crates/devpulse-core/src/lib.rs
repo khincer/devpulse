@@ -1,3 +1,4 @@
+mod activity;
 mod deployments;
 mod domain;
 mod error;
@@ -9,6 +10,10 @@ mod service;
 mod snapshot_diff;
 mod terraform;
 
+pub use activity::{
+    ACTIVITY_MANIFEST_MAX_BYTES, ActionsJob, ActionsRunDetail, ActionsRunRef, ActionsStep,
+    ActivityManifest, ActivitySnapshot, ActivityStatus, RunEvidence, classify_activity, waiting,
+};
 pub use deployments::{
     DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentProvider, DeploymentRecord,
     DeploymentRepository, ProviderError, ProviderOutcome,

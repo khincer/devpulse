@@ -1,5 +1,5 @@
 import { commands, events } from "./bindings";
-import type { CoreError, DeployProvider } from "./bindings";
+import type { CoreError, DeployProvider, StartupError } from "./bindings";
 
 export type {
   CliToolStatus_Serialize as CliToolStatus,
@@ -10,7 +10,9 @@ export type {
   SnapshotDiff,
 } from "./bindings";
 
-const messages: Partial<Record<CoreError, string>> = {
+type DesktopError = CoreError | StartupError;
+
+const messages: Partial<Record<DesktopError, string>> = {
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
@@ -21,10 +23,15 @@ const messages: Partial<Record<CoreError, string>> = {
   cli_timeout: "Git did not respond in time.",
   storage: "Devpulse could not access its local database.",
   invalid_monitor_config: "Devpulse could not read valid checks from .devpulse/monitors.json.",
+  activity_unavailable: "GitHub Actions activity is unavailable.",
+  project_note_too_long: "Project notes cannot exceed 2,000 characters.",
+  startup_unavailable: "Windows startup is available only in the installed app.",
+  startup_operation_failed: "Devpulse could not access Windows startup settings.",
+  startup_registration_conflict: "Another Windows startup entry already uses the Devpulse name.",
   terraform_busy: "A Terraform preview is already open or running. Wait for it to finish.",
 };
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: CoreError };
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopError };
 
 async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
   let result: Result<T>;
@@ -48,11 +55,18 @@ export const desktop = {
   listSnapshots: (projectId: string) => unwrap(commands.listSnapshots(projectId)),
   compareSnapshots: (projectId: string, previousId: string, currentId: string) =>
     unwrap(commands.compareSnapshots(projectId, previousId, currentId)),
+  getProjectNote: (projectId: string) => unwrap(commands.getProjectNote(projectId)),
+  saveProjectNote: (projectId: string, text: string) => unwrap(commands.saveProjectNote(projectId, text)),
   inspectEnvironment: (projectId: string) => unwrap(commands.inspectEnvironment(projectId)),
   listToolchain: () => unwrap(commands.listToolchain()),
   listDeployments: (projectId: string) => unwrap(commands.listDeployments(projectId)),
   refreshDeployments: (projectId: string, provider: DeployProvider | null) =>
     unwrap(commands.refreshDeployments(projectId, provider)),
+  getProjectActivity: (projectId: string) => unwrap(commands.getProjectActivity(projectId)),
+  getActionsRunDetail: (projectId: string, runId: string, attempt: number) =>
+    unwrap(commands.getActionsRunDetail(projectId, runId, attempt)),
+  getStartupState: () => unwrap(commands.getStartupState()),
+  setStartupEnabled: (enabled: boolean) => unwrap(commands.setStartupEnabled(enabled)),
   listMonitorHistory: (projectId: string) => unwrap(commands.listMonitorHistory(projectId)),
   checkMonitors: (projectId: string) => unwrap(commands.checkMonitors(projectId)),
   listTerraformRuns: (projectId: string) => unwrap(commands.listTerraformRuns(projectId)),

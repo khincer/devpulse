@@ -20,6 +20,19 @@ fn rust_command_contract_generates_current_typescript_bindings() {
     for entry in ["listTerraformRuns:", "previewTerraform:"] {
         assert!(generated.contains(entry), "missing Terraform IPC: {entry}");
     }
+    for entry in [
+        "getProjectActivity:",
+        "getActionsRunDetail:",
+        "getProjectNote:",
+        "saveProjectNote:",
+        "getStartupState:",
+        "setStartupEnabled:",
+    ] {
+        assert!(
+            generated.contains(entry),
+            "missing delivery overview IPC: {entry}"
+        );
+    }
     for entry in ["applyTerraform:", "destroyTerraform:", "runTerraform:"] {
         assert!(
             !generated.contains(entry),

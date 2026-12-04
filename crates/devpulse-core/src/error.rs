@@ -11,6 +11,8 @@ pub enum CoreError {
     AlreadyRegistered,
     #[error("Project not found.")]
     ProjectNotFound,
+    #[error("Project notes cannot exceed 2,000 characters.")]
+    ProjectNoteTooLong,
     #[error("Trust the project folder before running local tools.")]
     NotTrusted,
     #[error("Git is not installed or was not found on PATH.")]
@@ -23,6 +25,8 @@ pub enum CoreError {
     CliTimeout,
     #[error("The project monitor configuration is invalid.")]
     InvalidMonitorConfig,
+    #[error("GitHub Actions activity is unavailable.")]
+    ActivityUnavailable,
     #[error("A Terraform preview is already in progress.")]
     TerraformBusy,
     #[error("The local project database operation failed.")]

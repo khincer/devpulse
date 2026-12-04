@@ -1,6 +1,8 @@
 use std::{
+    collections::HashMap,
     io,
     path::{Path, PathBuf},
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -13,7 +15,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::{
-    sync::Mutex,
+    sync::{Mutex, OwnedMutexGuard},
     time::{MissedTickBehavior, interval},
 };
 use tracing_appender::non_blocking::WorkerGuard;
@@ -28,8 +30,10 @@ const MONITOR_INTERVAL: Duration = Duration::from_secs(60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
+    pub(crate) note_repository: SqliteProjectRepository,
     pub dialogs: Mutex<()>,
     pub terraform_preview: Mutex<()>,
+    activity: Mutex<HashMap<Uuid, Weak<Mutex<()>>>>,
     refresh: Mutex<()>,
     _logs: WorkerGuard,
 }
@@ -50,11 +54,17 @@ impl AppState {
             .try_init()
             .map_err(io::Error::other)?;
         let repository = SqliteProjectRepository::open(&data_dir.join("devpulse.db")).await?;
-        let projects = ProjectService::new(repository, GitInspector::discover(), LocalProjectRoot);
+        let projects = ProjectService::new(
+            repository.clone(),
+            GitInspector::discover(),
+            LocalProjectRoot,
+        );
         Ok(Self {
             projects,
+            note_repository: repository,
             dialogs: Mutex::new(()),
             terraform_preview: Mutex::new(()),
+            activity: Mutex::new(HashMap::new()),
             refresh: Mutex::new(()),
             _logs: guard,
         })
@@ -67,6 +77,18 @@ impl AppState {
             .into_iter()
             .find(|project| project.id == id)
             .ok_or(CoreError::ProjectNotFound)
+    }
+
+    pub(crate) async fn lock_activity(&self, id: Uuid) -> OwnedMutexGuard<()> {
+        let mut gates = self.activity.lock().await;
+        gates.retain(|_, gate| gate.strong_count() > 0);
+        let gate = gates.get(&id).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let gate = Arc::new(Mutex::new(()));
+            gates.insert(id, Arc::downgrade(&gate));
+            gate
+        });
+        drop(gates);
+        gate.lock_owned().await
     }
 
     pub(crate) async fn capture(

@@ -3,6 +3,9 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { desktop } from "../desktop";
 import type { DeploymentRecord, DeployProvider, Project, ProviderError, ProviderOutcome } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
+import { ActionsRunDetail } from "./ActionsRunDetail";
+import type { ActionsRunSelection } from "./actionsDiagram";
+import { isProviderDeployment, localDayKey, localMidnight, pageDeployments, shiftLocalDay } from "./deploymentHistory";
 
 const providers: Record<DeployProvider, string> = {
   gh: "GitHub",
@@ -20,6 +23,7 @@ const providerErrors: Record<ProviderError, string> = {
   timed_out: "The provider did not respond in time. Cached history was kept.",
 };
 const deploymentTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const deploymentDay = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
 
 function statusKey(state: string) {
   return state.toLowerCase().replace(/[_-]+/g, " ").trim() || "unknown";
@@ -94,10 +98,18 @@ function RefreshOutcomes({ outcomes }: { outcomes: ProviderOutcome[] }) {
   );
 }
 
-export function DeploymentTimeline({ project }: { project: Project }) {
+export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
+  project: Project;
+  runSelection?: ActionsRunSelection;
+  onDismissRun?: () => void;
+}) {
   const client = useQueryClient();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [provider, setProvider] = useState<DeployProvider | "">("");
   const [state, setState] = useState("");
+  const [today, setToday] = useState(() => localDayKey(new Date()));
+  const [selectedDay, setSelectedDay] = useState<string>();
+  const [selectedPage, setSelectedPage] = useState<{ day: string; index: number }>();
   const [details, setDetails] = useState<DeploymentRecord>();
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   const filtersId = useId();
@@ -115,9 +127,34 @@ export function DeploymentTimeline({ project }: { project: Project }) {
     },
   });
 
-  const records = history.data ?? [];
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const updateToday = () => {
+      clearTimeout(timer);
+      const now = new Date();
+      const day = localDayKey(now);
+      setToday(day);
+      const midnight = localMidnight(shiftLocalDay(day, 1));
+      timer = setTimeout(updateToday, midnight.getTime() - now.getTime());
+    };
+    updateToday();
+    window.addEventListener("focus", updateToday);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", updateToday);
+    };
+  }, []);
+
+  const day = selectedDay ?? today;
+  const records = (history.data ?? []).filter(isProviderDeployment);
   const recordStates = [...new Set(records.map((record) => statusKey(record.state)))].sort();
-  const visible = records.filter((record) => (!provider || record.provider === provider) && (!state || statusKey(record.state) === state));
+  const { rows, page, pageCount } = pageDeployments(records, day,
+    (record) => (!provider || record.provider === provider) && (!state || statusKey(record.state) === state),
+    selectedPage?.day === day ? selectedPage.index : 0);
+  const chooseDay = (nextDay?: string) => {
+    setSelectedDay(nextDay);
+    setSelectedPage(undefined);
+  };
   const dismiss = () => {
     setDetails(undefined);
     detailsTrigger.current?.focus();
@@ -128,8 +165,8 @@ export function DeploymentTimeline({ project }: { project: Project }) {
       <header className="page-heading">
         <div className="heading-text">
           <p className="eyebrow">{project.name}</p>
-          <h1>Deployments</h1>
-          <p>Saved provider activity for this project.</p>
+          <h1 tabIndex={-1} ref={heading}>Deployments</h1>
+          <p>Deployments fetched from providers for this project.</p>
         </div>
         <button type="button" className="button primary" disabled={!project.trusted || refreshing}
           onClick={() => refresh.mutate(provider || null)}>
@@ -143,28 +180,48 @@ export function DeploymentTimeline({ project }: { project: Project }) {
       <ErrorNotice error={refresh.error} />
       <RefreshOutcomes outcomes={refresh.data ?? []} />
 
+      {runSelection?.projectId === project.id && onDismissRun && (
+        <ActionsRunDetail selection={runSelection} trusted={project.trusted} onDismiss={() => {
+          onDismissRun();
+          heading.current?.focus();
+        }} />
+      )}
+
       <section className="panel" aria-labelledby="deployment-history">
         <div className="panel-heading">
           <h2 id="deployment-history">Deployment history</h2>
-          {history.data && <span className="snapshot-state">{visible.length} of {records.length} records</span>}
+        </div>
+        <div className="deployment-day-controls" role="group" aria-label="Deployment day">
+          <time dateTime={day} aria-live="polite">{deploymentDay.format(localMidnight(day))}</time>
+          <div>
+            <button type="button" className="button secondary" onClick={() => chooseDay(shiftLocalDay(day, -1))}>Previous day</button>
+            <button type="button" className="button secondary" onClick={() => {
+              setToday(localDayKey(new Date()));
+              chooseDay();
+            }}>Today</button>
+            <button type="button" className="button secondary" disabled={day >= today}
+              onClick={() => chooseDay(shiftLocalDay(day, 1))}>Next day</button>
+          </div>
         </div>
         <div className="deployment-filters">
           <label htmlFor={`${filtersId}-provider`}>Provider
             <select id={`${filtersId}-provider`} value={provider}
-              onChange={(event) => setProvider(event.target.value as DeployProvider | "")}>
+              onChange={(event) => { setProvider(event.target.value as DeployProvider | ""); setSelectedPage(undefined); }}>
               <option value="">All providers</option>
               {providerChoices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
           <label htmlFor={`${filtersId}-state`}>Status
             <select id={`${filtersId}-state`} value={state}
-              onChange={(event) => setState(event.target.value)}>
+              onChange={(event) => { setState(event.target.value); setSelectedPage(undefined); }}>
               <option value="">All statuses</option>
               {recordStates.map((item) => <option key={item} value={item}>{formatState(item)}</option>)}
             </select>
           </label>
           {(provider || state) && (
-            <button type="button" className="button secondary" onClick={() => { setProvider(""); setState(""); }}>
+            <button type="button" className="button secondary" onClick={() => {
+              setProvider(""); setState(""); setSelectedPage(undefined);
+            }}>
               Clear filters
             </button>
           )}
@@ -176,9 +233,9 @@ export function DeploymentTimeline({ project }: { project: Project }) {
             <button type="button" className="button secondary" onClick={() => void history.refetch()}>Retry history</button>
           </div>
         )}
-        {visible.length > 0 && (
+        {rows.length > 0 && (
           <ol className="deployment-list">
-            {visible.map((record) => (
+            {rows.map((record) => (
               <li key={`${record.provider}:${record.external_id}`}>
                 <button className="deployment-row" type="button" aria-haspopup="dialog" onClick={(event) => {
                   detailsTrigger.current = event.currentTarget;
@@ -195,11 +252,20 @@ export function DeploymentTimeline({ project }: { project: Project }) {
             ))}
           </ol>
         )}
-        {history.isSuccess && visible.length === 0 && (
+        {pageCount > 1 && (
+          <div className="deployment-row-controls" role="group" aria-label="Deployment pages">
+            <button type="button" className="button secondary" disabled={page === 0}
+              onClick={() => setSelectedPage({ day, index: page - 1 })}>Previous page</button>
+            <span className="snapshot-state" role="status">Page {page + 1} of {pageCount}</span>
+            <button type="button" className="button secondary" disabled={page === pageCount - 1}
+              onClick={() => setSelectedPage({ day, index: page + 1 })}>Next page</button>
+          </div>
+        )}
+        {history.isSuccess && rows.length === 0 && (
           <p className="section-note">
-            {records.length ? "No deployments match these filters."
-              : project.trusted ? "No saved deployments yet. Refresh history to import provider activity."
-                : "No saved deployments yet."}
+            {provider || state ? "No deployments match these filters."
+              : project.trusted ? "No saved deployments for this day. Refresh history to check providers."
+                : "No saved deployments for this day."}
           </p>
         )}
       </section>

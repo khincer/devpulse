@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GitStatusReport, Project, SnapshotDiff } from "../desktop";
 import { desktop } from "../desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "../ui";
+import { DeliveryStatus } from "./DeliveryStatus";
+import { ProjectNotes } from "./ProjectNotes";
+import type { ActionsRunSelection } from "./actionsDiagram";
 
 export const projectsKey = ["projects"] as const;
 export const snapshotsKey = (projectId: string) => ["snapshots", projectId] as const;
@@ -91,7 +94,10 @@ function Comparison({ projectId, previousId, currentId }: {
   );
 }
 
-export function ProjectOverview({ project }: { project: Project }) {
+export function ProjectOverview({ project, onOpenRun }: {
+  project: Project;
+  onOpenRun: (selection: ActionsRunSelection) => void;
+}) {
   const client = useQueryClient();
   const [snapshotId, setSnapshotId] = useState("");
   const path = displayPath(project.root_path);
@@ -145,6 +151,8 @@ export function ProjectOverview({ project }: { project: Project }) {
           </button>
         )}
       </header>
+
+      <DeliveryStatus project={project} onOpenRun={onOpenRun} />
 
       <div className="trust-strip">
         <Icon name="lock" size={18} />
@@ -206,6 +214,7 @@ export function ProjectOverview({ project }: { project: Project }) {
           </div>
         )}
       </section>
+      <ProjectNotes projectId={project.id} getProjectNote={desktop.getProjectNote} saveProjectNote={desktop.saveProjectNote} />
     </>
   );
 }

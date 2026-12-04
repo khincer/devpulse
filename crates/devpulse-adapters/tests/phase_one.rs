@@ -94,6 +94,7 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         "monitor_samples",
         "monitor_targets",
         "project_monitor_history",
+        "project_notes",
         "project_snapshots",
         "projects",
         "secret_keys",

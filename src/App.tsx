@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+import { StartupSetting } from "./StartupSetting";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
 import { EnvironmentView } from "./views/EnvironmentView";
 import { MonitorHistory } from "./views/MonitorHistory";
 import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
 import { TerraformHistory } from "./views/TerraformHistory";
 import { ToolchainView } from "./views/ToolchainView";
+import type { ActionsRunSelection } from "./views/actionsDiagram";
 
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
@@ -24,6 +26,7 @@ export function App() {
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
   const [selectedId, setSelectedId] = useState("");
+  const [runSelection, setRunSelection] = useState<ActionsRunSelection>();
   const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
   const registration = useMutation({
     mutationFn: desktop.registerProject,
@@ -34,6 +37,7 @@ export function App() {
         project,
       ]);
       setSelectedId(project.id);
+      setRunSelection(undefined);
       setView("overview");
       void client.invalidateQueries({ queryKey: projectsKey });
     },
@@ -79,7 +83,7 @@ export function App() {
             {views.map((item) => (
               <button type="button" className="rail-action"
                 aria-current={view === item.id ? "page" : undefined}
-                key={item.id} onClick={() => setView(item.id)}>
+                key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
                 <Icon name={item.icon} size={18} />{item.title}
               </button>
             ))}
@@ -97,7 +101,11 @@ export function App() {
                 <li key={project.id}>
                   <button type="button" className="rail-action project-link"
                     aria-current={project.id === selected?.id ? "true" : undefined}
-                    onClick={() => { setSelectedId(project.id); if (view === "toolchain") setView("overview"); }}
+                    onClick={() => {
+                      if (selected?.id !== project.id) setRunSelection(undefined);
+                      setSelectedId(project.id);
+                      if (view === "toolchain") setView("overview");
+                    }}
                     title={displayPath(project.root_path)}>
                     <Icon name="folder" size={17} />
                     <span>{project.name}</span>
@@ -107,6 +115,7 @@ export function App() {
               ))}</ul>
             ) : <p className="rail-empty">{projects.isPending ? "Loading projects…" : "No folders registered."}</p>}
           </nav>
+          <StartupSetting getState={desktop.getStartupState} setEnabled={desktop.setStartupEnabled} />
         </aside>
         <main id="workspace" className="workspace" tabIndex={-1}>
           <div className="workspace-content">
@@ -122,12 +131,17 @@ export function App() {
             ) : selected ? view === "environment" ? (
               <EnvironmentView project={selected} key={selected.id} />
             ) : view === "deployments" ? (
-              <DeploymentTimeline project={selected} key={selected.id} />
+              <DeploymentTimeline project={selected} key={selected.id}
+                runSelection={runSelection} onDismissRun={() => setRunSelection(undefined)} />
             ) : view === "monitoring" ? (
               <MonitorHistory project={selected} key={selected.id} />
             ) : view === "terraform" ? (
               <TerraformHistory project={selected} key={selected.id} />
-            ) : <ProjectOverview project={selected} key={selected.id} /> : (
+            ) : <ProjectOverview project={selected} key={selected.id} onOpenRun={(selection) => {
+              setSelectedId(selection.projectId);
+              setRunSelection(selection);
+              setView("deployments");
+            }} /> : (
               <section className="panel welcome" aria-labelledby="welcome-heading">
                 <div className="welcome-icon"><Icon name="folder" size={28} /></div>
                 <p className="eyebrow">{view === "overview" ? "Projects" : views.find((item) => item.id === view)?.title}</p>

@@ -14,6 +14,9 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+const PROJECT_NOTE_LIMIT: usize = 2_000;
+
+#[derive(Clone)]
 pub struct SqliteProjectRepository {
     pool: SqlitePool,
 }
@@ -39,6 +42,61 @@ impl SqliteProjectRepository {
             .await
             .map_err(|_| CoreError::Storage)?;
         Ok(Self { pool })
+    }
+
+    pub async fn get_project_note(&self, project_id: Uuid) -> Result<Option<String>, CoreError> {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT project_notes.note FROM projects
+             LEFT JOIN project_notes ON projects.id = project_notes.project_id
+             WHERE projects.id = ?",
+        )
+        .bind(project_id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?
+        .ok_or(CoreError::ProjectNotFound)
+    }
+
+    pub async fn save_project_note(
+        &self,
+        project_id: Uuid,
+        text: &str,
+    ) -> Result<Option<String>, CoreError> {
+        if text.chars().take(PROJECT_NOTE_LIMIT + 1).count() > PROJECT_NOTE_LIMIT {
+            return Err(CoreError::ProjectNoteTooLong);
+        }
+
+        let project_id = project_id.to_string();
+        if !text.trim().is_empty() {
+            return sqlx::query_scalar::<_, String>(
+                "INSERT INTO project_notes (project_id, note)
+                 SELECT id, ? FROM projects WHERE id = ?
+                 ON CONFLICT(project_id) DO UPDATE SET note = excluded.note
+                 RETURNING note",
+            )
+            .bind(text)
+            .bind(project_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)?
+            .map(Some)
+            .ok_or(CoreError::ProjectNotFound);
+        }
+
+        let mut transaction = self.pool.begin().await.map_err(storage)?;
+        sqlx::query("DELETE FROM project_notes WHERE project_id = ?")
+            .bind(&project_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage)?;
+        sqlx::query_scalar::<_, i64>("SELECT 1 FROM projects WHERE id = ?")
+            .bind(project_id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(storage)?
+            .ok_or(CoreError::ProjectNotFound)?;
+        transaction.commit().await.map_err(storage)?;
+        Ok(None)
     }
 }
 
