@@ -1,6 +1,6 @@
 # Project folder, Git details, and Terraform topology
 
-Devpulse should let users reconnect a moved project, inspect local Git changes and commits, and see the infrastructure declared in Terraform without running a preview.
+Devpulse should let users reconnect a moved project, browse Git branches and merges, triage open pull requests, and see the infrastructure declared in Terraform without running a preview.
 
 ## Project folder
 
@@ -8,11 +8,26 @@ Use the native folder picker to change the registered location. This updates Dev
 
 Update the path and clear trust atomically. Serialize this change with trust changes and project tool activity. A trust confirmation must apply only to the exact folder shown in the dialog. Invalidate current path-derived results on success; keep saved records as history rather than presenting them as the new folder's current state.
 
-## Git details
+## Git history and working tree
 
-Extend the Git view with the latest 20 commits reachable from HEAD (short hash, subject, author, and date) and up to 200 changed paths (index and working-tree status, plus original path for renames). Keep the existing branch, upstream, ahead/behind, and status totals. Label the file list when truncated and distinguish an empty repository, a clean working tree, and unavailable details.
+Replace the proposed flat commit list with [Git Graph-style lanes](https://github.com/mhutchie/vscode-git-graph). Draw the actual parent links so branch divergence and merges are visible. Show short hash, subject, author, date, and branch labels. Include history reachable from HEAD and every local and remote-tracking branch, not just the current branch. Remote-tracking refs reflect the local clone's last known positions; do not fetch implicitly.
+
+Load history in bounded pages in topological order, retaining lane continuity as older commits load. Mark shallow or otherwise unavailable history instead of implying a branch ends. Provide keyboard access to commit details and text equivalents for parent links.
+
+Show uncommitted changes separately from commits, with up to 200 paths (index and working-tree status, plus original path for renames). Keep the existing branch, upstream, ahead/behind, and status totals. Label the file list when truncated and distinguish an empty repository, a clean working tree, and unavailable details.
 
 Read details on demand for trusted projects, using fixed local Git reads with bounded time and output. Keep commit subjects and file names out of saved snapshots. Do not fetch, stage, switch branches, read file contents, or render patches. Treat paths and commit subjects as plain text. Use the machine-readable [Git status format](https://git-scm.com/docs/git-status#_porcelain_format_version_2) rather than parsing terminal output.
+
+## Open pull requests
+
+List all open PRs for the selected project's GitHub repository, including clearly marked drafts and PRs from forks. Show the PR number, title, author, head and base branches, and a link to GitHub. Paginate the list rather than silently dropping older PRs. Match a PR to a graph commit by exact head SHA where that commit is available locally; a missing match does not hide the PR.
+
+| Badge | When to show it |
+| --- | --- |
+| Review required | GitHub reports that the PR still requires review. |
+| Your review requested | GitHub reports an outstanding review request for the signed-in user. |
+
+Show both badges when both conditions hold. Do not infer a personal request from a team request or a repository-wide requirement. Treat missing review data as unknown, not as approval. Use Devpulse's existing authenticated GitHub CLI integration for read-only requests. Keep the local graph usable when the project has no GitHub remote, sign-in is unavailable, or GitHub returns an error. Do not submit reviews, modify PRs, or store credentials.
 
 ## Terraform topology
 
@@ -26,8 +41,9 @@ Keep reads inside the trusted project, including after resolving Windows links. 
 
 ## Delivery and verification
 
-Land the folder change first, then Git details, then Terraform topology. Parser and graph rendering choices remain open, but must support the boundaries above.
+Land the folder change first, then Git history and open PRs, then Terraform topology. Parser and graph rendering choices remain open, but must support the boundaries above.
 
 - Verify relocation preserves identity and history, rejects duplicates without changing trust, and cannot transfer trust or display stale results across folders.
 - Test Git against real local fixtures for unborn and detached HEAD, staged and unstaged changes to one file, renames, conflicts, special characters, and truncation.
+- Verify lanes for diverging branches, multiple merge parents, and history page boundaries. Verify PR pagination, drafts, forked branches, unknown review status, and each badge independently and together.
 - Test Terraform fixtures for cross-file references, explicit dependencies, unsupported and malformed input, link escapes, and graph size limits. Confirm a graph load never starts Terraform. Verify keyboard access to the dependency list.
