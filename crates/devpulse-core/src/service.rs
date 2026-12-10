@@ -37,10 +37,11 @@ where
     pub async fn preview_terraform(
         &self,
         id: Uuid,
+        approved_root: &Path,
         planner: &impl TerraformPlanner,
     ) -> Result<TerraformRun, CoreError> {
         let _project = self.lock_project(id).await;
-        let project = self.project(id).await?;
+        let project = self.project_at(id, approved_root).await?;
         if !project.trusted {
             return Err(CoreError::NotTrusted);
         }
@@ -207,6 +208,27 @@ impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectServi
         self.repository.list_projects().await
     }
 
+    pub async fn relocate_project(&self, id: Uuid, selected: &Path) -> Result<Project, CoreError> {
+        let _project = self.lock_project(id).await;
+        let root = self.folders.resolve(selected).await?;
+        let current = self.project(id).await?;
+        if current.root_path == root {
+            return Ok(current);
+        }
+        self.repository.relocate_project(id, &root).await
+    }
+
+    pub async fn trust_project_folder(
+        &self,
+        id: Uuid,
+        approved_root: &Path,
+    ) -> Result<Project, CoreError> {
+        let _project = self.lock_project(id).await;
+        let _gate = self.trust_gate.lock().await;
+        self.project_at(id, approved_root).await?;
+        self.repository.set_trust(id, true).await
+    }
+
     pub async fn set_project_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
         // A queued Terraform revocation must not hold the gate used by unrelated project tools.
         let _project = self.lock_project(id).await;
@@ -255,5 +277,13 @@ impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectServi
             .project(id)
             .await?
             .ok_or(CoreError::ProjectNotFound)
+    }
+
+    async fn project_at(&self, id: Uuid, approved_root: &Path) -> Result<Project, CoreError> {
+        let project = self.project(id).await?;
+        if project.root_path != approved_root {
+            return Err(CoreError::ProjectFolderChanged);
+        }
+        Ok(project)
     }
 }

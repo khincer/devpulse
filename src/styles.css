@@ -114,6 +114,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .heading-text { min-inline-size: 0; }
 .heading-text > h1 { margin-block: .3rem; }
 .heading-text > p:not(.eyebrow) { color: var(--muted); }
+.project-heading-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .path { overflow-wrap: anywhere; font: .82rem/1.6 var(--mono); }
 .button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: .48rem; padding: .6rem .8rem; min-block-size: 2.94rem; border-radius: .31rem; border: 1px solid transparent; font-weight: 600; font-size: .89rem; line-height: 1.22; }
 .button svg { flex: none; }

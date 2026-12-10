@@ -8,6 +8,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	listProjects: (options?: InvokeOptions) => typedError<Project[], CoreError>(__TAURI_INVOKE("list_projects", undefined, options)),
 	registerProject: (options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("register_project", undefined, options)),
+	relocateProject: (projectId: string, options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("relocate_project", { projectId }, options)),
 	setProjectTrust: (projectId: string, trusted: boolean, options?: InvokeOptions) => typedError<Project, CoreError>(__TAURI_INVOKE("set_project_trust", { projectId, trusted }, options)),
 	captureSnapshot: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize, CoreError>(__TAURI_INVOKE("capture_snapshot", { projectId }, options)),
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
@@ -114,7 +115,7 @@ export type CliToolStatus_Serialize = {
 	auth_state: CliProbeState,
 };
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
 
 export type DeployProvider = "gh" | "vercel" | "railway" | "aws";
 

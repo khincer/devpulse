@@ -42,6 +42,14 @@ impl ProjectRepository for Store {
         Ok(self.projects.lock().unwrap().values().cloned().collect())
     }
 
+    async fn relocate_project(&self, id: Uuid, root: &Path) -> Result<Project, CoreError> {
+        let mut projects = self.projects.lock().unwrap();
+        let project = projects.get_mut(&id).ok_or(CoreError::ProjectNotFound)?;
+        project.root_path = root.to_path_buf();
+        project.trusted = false;
+        Ok(project.clone())
+    }
+
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
         let mut projects = self.projects.lock().unwrap();
         let project = projects.get_mut(&id).ok_or(CoreError::ProjectNotFound)?;
@@ -83,6 +91,15 @@ struct PausedPlanner {
     release: Notify,
 }
 
+struct UnexpectedPlanner;
+
+#[async_trait]
+impl TerraformPlanner for UnexpectedPlanner {
+    async fn preview(&self, _: &Project) -> TerraformPreview {
+        panic!("A stale folder approval must not start Terraform")
+    }
+}
+
 #[async_trait]
 impl TerraformPlanner for PausedPlanner {
     async fn preview(&self, _: &Project) -> TerraformPreview {
@@ -99,8 +116,13 @@ struct Root;
 
 #[async_trait]
 impl ProjectRootResolver for Root {
-    async fn resolve(&self, _: &Path) -> Result<PathBuf, CoreError> {
-        Ok(std::env::temp_dir().join("devpulse-project"))
+    async fn resolve(&self, selected: &Path) -> Result<PathBuf, CoreError> {
+        let name = if selected == Path::new("replacement") {
+            "replacement"
+        } else {
+            "devpulse-project"
+        };
+        Ok(std::env::temp_dir().join(name))
     }
 }
 
@@ -174,20 +196,82 @@ async fn a_revocation_queued_behind_a_preview_still_precedes_later_git_launches(
     service.set_project_trust(project.id, true).await.unwrap();
     let planner = PausedPlanner::default();
 
-    let (run, ()) = tokio::join!(service.preview_terraform(project.id, &planner), async {
-        planner.entered.notified().await;
-        let mut revoke = std::pin::pin!(service.set_project_trust(project.id, false));
-        let mut capture = std::pin::pin!(service.capture_snapshot(project.id));
-        std::future::poll_fn(|context| {
-            assert!(revoke.as_mut().poll(context).is_pending());
-            assert!(capture.as_mut().poll(context).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        planner.release.notify_one();
-        assert!(!revoke.await.unwrap().trusted);
-        assert_eq!(capture.await, Err(CoreError::NotTrusted));
-    });
+    let (run, ()) = tokio::join!(
+        service.preview_terraform(project.id, &project.root_path, &planner),
+        async {
+            planner.entered.notified().await;
+            let mut revoke = std::pin::pin!(service.set_project_trust(project.id, false));
+            let mut capture = std::pin::pin!(service.capture_snapshot(project.id));
+            std::future::poll_fn(|context| {
+                assert!(revoke.as_mut().poll(context).is_pending());
+                assert!(capture.as_mut().poll(context).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            planner.release.notify_one();
+            assert!(!revoke.await.unwrap().trusted);
+            assert_eq!(capture.await, Err(CoreError::NotTrusted));
+        }
+    );
     assert!(run.is_ok());
     assert_eq!(git.0.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn approval_for_an_old_root_never_trusts_a_new_root() {
+    let git = Inspector::default();
+    let service = ProjectService::new(Store::default(), &git, Root);
+    let original = service
+        .register_project(Path::new("original"))
+        .await
+        .unwrap();
+    let moved = service
+        .relocate_project(original.id, Path::new("replacement"))
+        .await
+        .unwrap();
+
+    assert_ne!(original.root_path, moved.root_path);
+    assert_eq!(
+        service
+            .trust_project_folder(original.id, &original.root_path)
+            .await,
+        Err(CoreError::ProjectFolderChanged),
+    );
+    assert!(!service.list_projects().await.unwrap()[0].trusted);
+    assert!(
+        service
+            .trust_project_folder(original.id, &moved.root_path)
+            .await
+            .unwrap()
+            .trusted
+    );
+}
+
+#[tokio::test]
+async fn preview_approval_for_an_old_root_never_launches_on_a_retrusted_root() {
+    let git = Inspector::default();
+    let service = ProjectService::new(Store::default(), &git, Root);
+    let original = service
+        .register_project(Path::new("original"))
+        .await
+        .unwrap();
+    service
+        .trust_project_folder(original.id, &original.root_path)
+        .await
+        .unwrap();
+    let moved = service
+        .relocate_project(original.id, Path::new("replacement"))
+        .await
+        .unwrap();
+    service
+        .trust_project_folder(moved.id, &moved.root_path)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service
+            .preview_terraform(original.id, &original.root_path, &UnexpectedPlanner)
+            .await,
+        Err(CoreError::ProjectFolderChanged),
+    );
 }

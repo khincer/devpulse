@@ -86,40 +86,47 @@ async fn same_project_revocation_queues_before_another_preview_and_history_survi
     let path = temp.path().join("devpulse.db");
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
-    let id = service.register_project(temp.path()).await.unwrap().id;
+    let project = service.register_project(temp.path()).await.unwrap();
+    let id = project.id;
     let planner = PausedPlanner::default();
     assert_eq!(
-        service.preview_terraform(id, &planner).await,
+        service
+            .preview_terraform(id, &project.root_path, &planner)
+            .await,
         Err(CoreError::NotTrusted)
     );
     assert_eq!(planner.calls.load(Ordering::Relaxed), 0);
 
     service.set_project_trust(id, true).await.unwrap();
-    let (run, ()) = tokio::join!(service.preview_terraform(id, &planner), async {
-        planner.entered.notified().await;
-        let mut revoke = std::pin::pin!(service.set_project_trust(id, false));
-        let should_not_run = StaticPlanner(TerraformOutcome::Failed, None);
-        let mut waiting_preview = std::pin::pin!(service.preview_terraform(id, &should_not_run));
-        let mut waiting_monitor = std::pin::pin!(service.check_monitors(id, &UnexpectedProbe));
-        std::future::poll_fn(|context| {
-            assert!(revoke.as_mut().poll(context).is_pending());
-            assert!(waiting_preview.as_mut().poll(context).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        assert!(
-            tokio::time::timeout(
-                std::time::Duration::from_millis(100),
-                waiting_monitor.as_mut(),
-            )
-            .await
-            .is_err()
-        );
-        planner.release.notify_one();
-        assert!(!revoke.await.unwrap().trusted);
-        assert_eq!(waiting_preview.await, Err(CoreError::NotTrusted));
-        assert_eq!(waiting_monitor.await, Err(CoreError::NotTrusted));
-    });
+    let (run, ()) = tokio::join!(
+        service.preview_terraform(id, &project.root_path, &planner),
+        async {
+            planner.entered.notified().await;
+            let mut revoke = std::pin::pin!(service.set_project_trust(id, false));
+            let should_not_run = StaticPlanner(TerraformOutcome::Failed, None);
+            let mut waiting_preview =
+                std::pin::pin!(service.preview_terraform(id, &project.root_path, &should_not_run));
+            let mut waiting_monitor = std::pin::pin!(service.check_monitors(id, &UnexpectedProbe));
+            std::future::poll_fn(|context| {
+                assert!(revoke.as_mut().poll(context).is_pending());
+                assert!(waiting_preview.as_mut().poll(context).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+            assert!(
+                tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    waiting_monitor.as_mut(),
+                )
+                .await
+                .is_err()
+            );
+            planner.release.notify_one();
+            assert!(!revoke.await.unwrap().trusted);
+            assert_eq!(waiting_preview.await, Err(CoreError::NotTrusted));
+            assert_eq!(waiting_monitor.await, Err(CoreError::NotTrusted));
+        }
+    );
     let run = run.unwrap();
     assert_eq!(run.outcome, TerraformOutcome::Changes);
     assert_eq!(run.counts.unwrap().add, 3);
@@ -139,7 +146,8 @@ async fn preview_does_not_hold_other_projects_trust_gate() {
     let path = temp.path().join("devpulse.db");
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
-    let id = service.register_project(temp.path()).await.unwrap().id;
+    let project = service.register_project(temp.path()).await.unwrap();
+    let id = project.id;
     let other = temp.path().join("another-project");
     std::fs::create_dir(&other).unwrap();
     let other_id = service.register_project(&other).await.unwrap().id;
@@ -147,16 +155,19 @@ async fn preview_does_not_hold_other_projects_trust_gate() {
     service.set_project_trust(other_id, true).await.unwrap();
     let planner = PausedPlanner::default();
 
-    let (run, revoked) = tokio::join!(service.preview_terraform(id, &planner), async {
-        planner.entered.notified().await;
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            service.set_project_trust(other_id, false),
-        )
-        .await;
-        planner.release.notify_one();
-        result.unwrap().unwrap()
-    });
+    let (run, revoked) = tokio::join!(
+        service.preview_terraform(id, &project.root_path, &planner),
+        async {
+            planner.entered.notified().await;
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                service.set_project_trust(other_id, false),
+            )
+            .await;
+            planner.release.notify_one();
+            result.unwrap().unwrap()
+        }
+    );
     assert_eq!(run.unwrap().outcome, TerraformOutcome::Changes);
     assert!(!revoked.trusted);
 }
@@ -167,7 +178,8 @@ async fn preview_records_sanitized_failures_and_allows_output_only_changes() {
     let path = temp.path().join("devpulse.db");
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
-    let id = service.register_project(temp.path()).await.unwrap().id;
+    let project = service.register_project(temp.path()).await.unwrap();
+    let id = project.id;
     service.set_project_trust(id, true).await.unwrap();
     let mut expected = Vec::new();
     for (outcome, counts, expected_outcome, expected_counts) in [
@@ -218,7 +230,7 @@ async fn preview_records_sanitized_failures_and_allows_output_only_changes() {
         ),
     ] {
         let run = service
-            .preview_terraform(id, &StaticPlanner(outcome, counts))
+            .preview_terraform(id, &project.root_path, &StaticPlanner(outcome, counts))
             .await
             .unwrap();
         assert_eq!(
@@ -377,7 +389,11 @@ async fn phase_three_database_and_legacy_terraform_metadata_survive_additive_mig
             .is_empty()
     );
     let new = service
-        .preview_terraform(project, &StaticPlanner(TerraformOutcome::Failed, None))
+        .preview_terraform(
+            project,
+            temp.path(),
+            &StaticPlanner(TerraformOutcome::Failed, None),
+        )
         .await
         .unwrap();
     assert_eq!(service.list_terraform_runs(project).await.unwrap(), [new]);

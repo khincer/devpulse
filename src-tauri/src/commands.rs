@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use devpulse_adapters::{CliDeploymentProvider, LocalTerraformPlanner};
 use devpulse_adapters::{CliToolStatus, ProjectEnvReport, inspect_project_env, inspect_toolchain};
 use devpulse_core::{
@@ -23,9 +25,41 @@ pub(crate) async fn register_project(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<Project>, CoreError> {
-    let _dialog = state.dialogs.lock().await;
+    let path = {
+        let _dialog = state.dialogs.lock().await;
+        pick_project_folder(&app, "Register a project folder").await?
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    state.projects.register_project(&path).await.map(Some)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn relocate_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Option<Project>, CoreError> {
+    let path = {
+        let _dialog = state.dialogs.lock().await;
+        pick_project_folder(&app, "Change project folder").await?
+    };
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let _activity = state.lock_activity(project_id).await;
+    state
+        .projects
+        .relocate_project(project_id, &path)
+        .await
+        .map(Some)
+}
+
+async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {
     let (respond, selection) = oneshot::channel();
-    let mut picker = app.dialog().file().set_title("Register a project folder");
+    let mut picker = app.dialog().file().set_title(title);
     if let Some(window) = app.get_webview_window("main") {
         picker = picker.set_parent(&window);
     }
@@ -38,10 +72,9 @@ pub(crate) async fn register_project(
     else {
         return Ok(None);
     };
-    let path = path
-        .into_path()
-        .map_err(|_| CoreError::InvalidProjectFolder)?;
-    state.projects.register_project(&path).await.map(Some)
+    path.into_path()
+        .map(Some)
+        .map_err(|_| CoreError::InvalidProjectFolder)
 }
 
 #[tauri::command]
@@ -57,7 +90,7 @@ pub(crate) async fn set_project_trust(
         return state.projects.set_project_trust(project_id, false).await;
     }
 
-    let _dialog = state.dialogs.lock().await;
+    let dialog = state.dialogs.lock().await;
     let project = state.project(project_id).await?;
     if project.trusted {
         return Ok(project);
@@ -81,8 +114,12 @@ pub(crate) async fn set_project_trust(
     if !confirmation.await.unwrap_or(false) {
         return state.project(project_id).await;
     }
+    drop(dialog);
     let _activity = state.lock_activity(project_id).await;
-    state.projects.set_project_trust(project_id, true).await
+    state
+        .projects
+        .trust_project_folder(project_id, &project.root_path)
+        .await
 }
 
 #[tauri::command]
@@ -132,6 +169,7 @@ pub(crate) async fn inspect_environment(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> Result<ProjectEnvReport, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
     let project = state.project(project_id).await?;
     inspect_project_env(&project.root_path).await
 }
@@ -238,7 +276,7 @@ pub(crate) async fn preview_terraform(
 
     state
         .projects
-        .preview_terraform(project_id, &LocalTerraformPlanner)
+        .preview_terraform(project_id, &project.root_path, &LocalTerraformPlanner)
         .await
         .map(Some)
 }

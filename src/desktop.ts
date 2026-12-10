@@ -16,6 +16,7 @@ const messages: Partial<Record<DesktopError, string>> = {
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
+  project_folder_changed: "The project folder changed. Retry the action for the new folder.",
   not_trusted: "Trust this folder before running project commands.",
   cli_not_found: "Git was not found on PATH.",
   not_git_root: "Select the root of a Git worktree to capture a snapshot.",
@@ -49,6 +50,7 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
 export const desktop = {
   listProjects: () => unwrap(commands.listProjects()),
   registerProject: () => unwrap(commands.registerProject()),
+  relocateProject: (projectId: string) => unwrap(commands.relocateProject(projectId)),
   setProjectTrust: (projectId: string, trusted: boolean) =>
     unwrap(commands.setProjectTrust(projectId, trusted)),
   captureSnapshot: (projectId: string) => unwrap(commands.captureSnapshot(projectId)),

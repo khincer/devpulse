@@ -42,6 +42,26 @@ export function App() {
       void client.invalidateQueries({ queryKey: projectsKey });
     },
   });
+  const relocation = useMutation({
+    mutationFn: (project: Project) => desktop.relocateProject(project.id),
+    onSuccess: async (next, previous) => {
+      if (!next || next.root_path === previous.root_path) return;
+      const staleQueries = [
+        { queryKey: ["project-activity", previous.id, previous.root_path], exact: true },
+        { queryKey: ["environment", previous.id, previous.root_path], exact: true },
+        { queryKey: ["actions-run", previous.id] },
+      ];
+      await Promise.all([
+        client.cancelQueries({ queryKey: projectsKey, exact: true }),
+        ...staleQueries.map((filters) => client.cancelQueries(filters)),
+      ]);
+      setRunSelection((selection) => selection?.projectId === next.id ? undefined : selection);
+      client.setQueryData<Project[]>(projectsKey, (items) =>
+        items?.map((item) => item.id === next.id ? next : item),
+      );
+      staleQueries.forEach((filters) => client.removeQueries(filters));
+    },
+  });
   const projectList = projects.data ?? [];
   const selected = projectList.find((project) => project.id === selectedId) ?? projectList[0];
 
@@ -137,11 +157,15 @@ export function App() {
               <MonitorHistory project={selected} key={selected.id} />
             ) : view === "terraform" ? (
               <TerraformHistory project={selected} key={selected.id} />
-            ) : <ProjectOverview project={selected} key={selected.id} onOpenRun={(selection) => {
-              setSelectedId(selection.projectId);
-              setRunSelection(selection);
-              setView("deployments");
-            }} /> : (
+            ) : <ProjectOverview project={selected} key={selected.id}
+              onChangeFolder={() => relocation.mutate(selected)}
+              isChangingFolder={relocation.isPending}
+              folderChangeError={relocation.variables?.id === selected.id ? relocation.error : null}
+              onOpenRun={(selection) => {
+                setSelectedId(selection.projectId);
+                setRunSelection(selection);
+                setView("deployments");
+              }} /> : (
               <section className="panel welcome" aria-labelledby="welcome-heading">
                 <div className="welcome-icon"><Icon name="folder" size={28} /></div>
                 <p className="eyebrow">{view === "overview" ? "Projects" : views.find((item) => item.id === view)?.title}</p>

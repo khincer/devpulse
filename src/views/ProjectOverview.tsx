@@ -94,9 +94,12 @@ function Comparison({ projectId, previousId, currentId }: {
   );
 }
 
-export function ProjectOverview({ project, onOpenRun }: {
+export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChangingFolder, folderChangeError }: {
   project: Project;
   onOpenRun: (selection: ActionsRunSelection) => void;
+  onChangeFolder: () => void;
+  isChangingFolder: boolean;
+  folderChangeError: Error | null;
 }) {
   const client = useQueryClient();
   const [snapshotId, setSnapshotId] = useState("");
@@ -110,7 +113,7 @@ export function ProjectOverview({ project, onOpenRun }: {
     mutationFn: (trusted: boolean) => desktop.setProjectTrust(project.id, trusted),
     onSuccess: (next) => {
       client.setQueryData<Project[]>(projectsKey, (projects) =>
-        projects?.map((item) => item.id === next.id ? next : item),
+        projects?.map((item) => item.id === next.id && item.root_path === next.root_path ? next : item),
       );
     },
   });
@@ -131,7 +134,7 @@ export function ProjectOverview({ project, onOpenRun }: {
     : current.git.conflicted > 0 ? "Conflicts present"
     : changedCount(current.git) > 0 ? "Working tree changes"
     : "Clean working tree";
-  const busy = capture.isPending || trust.isPending;
+  const busy = capture.isPending || trust.isPending || isChangingFolder;
 
   return (
     <>
@@ -141,15 +144,24 @@ export function ProjectOverview({ project, onOpenRun }: {
           <h1>{project.name}</h1>
           <p className="path">{path}</p>
         </div>
-        {project.trusted && (
-          <button type="button" className="button primary" disabled={busy} onClick={() => {
+        <div className="project-heading-actions">
+          <button type="button" className="button secondary" disabled={busy} onClick={() => {
             trust.reset();
-            capture.mutate();
+            capture.reset();
+            onChangeFolder();
           }}>
-            <Icon name="snapshot" size={17} />
-            {capture.isPending ? "Capturing…" : "Capture snapshot"}
+            {isChangingFolder ? "Changing folder…" : "Change folder"}
           </button>
-        )}
+          {project.trusted && (
+            <button type="button" className="button primary" disabled={busy} onClick={() => {
+              trust.reset();
+              capture.mutate();
+            }}>
+              <Icon name="snapshot" size={17} />
+              {capture.isPending ? "Capturing…" : "Capture snapshot"}
+            </button>
+          )}
+        </div>
       </header>
 
       <DeliveryStatus project={project} onOpenRun={onOpenRun} />
@@ -168,7 +180,7 @@ export function ProjectOverview({ project, onOpenRun }: {
           {trust.isPending ? "Waiting…" : project.trusted ? "Revoke trust" : "Trust folder"}
         </button>
       </div>
-      <ErrorNotice error={trust.error ?? capture.error} />
+      <ErrorNotice error={folderChangeError ?? trust.error ?? capture.error} />
       {capture.isSuccess ? <p className="save-status" role="status">Snapshot saved.</p> : null}
 
       <section className="panel snapshot-panel" aria-label="Git snapshot">
@@ -189,6 +201,7 @@ export function ProjectOverview({ project, onOpenRun }: {
           </div>
         ) : current ? (
           <>
+            <p className="section-note">Recorded Git status from <time dateTime={current.captured_at}>{longTime.format(new Date(current.captured_at))}</time>.</p>
             <GitReport git={current.git} />
             <div className="history-control">
               <label htmlFor="snapshot-history">

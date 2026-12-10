@@ -10,6 +10,7 @@ vi.mock("./desktop", () => ({
     getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
     registerProject: vi.fn(),
+    relocateProject: vi.fn(),
     setProjectTrust: vi.fn(),
     captureSnapshot: vi.fn(),
     listSnapshots: vi.fn(),
@@ -86,6 +87,39 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("project workbench", () => {
+  it("keeps the current folder when the change picker is canceled", async () => {
+    const trusted = { ...project, trusted: true };
+    vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
+    vi.mocked(desktop.relocateProject).mockResolvedValue(null);
+    launch();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Change folder" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Change folder" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText(trusted.root_path)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Revoke trust" })).toBeTruthy();
+  });
+
+  it("sets the new folder as untrusted and retains saved snapshots without old live activity", async () => {
+    const trusted = { ...project, trusted: true };
+    const moved = { ...project, root_path: "D:\\relocated\\example-repo" };
+    vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
+    vi.mocked(desktop.relocateProject).mockResolvedValue(moved);
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([latest]);
+    vi.mocked(desktop.getProjectActivity).mockResolvedValue({
+      status: { kind: "deploying", run, target: "Staging", step: "Publish image" },
+      checked_at: "2026-11-28T14:00:00Z",
+    });
+    launch();
+
+    expect(await screen.findByRole("button", { name: /Deploying.*Staging/i })).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Change folder" }));
+    expect(await screen.findByText(moved.root_path)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Deploying.*Staging/i })).toBeNull();
+    expect(screen.getByText("origin/main")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Capture snapshot" })).toBeNull();
+  });
+
   it("opens the precise run independently of the history day and drops the selection on project change", async () => {
     const other = { ...project, id: "other", name: "other-project", trusted: true };
     vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: true }, other]);

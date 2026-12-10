@@ -22,6 +22,7 @@ fn api() -> Builder<Wry> {
         .commands(collect_commands![
             list_projects,
             register_project,
+            relocate_project,
             set_project_trust,
             capture_snapshot,
             list_snapshots,

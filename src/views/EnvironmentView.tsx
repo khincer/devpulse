@@ -6,7 +6,7 @@ import "./EnvironmentView.css";
 
 export function EnvironmentView({ project }: { project: Project }) {
   const inspection = useQuery({
-    queryKey: ["environment", project.id],
+    queryKey: ["environment", project.id, project.root_path],
     queryFn: () => desktop.inspectEnvironment(project.id),
     staleTime: 30_000,
   });

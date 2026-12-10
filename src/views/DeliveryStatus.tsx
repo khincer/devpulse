@@ -17,7 +17,7 @@ export function DeliveryStatus({ project, onOpenRun }: {
 }) {
   const visible = useActivityVisibility();
   const client = useQueryClient();
-  const queryKey = ["project-activity", project.id] as const;
+  const queryKey = ["project-activity", project.id, project.root_path] as const;
   const activity = useQuery({
     queryKey,
     queryFn: async (): Promise<ActivityReport> => {

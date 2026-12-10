@@ -8,6 +8,7 @@
     "core:event:allow-unlisten",
     "allow-list-projects",
     "allow-register-project",
+    "allow-relocate-project",
     "allow-set-project-trust",
     "allow-capture-snapshot",
     "allow-list-snapshots",

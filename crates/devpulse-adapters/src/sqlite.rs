@@ -144,6 +144,31 @@ impl ProjectRepository for SqliteProjectRepository {
             .collect()
     }
 
+    async fn relocate_project(&self, id: Uuid, root: &Path) -> Result<Project, CoreError> {
+        let root = root.to_str().ok_or(CoreError::InvalidProjectFolder)?;
+        sqlx::query_as(
+            "UPDATE projects
+             SET trusted = CASE WHEN root_path = ?1 THEN trusted ELSE 0 END, root_path = ?1
+             WHERE id = ?2 RETURNING id, name, root_path, trusted",
+        )
+        .bind(root)
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| {
+            if error
+                .as_database_error()
+                .is_some_and(|error| error.is_unique_violation())
+            {
+                CoreError::AlreadyRegistered
+            } else {
+                storage(error)
+            }
+        })?
+        .map(decode_project)
+        .ok_or(CoreError::ProjectNotFound)?
+    }
+
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
         sqlx::query_as(
             "UPDATE projects SET trusted = ? WHERE id = ? RETURNING id, name, root_path, trusted",
