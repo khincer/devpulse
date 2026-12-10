@@ -1,4 +1,5 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { desktop } from "../desktop";
 import type { Project, TerraformRun } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
@@ -37,7 +38,7 @@ function ChangeCounts({ counts, compact = false }: { counts: NonNullable<Terrafo
   );
 }
 
-export function TerraformHistory({ project }: { project: Project }) {
+export function TerraformHistory({ project, children }: { project: Project; children?: ReactNode }) {
   const client = useQueryClient();
   const queryKey = historyKey(project.id);
   const history = useQuery({
@@ -65,7 +66,7 @@ export function TerraformHistory({ project }: { project: Project }) {
         <div className="heading-text">
           <p className="eyebrow">{project.name}</p>
           <h1>Terraform</h1>
-          <p>Preview proposed infrastructure changes. Devpulse never applies them.</p>
+          <p>Browse declared dependencies and preview proposed changes. Devpulse never applies them.</p>
         </div>
         <button className="button primary" type="button" disabled={!project.trusted || previewing}
           onClick={() => preview.mutate()}>
@@ -73,6 +74,8 @@ export function TerraformHistory({ project }: { project: Project }) {
           {previewing ? "Preview in progress…" : "Preview changes"}
         </button>
       </header>
+
+      {children}
 
       <p className="notice terraform-note">
         Preview uses the current workspace in this initialized folder. Terraform may contact the configured

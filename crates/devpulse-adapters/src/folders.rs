@@ -5,6 +5,22 @@ use devpulse_core::{CoreError, ProjectRootResolver};
 
 pub struct LocalProjectRoot;
 
+#[cfg(windows)]
+pub(crate) fn local_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return false;
+    };
+    let drive = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+    // The drive name is NUL-terminated and live for the Win32 call.
+    matches!(unsafe { GetDriveTypeW(drive.as_ptr()) }, 2 | 3)
+}
+
 #[async_trait]
 impl ProjectRootResolver for LocalProjectRoot {
     async fn resolve(&self, selected: &Path) -> Result<PathBuf, CoreError> {

@@ -67,7 +67,7 @@ async fn fetch_feed(root: &Path) -> Result<Vec<DeploymentRecord>, ProviderError>
     Ok(records)
 }
 
-fn github_command() -> Result<Command, ProviderError> {
+pub(crate) fn github_command() -> Result<Command, ProviderError> {
     let mut command = resolve_tool("gh")?;
     command.env_remove("GH_HOST").env_remove("GH_REPO");
     Ok(command)

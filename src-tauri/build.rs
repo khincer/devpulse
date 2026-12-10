@@ -8,6 +8,10 @@ fn main() {
             "capture_snapshot",
             "list_snapshots",
             "compare_snapshots",
+            "get_git_history",
+            "get_git_changes",
+            "list_open_pull_requests",
+            "open_pull_request",
             "list_toolchain",
             "inspect_environment",
             "refresh_all",
@@ -23,6 +27,7 @@ fn main() {
             "check_monitors",
             "list_terraform_runs",
             "preview_terraform",
+            "get_terraform_topology",
         ]),
     ))
     .expect("configure Devpulse capabilities");

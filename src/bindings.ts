@@ -13,6 +13,10 @@ export const commands = {
 	captureSnapshot: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize, CoreError>(__TAURI_INVOKE("capture_snapshot", { projectId }, options)),
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
+	getGitHistory: (projectId: string, cursor: GitHistoryCursor | null, options?: InvokeOptions) => typedError<GitHistoryPage_Serialize, CoreError>(__TAURI_INVOKE("get_git_history", { projectId, cursor }, options)),
+	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
+	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
+	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
 	getProjectNote: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_project_note", { projectId }, options)),
 	saveProjectNote: (projectId: string, text: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("save_project_note", { projectId, text }, options)),
 	listToolchain: (options?: InvokeOptions) => typedError<CliToolStatus_Serialize[], CoreError>(__TAURI_INVOKE("list_toolchain", undefined, options)),
@@ -28,6 +32,7 @@ export const commands = {
 	checkMonitors: (projectId: string, options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("check_monitors", { projectId }, options)),
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
 	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
+	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
 };
 
 /** Events */
@@ -115,7 +120,7 @@ export type CliToolStatus_Serialize = {
 	auth_state: CliProbeState,
 };
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
 
 export type DeployProvider = "gh" | "vercel" | "railway" | "aws";
 
@@ -151,6 +156,76 @@ export type EnvEntry = {
 export type EnvFileSummary = {
 	name: string,
 	entries: EnvEntry[],
+};
+
+export type GitBranch = {
+	name: string,
+	commit_id: string,
+	remote: boolean,
+};
+
+export type GitChange = GitChange_Serialize | GitChange_Deserialize;
+
+export type GitChangeKind = "tracked" | "untracked" | "conflict";
+
+export type GitChange_Deserialize = {
+	path: string,
+	original_path?: string | null,
+	index?: string | null,
+	worktree?: string | null,
+	kind: GitChangeKind,
+};
+
+export type GitChange_Serialize = {
+	path: string,
+	original_path: string | null,
+	index: string | null,
+	worktree: string | null,
+	kind: GitChangeKind,
+};
+
+export type GitChanges = GitChanges_Serialize | GitChanges_Deserialize;
+
+export type GitChanges_Deserialize = {
+	status: GitStatusReport_Deserialize,
+	files: GitChange_Deserialize[],
+	truncated: boolean,
+};
+
+export type GitChanges_Serialize = {
+	status: GitStatusReport_Serialize,
+	files: GitChange_Serialize[],
+	truncated: boolean,
+};
+
+export type GitCommit = {
+	id: string,
+	parents: string[],
+	subject: string,
+	author: string,
+	date: string,
+	shallow: boolean,
+};
+
+export type GitHistoryCursor = {
+	offset: number,
+	snapshot: string,
+};
+
+export type GitHistoryPage = GitHistoryPage_Serialize | GitHistoryPage_Deserialize;
+
+export type GitHistoryPage_Deserialize = {
+	commits: GitCommit[],
+	head?: string | null,
+	branches: GitBranch[],
+	next_cursor?: GitHistoryCursor | null,
+};
+
+export type GitHistoryPage_Serialize = {
+	commits: GitCommit[],
+	head: string | null,
+	branches: GitBranch[],
+	next_cursor: GitHistoryCursor | null,
 };
 
 export type GitStatusReport = GitStatusReport_Serialize | GitStatusReport_Deserialize;
@@ -253,6 +328,56 @@ export type ProviderOutcome_Serialize = {
 	error: ProviderError | null,
 };
 
+export type PullRequestCursor = {
+	repository: string,
+	viewer: string,
+	after: string,
+};
+
+export type PullRequestPage = PullRequestPage_Serialize | PullRequestPage_Deserialize;
+
+export type PullRequestPage_Deserialize = {
+	pull_requests: PullRequestSummary_Deserialize[],
+	next_cursor?: PullRequestCursor | null,
+	unavailable?: PullRequestUnavailable | null,
+};
+
+export type PullRequestPage_Serialize = {
+	pull_requests: PullRequestSummary_Serialize[],
+	next_cursor: PullRequestCursor | null,
+	unavailable: PullRequestUnavailable | null,
+};
+
+export type PullRequestSummary = PullRequestSummary_Serialize | PullRequestSummary_Deserialize;
+
+export type PullRequestSummary_Deserialize = {
+	number: number,
+	title: string,
+	author?: string | null,
+	is_draft: boolean,
+	head: string,
+	base: string,
+	head_sha: string,
+	url: string,
+	review_required?: boolean | null,
+	viewer_review_requested?: boolean | null,
+};
+
+export type PullRequestSummary_Serialize = {
+	number: number,
+	title: string,
+	author: string | null,
+	is_draft: boolean,
+	head: string,
+	base: string,
+	head_sha: string,
+	url: string,
+	review_required: boolean | null,
+	viewer_review_requested: boolean | null,
+};
+
+export type PullRequestUnavailable = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out" | "stale_cursor";
+
 export type SnapshotCaptured = {
 	project_id: string,
 };
@@ -285,6 +410,18 @@ export type TerraformCounts = {
 	import: number,
 };
 
+export type TerraformDependency = {
+	dependent: string,
+	dependency: string,
+};
+
+export type TerraformNode = {
+	address: string,
+	kind: TerraformNodeKind,
+};
+
+export type TerraformNodeKind = "resource" | "data_source" | "module";
+
 export type TerraformOutcome = "no_changes" | "changes" | "failed" | "timed_out" | "cli_unavailable" | "invalid_output" | "unsupported_backend";
 
 export type TerraformRun = TerraformRun_Serialize | TerraformRun_Deserialize;
@@ -304,6 +441,14 @@ export type TerraformRun_Serialize = {
 	started_at: string,
 	finished_at: string,
 };
+
+export type TerraformTopology = {
+	nodes: TerraformNode[],
+	dependencies: TerraformDependency[],
+	warnings: TerraformTopologyWarning[],
+};
+
+export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" | "invalid_syntax" | "unsupported_declaration" | "duplicate_declaration" | "input_limit" | "graph_limit";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

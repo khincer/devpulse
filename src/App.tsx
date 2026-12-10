@@ -6,14 +6,18 @@ import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
 import { StartupSetting } from "./StartupSetting";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
 import { EnvironmentView } from "./views/EnvironmentView";
+import { GitHistory } from "./views/GitHistory";
 import { MonitorHistory } from "./views/MonitorHistory";
+import { OpenPullRequests } from "./views/OpenPullRequests";
 import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
 import { TerraformHistory } from "./views/TerraformHistory";
+import { TerraformTopology } from "./views/TerraformTopology";
 import { ToolchainView } from "./views/ToolchainView";
 import type { ActionsRunSelection } from "./views/actionsDiagram";
 
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
+  { id: "git", title: "Git", icon: "branch" },
   { id: "deployments", title: "Deployments", icon: "deployment" },
   { id: "monitoring", title: "Monitoring", icon: "pulse" },
   { id: "terraform", title: "Terraform", icon: "toolchain" },
@@ -50,6 +54,10 @@ export function App() {
         { queryKey: ["project-activity", previous.id, previous.root_path], exact: true },
         { queryKey: ["environment", previous.id, previous.root_path], exact: true },
         { queryKey: ["actions-run", previous.id] },
+        { queryKey: ["git-history", previous.id, previous.root_path], exact: true },
+        { queryKey: ["git-changes", previous.id, previous.root_path], exact: true },
+        { queryKey: ["open-pull-requests", previous.id, previous.root_path], exact: true },
+        { queryKey: ["terraform-topology", previous.id, previous.root_path] },
       ];
       await Promise.all([
         client.cancelQueries({ queryKey: projectsKey, exact: true }),
@@ -155,8 +163,23 @@ export function App() {
                 runSelection={runSelection} onDismissRun={() => setRunSelection(undefined)} />
             ) : view === "monitoring" ? (
               <MonitorHistory project={selected} key={selected.id} />
+            ) : view === "git" ? (
+              <>
+                <header className="page-heading">
+                  <div className="heading-text">
+                    <p className="eyebrow">{selected.name}</p>
+                    <h1>Git</h1>
+                  </div>
+                </header>
+                <GitHistory project={selected} getHistory={desktop.getGitHistory} getChanges={desktop.getGitChanges}>
+                  {(ids, selectCommit) => <OpenPullRequests project={selected} load={desktop.listOpenPullRequests}
+                    open={desktop.openPullRequest} visibleCommitIds={ids} onSelectCommit={selectCommit} />}
+                </GitHistory>
+              </>
             ) : view === "terraform" ? (
-              <TerraformHistory project={selected} key={selected.id} />
+              <TerraformHistory project={selected} key={selected.id}>
+                <TerraformTopology key={selected.root_path} project={selected} loadTopology={desktop.getTerraformTopology} />
+              </TerraformHistory>
             ) : <ProjectOverview project={selected} key={selected.id}
               onChangeFolder={() => relocation.mutate(selected)}
               isChangingFolder={relocation.isPending}
@@ -173,7 +196,8 @@ export function App() {
                 <p>{view === "deployments"
                   ? "Choose a local project folder before importing its deployment history."
                   : view === "monitoring" ? "Choose a local project folder to view its HTTP and process checks."
-                  : view === "terraform" ? "Choose a local project folder to preview Terraform changes."
+                  : view === "terraform" ? "Choose a local project folder to inspect Terraform configuration and preview changes."
+                  : view === "git" ? "Choose a local project folder to view Git history and open pull requests."
                   : "Choose a local folder to track Git status and inspect environment keys. Registering it does not run Git."}</p>
                 <button type="button" className="button primary" disabled={registration.isPending}
                   onClick={() => registration.mutate()}>

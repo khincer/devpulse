@@ -7,7 +7,7 @@ use std::{
         ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
@@ -20,8 +20,8 @@ use windows_sys::Win32::{
     },
     Security::SECURITY_ATTRIBUTES,
     Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW,
-        OPEN_EXISTING, ReadFile,
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        ReadFile,
     },
     System::{
         JobObjects::{
@@ -41,6 +41,8 @@ use windows_sys::Win32::{
     },
 };
 use zeroize::Zeroizing;
+
+use crate::folders::local_drive;
 
 use super::{
     TerraformOutcome, TerraformPreview, inherit_key, summarize, supported_backend, without_counts,
@@ -81,18 +83,6 @@ pub(super) fn preview(root: &Path, deadline: Instant, cancelled: &AtomicBool) ->
         Ok(captured) => summarize(captured.code, &captured.stdout),
         Err(outcome) => without_counts(outcome),
     }
-}
-
-fn local_drive(path: &Path) -> bool {
-    let Some(Component::Prefix(prefix)) = path.components().next() else {
-        return false;
-    };
-    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
-        return false;
-    };
-    let drive = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
-    // GetDriveTypeW only dereferences the NUL-terminated drive name.
-    matches!(unsafe { GetDriveTypeW(drive.as_ptr()) }, 2 | 3)
 }
 
 fn terraform_executable(root: &Path) -> Option<PathBuf> {

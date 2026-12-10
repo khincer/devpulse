@@ -7,7 +7,11 @@ use std::{
 
 use async_trait::async_trait;
 use devpulse_core::{CoreError, GitStatusReport, ProjectRootResolver, VcsInspector};
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::timeout,
+};
 
 use crate::LocalProjectRoot;
 
@@ -29,11 +33,14 @@ impl GitInspector {
         });
         Self { executable }
     }
-}
 
-#[async_trait]
-impl VcsInspector for GitInspector {
-    async fn inspect(&self, root: &Path) -> Result<GitStatusReport, CoreError> {
+    pub(crate) async fn read(
+        &self,
+        root: &Path,
+        args: &[&str],
+        input: Option<&[u8]>,
+        allow_missing_head: bool,
+    ) -> Result<Vec<u8>, CoreError> {
         let executable = self.executable.as_ref().ok_or(CoreError::CliNotFound)?;
         if LocalProjectRoot.resolve(root).await? != root {
             return Err(CoreError::InvalidProjectFolder);
@@ -54,15 +61,13 @@ impl VcsInspector for GitInspector {
                 "--work-tree=.",
                 "-c",
                 "core.fsmonitor=false",
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--ahead-behind",
-                "--untracked-files=normal",
-                "--ignore-submodules=all",
-                "-z",
             ])
-            .stdin(Stdio::null())
+            .args(args)
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
@@ -77,37 +82,86 @@ impl VcsInspector for GitInspector {
             }
         }
 
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_NO_REPLACE_OBJECTS", "1");
+
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-        timeout(STATUS_TIMEOUT, read_status(command))
-            .await
-            .map_err(|_| CoreError::CliTimeout)?
+        timeout(
+            STATUS_TIMEOUT,
+            read_output(command, input, allow_missing_head),
+        )
+        .await
+        .map_err(|_| CoreError::CliTimeout)?
     }
 }
 
-async fn read_status(mut command: Command) -> Result<GitStatusReport, CoreError> {
+#[async_trait]
+impl VcsInspector for GitInspector {
+    async fn inspect(&self, root: &Path) -> Result<GitStatusReport, CoreError> {
+        let output = self
+            .read(
+                root,
+                &[
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "--ahead-behind",
+                    "--untracked-files=normal",
+                    "--ignore-submodules=all",
+                    "-z",
+                ],
+                None,
+                false,
+            )
+            .await?;
+        parse_status(&output)
+    }
+}
+
+async fn read_output(
+    mut command: Command,
+    input: Option<&[u8]>,
+    allow_missing_head: bool,
+) -> Result<Vec<u8>, CoreError> {
     let mut child = command.spawn().map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => CoreError::CliNotFound,
         _ => CoreError::CliExecutionFailed,
     })?;
     let stdout = child.stdout.take().ok_or(CoreError::CliExecutionFailed)?;
-    let mut output = Vec::new();
-    let size = stdout
-        .take(STATUS_OUTPUT_LIMIT + 1)
-        .read_to_end(&mut output)
+    let stdin = child.stdin.take();
+    let read = async {
+        let mut output = Vec::new();
+        let size = stdout
+            .take(STATUS_OUTPUT_LIMIT + 1)
+            .read_to_end(&mut output)
+            .await?;
+        if size as u64 > STATUS_OUTPUT_LIMIT {
+            return Err(std::io::Error::other("Git output exceeded limit"));
+        }
+        Ok(output)
+    };
+    let write = async {
+        if let (Some(input), Some(mut stdin)) = (input, stdin) {
+            stdin.write_all(input).await?;
+        }
+        Ok(())
+    };
+    let (output, _) = tokio::try_join!(read, write).map_err(|_| CoreError::CliExecutionFailed)?;
+    let status = child
+        .wait()
         .await
         .map_err(|_| CoreError::CliExecutionFailed)?;
-    if size as u64 > STATUS_OUTPUT_LIMIT {
+    if !status.success() && !(allow_missing_head && status.code() == Some(1) && output.is_empty()) {
         return Err(CoreError::CliExecutionFailed);
     }
-    if !child.wait().await.is_ok_and(|status| status.success()) {
-        return Err(CoreError::CliExecutionFailed);
-    }
-    parse_status(&output)
+    Ok(output)
 }
 
-fn parse_status(output: &[u8]) -> Result<GitStatusReport, CoreError> {
+pub(crate) fn parse_status(output: &[u8]) -> Result<GitStatusReport, CoreError> {
     let invalid = CoreError::CliExecutionFailed;
     let mut report = GitStatusReport::default();
     let mut head_seen = false;

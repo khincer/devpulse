@@ -1,5 +1,5 @@
 import { commands, events } from "./bindings";
-import type { CoreError, DeployProvider, StartupError } from "./bindings";
+import type { CoreError, DeployProvider, GitHistoryCursor, PullRequestCursor, StartupError } from "./bindings";
 
 export type {
   CliToolStatus_Serialize as CliToolStatus,
@@ -22,6 +22,7 @@ const messages: Partial<Record<DesktopError, string>> = {
   not_git_root: "Select the root of a Git worktree to capture a snapshot.",
   cli_execution_failed: "Git could not read this worktree.",
   cli_timeout: "Git did not respond in time.",
+  git_history_changed: "Git history changed. Reload the graph to continue.",
   storage: "Devpulse could not access its local database.",
   invalid_monitor_config: "Devpulse could not read valid checks from .devpulse/monitors.json.",
   activity_unavailable: "GitHub Actions activity is unavailable.",
@@ -57,6 +58,14 @@ export const desktop = {
   listSnapshots: (projectId: string) => unwrap(commands.listSnapshots(projectId)),
   compareSnapshots: (projectId: string, previousId: string, currentId: string) =>
     unwrap(commands.compareSnapshots(projectId, previousId, currentId)),
+  getGitHistory: (projectId: string, cursor: GitHistoryCursor | null) =>
+    unwrap(commands.getGitHistory(projectId, cursor)),
+  getGitChanges: (projectId: string) => unwrap(commands.getGitChanges(projectId)),
+  listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null) =>
+    unwrap(commands.listOpenPullRequests(projectId, cursor)),
+  openPullRequest: async (projectId: string, number: number, expectedUrl: string) => {
+    await unwrap(commands.openPullRequest(projectId, number, expectedUrl));
+  },
   getProjectNote: (projectId: string) => unwrap(commands.getProjectNote(projectId)),
   saveProjectNote: (projectId: string, text: string) => unwrap(commands.saveProjectNote(projectId, text)),
   inspectEnvironment: (projectId: string) => unwrap(commands.inspectEnvironment(projectId)),
@@ -73,6 +82,8 @@ export const desktop = {
   checkMonitors: (projectId: string) => unwrap(commands.checkMonitors(projectId)),
   listTerraformRuns: (projectId: string) => unwrap(commands.listTerraformRuns(projectId)),
   previewTerraform: (projectId: string) => unwrap(commands.previewTerraform(projectId)),
+  getTerraformTopology: (projectId: string, moduleDir: string | null) =>
+    unwrap(commands.getTerraformTopology(projectId, moduleDir)),
   refreshAll: () => unwrap(commands.refreshAll()),
   onSnapshotCaptured: (notify: (projectId: string) => void) =>
     events.snapshotCaptured.listen(({ payload }) => notify(payload.project_id)),

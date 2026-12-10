@@ -2,13 +2,16 @@ mod activity;
 mod deployments;
 mod domain;
 mod error;
+mod git_history;
 mod monitoring;
 mod ports;
+mod pull_requests;
 mod redactor;
 mod scheduler;
 mod service;
 mod snapshot_diff;
 mod terraform;
+mod terraform_topology;
 
 pub use activity::{
     ACTIVITY_MANIFEST_MAX_BYTES, ActionsJob, ActionsRunDetail, ActionsRunRef, ActionsStep,
@@ -20,11 +23,17 @@ pub use deployments::{
 };
 pub use domain::{GitStatusReport, Project, ProjectSnapshot};
 pub use error::CoreError;
+pub use git_history::{
+    GitBranch, GitChange, GitChangeKind, GitChanges, GitCommit, GitHistoryCursor, GitHistoryPage,
+};
 pub use monitoring::{
     MONITOR_BATCH_LIMIT, MONITOR_HISTORY_LIMIT, MONITOR_NAME_LIMIT, MonitorKind, MonitorProbe,
     MonitorRecord, MonitorRepository, MonitorStatus,
 };
 pub use ports::{ProjectRepository, ProjectRootResolver, VcsInspector};
+pub use pull_requests::{
+    PullRequestCursor, PullRequestPage, PullRequestSummary, PullRequestUnavailable,
+};
 pub use redactor::SecretRedactor;
 pub use scheduler::{Clock, ScheduledTask, Scheduler, SystemClock};
 pub use service::ProjectService;
@@ -32,4 +41,8 @@ pub use snapshot_diff::SnapshotDiff;
 pub use terraform::{
     TERRAFORM_HISTORY_LIMIT, TerraformCounts, TerraformOutcome, TerraformPlanner, TerraformPreview,
     TerraformRepository, TerraformRun,
+};
+pub use terraform_topology::{
+    TerraformDependency, TerraformNode, TerraformNodeKind, TerraformTopology,
+    TerraformTopologyWarning,
 };

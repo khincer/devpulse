@@ -1,8 +1,11 @@
 mod activity;
 mod commands;
+mod git_history;
 mod project_notes;
+mod pull_requests;
 mod runtime;
 mod startup;
+mod terraform_topology;
 mod tray;
 
 use std::{
@@ -27,6 +30,10 @@ fn api() -> Builder<Wry> {
             capture_snapshot,
             list_snapshots,
             compare_snapshots,
+            git_history::get_git_history,
+            git_history::get_git_changes,
+            pull_requests::list_open_pull_requests,
+            pull_requests::open_pull_request,
             get_project_note,
             save_project_note,
             list_toolchain,
@@ -42,6 +49,7 @@ fn api() -> Builder<Wry> {
             check_monitors,
             list_terraform_runs,
             preview_terraform,
+            terraform_topology::get_terraform_topology,
         ])
         .events(collect_events![
             runtime::SnapshotCaptured,

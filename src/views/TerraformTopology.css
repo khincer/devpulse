@@ -1,0 +1,109 @@
+.terraform-topology .panel-heading p {
+  color: var(--muted);
+}
+
+.terraform-topology-form,
+.terraform-topology-body {
+  padding: .9rem 1.1rem;
+  border-block-start: 1px solid var(--line);
+}
+
+.terraform-topology-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .7rem;
+}
+
+.terraform-topology-field {
+  display: grid;
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+  gap: .35rem;
+}
+
+.terraform-topology-field input {
+  inline-size: 100%;
+  min-block-size: 2.45rem;
+  padding: .35rem .6rem;
+  border: 1px solid var(--control-line);
+  border-radius: .3rem;
+  color: var(--text);
+  background: var(--surface-low);
+  font: inherit;
+}
+
+.terraform-topology-field input::placeholder,
+.terraform-topology-field p,
+.terraform-topology-note,
+.terraform-topology-list span,
+.terraform-topology-list p {
+  color: var(--muted);
+}
+
+.terraform-topology-form button {
+  margin-block-start: 1.85rem;
+}
+
+.terraform-topology-body {
+  display: grid;
+  min-inline-size: 0;
+  gap: .8rem;
+}
+
+.terraform-topology-warnings {
+  padding-inline-start: 1.2rem;
+  color: var(--warning);
+}
+
+.terraform-topology-scroll {
+  max-block-size: 25rem;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+  background: var(--workspace);
+}
+
+.terraform-topology-scroll svg {
+  display: block;
+}
+
+.terraform-topology-edge {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+
+.terraform-topology-arrow {
+  fill: var(--accent);
+}
+
+.terraform-topology-node rect {
+  fill: var(--surface-high);
+  stroke: var(--control-line);
+}
+
+.terraform-topology-node-kind {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.terraform-topology-node-address {
+  fill: var(--text);
+  font: 11px var(--mono);
+}
+
+.terraform-topology-list {
+  margin-block-start: .7rem;
+  padding-inline-start: 1.2rem;
+}
+
+.terraform-topology-list li + li {
+  margin-block-start: .45rem;
+}
+
+@media (max-width: 30rem) {
+  .terraform-topology-form button {
+    margin-block-start: 0;
+  }
+}

@@ -25,6 +25,8 @@ pub enum CoreError {
     CliExecutionFailed,
     #[error("Git status timed out.")]
     CliTimeout,
+    #[error("Git history changed. Reload the graph to continue.")]
+    GitHistoryChanged,
     #[error("The project monitor configuration is invalid.")]
     InvalidMonitorConfig,
     #[error("GitHub Actions activity is unavailable.")]

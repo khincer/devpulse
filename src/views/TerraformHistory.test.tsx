@@ -13,6 +13,7 @@ vi.mock("../desktop", () => ({
     listSnapshots: vi.fn(),
     onSnapshotCaptured: vi.fn(),
     listTerraformRuns: vi.fn(),
+    getTerraformTopology: vi.fn(),
     previewTerraform: vi.fn(),
   },
 }));
@@ -53,6 +54,7 @@ beforeEach(() => {
   vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
   vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
   vi.mocked(desktop.listTerraformRuns).mockResolvedValue([]);
+  vi.mocked(desktop.getTerraformTopology).mockResolvedValue({ nodes: [], dependencies: [], warnings: [] });
   vi.mocked(desktop.previewTerraform).mockResolvedValue(null);
 });
 
@@ -69,7 +71,7 @@ describe("Terraform previews", () => {
   it("guides users to register a folder when no projects are available", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([]);
     await launch();
-    expect(await screen.findByText(/Choose a local project folder to preview Terraform changes/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Register a project folder" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
   });
 

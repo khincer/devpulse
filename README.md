@@ -13,9 +13,17 @@ pnpm tauri dev
 
 From the window, choose **Add folder** to register a Git worktree. Registration does not run Git. Grant trust only to folders whose code and configuration you trust, then capture a snapshot. Revoke trust to stop later captures without removing history.
 
+If a project moves, use **Change folder** in Overview. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
+
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
 In the installed Windows app, turn on **Start with Windows** in the sidebar to open Devpulse in the tray when you sign in. The setting is off by default and applies only to your Windows account. Opening Devpulse yourself still shows the window.
+
+## Git history and pull requests
+
+Open **Git** to browse branch and merge history and see staged, unstaged, untracked, and conflicted paths. Remote-tracking branches reflect the refs already in your clone; Devpulse does not fetch.
+
+For a trusted project with a GitHub.com `origin`, the same view lists open PRs, including drafts, using the existing `gh` sign-in. **Review required** reflects GitHub's review decision. **Your review requested** means GitHub directly requested a review from the signed-in user. Both can appear on the same PR. The local graph remains available if GitHub cannot be reached.
 
 ## Live GitHub Actions activity
 
@@ -87,7 +95,9 @@ Configure at most eight checks with distinct names in a manifest no larger than 
 
 SQLite keeps the latest 500 observations per project: check name, type, status, time, and HTTP status and latency when available. Target URLs, executable names, response bodies, and process arguments are not recorded. Removing or editing a check does not erase its earlier results.
 
-## Terraform preview
+## Terraform configuration and preview
+
+Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Start at the project root or enter a project-relative module directory. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
 
 Install Terraform 1.1 or later, put its native executable on PATH, and initialize the project's Terraform root in your terminal. Register the root module from a local Windows drive. Select a workspace and supply required variables through the normal Terraform configuration before you open **Terraform → Preview changes**.
 
