@@ -5,6 +5,7 @@ pub mod agent_ipc;
 pub mod agent_mcp;
 #[cfg(windows)]
 pub mod agent_status;
+mod codex_connection;
 mod commands;
 mod git_history;
 mod project_notes;
@@ -60,6 +61,9 @@ fn api() -> Builder<Wry> {
             preview_terraform,
             terraform_topology::get_terraform_topology,
             get_terraform_check,
+            codex_connection::get_codex_connection,
+            codex_connection::connect_codex,
+            codex_connection::disconnect_codex,
         ])
         .events(collect_events![
             runtime::SnapshotCaptured,

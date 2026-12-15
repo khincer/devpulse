@@ -10,7 +10,8 @@ function formatProbeState(state: CliToolStatus["auth_state"]): string {
   return "Check failed";
 }
 
-export function ToolchainView() {
+export function ToolchainView({ embedded = false }: { embedded?: boolean }) {
+  const Title = embedded ? "h2" : "h1";
   const tools = useQuery({
     queryKey: ["toolchain"],
     queryFn: desktop.listToolchain,
@@ -21,7 +22,7 @@ export function ToolchainView() {
       <header className="page-heading">
         <div className="heading-text">
           <p className="eyebrow">Local system</p>
-          <h1>Toolchain</h1>
+          <Title>Toolchain</Title>
           <p>Inspect command-line tools resolved from Windows PATH.</p>
         </div>
         <button type="button" className="button secondary" disabled={tools.isFetching} onClick={() => void tools.refetch()}>

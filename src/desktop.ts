@@ -1,8 +1,11 @@
 import { commands, events } from "./bindings";
-import type { CoreError, DeployProvider, GitHistoryCursor, PullRequestCursor, StartupError } from "./bindings";
+import type {
+  CodexError, CoreError, DeployProvider, GitHistoryCursor, PullRequestCursor, StartupError,
+} from "./bindings";
 
 export type {
   CliToolStatus_Serialize as CliToolStatus,
+  CodexConnection,
   DeployProvider,
   GitStatusReport_Serialize as GitStatusReport,
   Project,
@@ -10,7 +13,7 @@ export type {
   SnapshotDiff,
 } from "./bindings";
 
-type DesktopError = CoreError | StartupError;
+type DesktopError = CoreError | StartupError | CodexError;
 
 const messages: Partial<Record<DesktopError, string>> = {
   invalid_project_folder: "Select an existing project folder.",
@@ -31,6 +34,7 @@ const messages: Partial<Record<DesktopError, string>> = {
   startup_operation_failed: "Devpulse could not access Windows startup settings.",
   startup_registration_conflict: "Another Windows startup entry already uses the Devpulse name.",
   terraform_busy: "A Terraform preview is already open or running. Wait for it to finish.",
+  codex_command_failed: "Codex did not accept the change. Run the command shown below yourself.",
 };
 
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopError };
@@ -79,6 +83,15 @@ export const desktop = {
   getProjectActivity: (projectId: string) => unwrap(commands.getProjectActivity(projectId)),
   getActionsRunDetail: (projectId: string, runId: string, attempt: number) =>
     unwrap(commands.getActionsRunDetail(projectId, runId, attempt)),
+  getCodexConnection: async () => {
+    try {
+      return await commands.getCodexConnection();
+    } catch {
+      throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
+    }
+  },
+  connectCodex: () => unwrap(commands.connectCodex()),
+  disconnectCodex: () => unwrap(commands.disconnectCodex()),
   getStartupState: () => unwrap(commands.getStartupState()),
   setStartupEnabled: (enabled: boolean) => unwrap(commands.setStartupEnabled(enabled)),
   listMonitorHistory: (projectId: string) => unwrap(commands.listMonitorHistory(projectId)),

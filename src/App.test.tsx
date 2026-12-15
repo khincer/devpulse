@@ -8,6 +8,9 @@ import { desktop } from "./desktop";
 vi.mock("./desktop", () => ({
   desktop: {
     getStartupState: async () => ({ available: false, enabled: false }),
+    getCodexConnection: vi.fn(),
+    connectCodex: vi.fn(),
+    disconnectCodex: vi.fn(),
     listProjects: vi.fn(),
     registerProject: vi.fn(),
     relocateProject: vi.fn(),
@@ -86,12 +89,54 @@ beforeEach(() => {
     os_names: [],
   });
   vi.mocked(desktop.listToolchain).mockResolvedValue([]);
+  vi.mocked(desktop.getCodexConnection).mockResolvedValue("not_connected");
   vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
   vi.mocked(desktop.getTerraformCheck).mockResolvedValue(null);
   vi.mocked(desktop.onTerraformCheckChanged).mockResolvedValue(vi.fn());
 });
 
 afterEach(cleanup);
+
+describe("Settings", () => {
+  it("opens from the sidebar, drops the project tabs and returns to Overview when a project is picked", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([project]);
+    launch();
+    const user = userEvent.setup();
+    expect(await screen.findByRole("navigation", { name: "Workspace sections" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Toolchain" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Workspace sections" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+
+    await user.click(screen.getByRole("button", { name: "example-repo" }));
+    expect(await screen.findByRole("navigation", { name: "Workspace sections" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Settings", level: 1 })).toBeNull();
+  });
+
+  it("gathers the app-wide options: Codex, Windows startup, global environment and toolchain", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([project]);
+    launch();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+
+    expect(await screen.findByRole("heading", { name: "Codex connection" })).toBeTruthy();
+    expect(await screen.findByText("Not connected")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Windows startup" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Start with Windows" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Global environment" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Toolchain" })).toBeTruthy();
+  });
+
+  it("works before any project is registered", async () => {
+    launch();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("Register a project folder to list the environment names.")).toBeTruthy();
+    expect(desktop.inspectEnvironment).not.toHaveBeenCalled();
+  });
+});
 
 describe("Agent sharing in Overview", () => {
   const trusted = { ...project, trusted: true };
@@ -302,9 +347,9 @@ describe("Terraform check in Overview", () => {
 
     const user = userEvent.setup();
     expect(await within(await section()).findByText("Configuration read")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Toolchain" }));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.queryByRole("region", { name: "Terraform check" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Overview" }));
+    await user.click(screen.getByRole("button", { name: "example-repo" }));
     expect(await within(await section()).findByText("Configuration warnings")).toBeTruthy();
   });
 
@@ -462,8 +507,9 @@ describe("project workbench", () => {
     await user.click(await screen.findByRole("button", { name: "Environment" }));
     expect(await screen.findByText("DATABASE_URL")).toBeTruthy();
     expect(screen.getByText("Set")).toBeTruthy();
-    expect(screen.getByText("PATH")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Toolchain" }));
+    expect(screen.queryByText("PATH")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("PATH")).toBeTruthy();
     expect(await screen.findByText("2.54.0")).toBeTruthy();
     expect(screen.getByText("Not checked")).toBeTruthy();
   });

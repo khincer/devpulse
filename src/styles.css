@@ -75,7 +75,15 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .shell { display: grid; grid-template-columns: clamp(12rem, 22vw, 15.25rem) minmax(0, 1fr); min-height: calc(100vh - 3.65rem); }
 
 .rail { padding: 1.25rem .76rem; background: var(--surface-low); border-inline-end: 1px solid var(--line); }
+/* Viewport-high and sticky so the footer (Settings) stays reachable on long pages. */
+.rail { display: flex; flex-direction: column; position: sticky; inset-block-start: 0; align-self: start; block-size: calc(100vh - 3.65rem); overflow-y: auto; }
 .rail nav { min-inline-size: 0; }
+.rail-footer { margin-block-start: auto; padding-block-start: .8rem; border-block-start: 1px solid var(--line); }
+
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: var(--layout-gap); align-items: start; }
+.settings-body { display: grid; gap: .55rem; padding: .2rem 1.1rem 1.1rem; }
+.settings-hint { color: var(--muted); font-size: .89rem; }
+.settings-startup .startup-setting { margin: 0; padding: .2rem 1.1rem 1.1rem; border: 0; }
 .project-nav { padding-block-start: .2rem; }
 
 .view-tabs {
@@ -382,7 +390,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 
 @media (max-width: 48rem) {
   .shell { grid-template-columns: 1fr; }
-  .rail { display: grid; grid-template-columns: 1fr; gap: .5rem; padding: .6rem .7rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .rail { position: static; block-size: auto; overflow-y: visible; display: grid; grid-template-columns: 1fr; gap: .5rem; padding: .6rem .7rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
   .rail-action { padding-inline: .45rem; }
   .project-nav { margin: 0; padding: .1rem 0 0; }
   .rail ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }

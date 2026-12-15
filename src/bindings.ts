@@ -36,6 +36,9 @@ export const commands = {
 	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
 	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
 	getTerraformCheck: (projectId: string, options?: InvokeOptions) => typedError<TerraformCheckSummary | null, CoreError>(__TAURI_INVOKE("get_terraform_check", { projectId }, options)),
+	getCodexConnection: (options?: InvokeOptions) => __TAURI_INVOKE<CodexConnection>("get_codex_connection", undefined, options),
+	connectCodex: (options?: InvokeOptions) => typedError<CodexConnection, CodexError>(__TAURI_INVOKE("connect_codex", undefined, options)),
+	disconnectCodex: (options?: InvokeOptions) => typedError<CodexConnection, CodexError>(__TAURI_INVOKE("disconnect_codex", undefined, options)),
 };
 
 /** Events */
@@ -123,6 +126,17 @@ export type CliToolStatus_Serialize = {
 	version_state: CliProbeState,
 	auth_state: CliProbeState,
 };
+
+/**  How the Devpulse helper relates to the local Codex installation. */
+export type CodexConnection = 
+/**  No `codex` executable was found on PATH. */
+"codex_missing" | 
+/**  Codex exists but the helper next to the app executable does not. */
+"helper_missing" | "not_connected" | 
+/**  Registered, but pointing at a different helper than this install. */
+"stale" | "connected";
+
+export type CodexError = "codex_command_failed";
 
 export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
 

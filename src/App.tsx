@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanst
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
-import { StartupSetting } from "./StartupSetting";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
 import { EnvironmentView } from "./views/EnvironmentView";
 import { GitHistory } from "./views/GitHistory";
@@ -14,7 +13,7 @@ import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverv
 import { terraformCheckKey } from "./views/TerraformCheck";
 import { TerraformHistory } from "./views/TerraformHistory";
 import { TerraformTopology } from "./views/TerraformTopology";
-import { ToolchainView } from "./views/ToolchainView";
+import { SettingsView } from "./views/SettingsView";
 import type { ActionsRunSelection } from "./views/actionsDiagram";
 
 const views = [
@@ -24,9 +23,9 @@ const views = [
   { id: "monitoring", title: "Monitoring", icon: "pulse" },
   { id: "terraform", title: "Terraform", icon: "toolchain" },
   { id: "environment", title: "Environment", icon: "environment" },
-  { id: "toolchain", title: "Toolchain", icon: "toolchain" },
 ] as const;
-type View = typeof views[number]["id"];
+// Settings is app-wide, so it is reached from the sidebar rather than the project tabs.
+type View = typeof views[number]["id"] | "settings";
 
 export function App() {
   const client = useQueryClient();
@@ -128,7 +127,7 @@ export function App() {
                     onClick={() => {
                       if (selected?.id !== project.id) setRunSelection(undefined);
                       setSelectedId(project.id);
-                      if (view === "toolchain") setView("overview");
+                      if (view === "settings") setView("overview");
                     }}
                     title={displayPath(project.root_path)}>
                     <Icon name="folder" size={17} />
@@ -139,21 +138,29 @@ export function App() {
               ))}</ul>
             ) : <p className="rail-empty">{projects.isPending ? "Loading projects…" : "No folders registered."}</p>}
           </nav>
-          <StartupSetting getState={desktop.getStartupState} setEnabled={desktop.setStartupEnabled} />
+          <div className="rail-footer">
+            <button type="button" className="rail-action"
+              aria-current={view === "settings" ? "page" : undefined}
+              onClick={() => { setRunSelection(undefined); setView("settings"); }}>
+              <Icon name="settings" size={18} />Settings
+            </button>
+          </div>
         </aside>
         <main id="workspace" className="workspace" tabIndex={-1}>
-          <nav className="view-tabs" aria-label="Workspace sections">
-            {views.map((item) => (
-              <button type="button" className="view-tab"
-                aria-current={view === item.id ? "page" : undefined}
-                key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
-                <Icon name={item.icon} size={17} />{item.title}
-              </button>
-            ))}
-          </nav>
+          {view !== "settings" ? (
+            <nav className="view-tabs" aria-label="Workspace sections">
+              {views.map((item) => (
+                <button type="button" className="view-tab"
+                  aria-current={view === item.id ? "page" : undefined}
+                  key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
+                  <Icon name={item.icon} size={17} />{item.title}
+                </button>
+              ))}
+            </nav>
+          ) : null}
           <div className="workspace-content">
             <ErrorNotice error={registration.error} />
-            {view === "toolchain" ? <ToolchainView /> : projects.isPending ? (
+            {view === "settings" ? <SettingsView project={selected} /> : projects.isPending ? (
               <p className="section-note" role="status">Loading projects…</p>
             ) : projects.isError ? (
               <>

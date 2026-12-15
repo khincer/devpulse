@@ -1,6 +1,7 @@
-type SymbolName = "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment";
+type SymbolName = "settings" | "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment";
 
 const paths: Record<SymbolName, React.ReactNode> = {
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5m0 13V21M3 12h2.5m13 0H21M5.6 5.6l1.8 1.8m9.2 9.2 1.8 1.8m0-12.8-1.8 1.8m-9.2 9.2-1.8 1.8" /></>,
   pulse: <path d="M2 12h5l2.5-6 4 12 2.5-6H22" />,
   add: <path d="M12 5v14m-7-7h14" />,
   folder: <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,

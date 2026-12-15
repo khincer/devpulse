@@ -49,17 +49,6 @@ export function EnvironmentView({ project }: { project: Project }) {
               </section>
             )) : <p className="section-note">No readable .env files found in the project root.</p>}
           </details>
-          <details className="panel inventory-panel environment-disclosure" open>
-            <summary className="panel-heading">
-              <h2>OS environment names</h2>
-            </summary>
-            <div className="panel-heading environment-description">
-              <p>Names from the Devpulse process environment. Values are omitted.</p>
-            </div>
-            {inspection.data.os_names.length ? (
-              <ul className="name-list">{inspection.data.os_names.map((name) => <li key={name}><code>{name}</code></li>)}</ul>
-            ) : <p className="section-note">No environment names were reported.</p>}
-          </details>
         </div>
       )}
     </>

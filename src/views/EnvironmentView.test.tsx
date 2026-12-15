@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { desktop } from "../desktop";
 import { EnvironmentView } from "./EnvironmentView";
+import { GlobalEnvironment } from "./GlobalEnvironment";
 
 vi.mock("../desktop", () => ({ desktop: { inspectEnvironment: vi.fn() } }));
 
@@ -14,7 +15,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it("lets each environment panel collapse independently and stay closed after rescan", async () => {
+it("lets the project panel collapse and keeps it closed after rescan", async () => {
   vi.mocked(desktop.inspectEnvironment)
     .mockResolvedValueOnce({
       files: [{ name: ".env", entries: [{ name: "API_TOKEN", has_value: true }, { name: "API_URL", has_value: false }] }],
@@ -27,17 +28,16 @@ it("lets each environment panel collapse independently and stay closed after res
   render(<QueryClientProvider client={client}><EnvironmentView project={project} /></QueryClientProvider>);
 
   const env = await screen.findByText("Project .env files", { selector: "summary, summary *" });
-  const os = screen.getByText("OS environment names", { selector: "summary, summary *" });
   const envPanel = env.closest("details");
-  const osPanel = os.closest("details");
   const rescan = screen.getByRole("button", { name: "Rescan keys" });
 
   expect(envPanel?.open).toBe(true);
-  expect(osPanel?.open).toBe(true);
   expect(screen.getByText("API_TOKEN")).toBeTruthy();
   expect(screen.getByText("Set")).toBeTruthy();
   expect(screen.getByText("Empty")).toBeTruthy();
-  expect(screen.getByText("LOCALAPPDATA")).toBeTruthy();
+  // Process-wide names moved to Settings.
+  expect(screen.queryByText("LOCALAPPDATA")).toBeNull();
+  expect(screen.queryByText("OS environment names")).toBeNull();
 
   await user.tab();
   expect(document.activeElement).toBe(rescan);
@@ -45,18 +45,20 @@ it("lets each environment panel collapse independently and stay closed after res
   expect(document.activeElement).toBe(env.closest("summary"));
   await user.click(env);
   expect(envPanel?.open).toBe(false);
-  expect(osPanel?.open).toBe(true);
-
-  await user.tab();
-  expect(document.activeElement).toBe(os.closest("summary"));
-  await user.click(os);
-  expect(osPanel?.open).toBe(false);
-  expect(envPanel?.open).toBe(false);
 
   await user.click(rescan);
   await waitFor(() => expect(desktop.inspectEnvironment).toHaveBeenNthCalledWith(2, "project"));
-  expect(await screen.findByText("USERPROFILE")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("API_TOKEN")).toBeNull());
   expect(envPanel?.open).toBe(false);
-  expect(osPanel?.open).toBe(false);
-  expect(screen.queryByText("API_TOKEN")).toBeNull();
+});
+
+it("lists the process environment names on their own, without values", async () => {
+  vi.mocked(desktop.inspectEnvironment).mockResolvedValue({ files: [], os_names: ["PATH", "TEMP"] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+  render(<QueryClientProvider client={client}><GlobalEnvironment project={project} /></QueryClientProvider>);
+
+  expect(await screen.findByText("PATH")).toBeTruthy();
+  expect(screen.getByText("TEMP")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Global environment" })).toBeTruthy();
 });
