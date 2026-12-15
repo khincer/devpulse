@@ -10,7 +10,7 @@ pub(crate) async fn get_project_note(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> Result<Option<String>, CoreError> {
-    state.note_repository.get_project_note(project_id).await
+    state.repository.get_project_note(project_id).await
 }
 
 #[tauri::command]
@@ -20,8 +20,5 @@ pub(crate) async fn save_project_note(
     project_id: Uuid,
     text: String,
 ) -> Result<Option<String>, CoreError> {
-    state
-        .note_repository
-        .save_project_note(project_id, &text)
-        .await
+    state.repository.save_project_note(project_id, &text).await
 }

@@ -28,6 +28,27 @@ fn secs(secs: u64) -> Duration {
 }
 
 #[test]
+fn immediate_targets_run_once_on_admission_then_keep_cadence_and_backoff() {
+    let clock = FakeClock::default();
+    let mut scheduler = Scheduler::new(clock.clone());
+    scheduler.sync_targets_immediate([(TARGET, secs(300))]);
+    let first = scheduler.due_tasks().pop().unwrap();
+    assert_eq!(first.target_id(), TARGET);
+    assert!(scheduler.finish(first, true));
+    clock.advance(secs(299));
+    scheduler.sync_targets_immediate([(TARGET, secs(300))]);
+    assert!(scheduler.due_tasks().is_empty());
+    clock.advance(secs(1));
+    let failed = scheduler.due_tasks().pop().unwrap();
+    assert!(scheduler.finish(failed, false));
+    clock.advance(secs(599));
+    scheduler.sync_targets_immediate([(TARGET, secs(300))]);
+    assert!(scheduler.due_tasks().is_empty());
+    clock.advance(secs(151));
+    assert_eq!(scheduler.due_tasks().len(), 1);
+}
+
+#[test]
 fn leases_only_due_work_and_restarts_cadence_from_success() {
     let clock = FakeClock::default();
     let mut scheduler = Scheduler::new(clock.clone());

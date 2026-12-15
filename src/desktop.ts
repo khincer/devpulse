@@ -54,6 +54,9 @@ export const desktop = {
   relocateProject: (projectId: string) => unwrap(commands.relocateProject(projectId)),
   setProjectTrust: (projectId: string, trusted: boolean) =>
     unwrap(commands.setProjectTrust(projectId, trusted)),
+  getProjectAgentSharing: (projectId: string) => unwrap(commands.getProjectAgentSharing(projectId)),
+  setProjectAgentSharing: (projectId: string, shared: boolean) =>
+    unwrap(commands.setProjectAgentSharing(projectId, shared)),
   captureSnapshot: (projectId: string) => unwrap(commands.captureSnapshot(projectId)),
   listSnapshots: (projectId: string) => unwrap(commands.listSnapshots(projectId)),
   compareSnapshots: (projectId: string, previousId: string, currentId: string) =>
@@ -84,14 +87,18 @@ export const desktop = {
   previewTerraform: (projectId: string) => unwrap(commands.previewTerraform(projectId)),
   getTerraformTopology: (projectId: string, moduleDir: string | null) =>
     unwrap(commands.getTerraformTopology(projectId, moduleDir)),
+  getTerraformCheck: (projectId: string) => unwrap(commands.getTerraformCheck(projectId)),
   refreshAll: () => unwrap(commands.refreshAll()),
   onSnapshotCaptured: (notify: (projectId: string) => void) =>
     events.snapshotCaptured.listen(({ payload }) => notify(payload.project_id)),
   onMonitorsChecked: (notify: (projectId: string) => void) =>
     events.monitorsChecked.listen(({ payload }) => notify(payload.project_id)),
+  onTerraformCheckChanged: (notify: (projectId: string) => void) =>
+    events.terraformCheckChanged.listen(({ payload }) => notify(payload.project_id)),
 };
 
 export type DeploymentRecord = Awaited<ReturnType<typeof desktop.listDeployments>>[number];
 export type ProviderOutcome = Awaited<ReturnType<typeof desktop.refreshDeployments>>[number];
 export type MonitorRecord = Awaited<ReturnType<typeof desktop.listMonitorHistory>>[number];
 export type TerraformRun = Awaited<ReturnType<typeof desktop.listTerraformRuns>>[number];
+export type TerraformCheckSummary = NonNullable<Awaited<ReturnType<typeof desktop.getTerraformCheck>>>;

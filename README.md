@@ -99,6 +99,8 @@ SQLite keeps the latest 500 observations per project: check name, type, status, 
 
 Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Start at the project root or enter a project-relative module directory. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
 
+For trusted projects, **Overview** shows the latest Terraform root check. Devpulse checks when the project becomes trusted and then about every five minutes while the app runs, including in the tray. The check reads root configuration only; it does not scan nested modules, run Terraform, or detect infrastructure drift.
+
 Install Terraform 1.1 or later, put its native executable on PATH, and initialize the project's Terraform root in your terminal. Register the root module from a local Windows drive. Select a workspace and supply required variables through the normal Terraform configuration before you open **Terraform → Preview changes**.
 
 Devpulse asks for confirmation every time. Planning can run provider and data source code, contact configured services, and acquire a state lock. Use only projects and providers you trust. HCP Terraform and the legacy `remote` execution backend are not supported in Devpulse.
@@ -106,6 +108,21 @@ Devpulse asks for confirmation every time. Planning can run provider and data so
 Devpulse uses the workspace selected on disk and ignores environment overrides for the workspace, data directory, CLI arguments, and diagnostic logging. It never runs init, applies changes, or saves a plan file. A preview is limited to one minute. If a preview times out, check whether the backend still holds a state lock before retrying.
 
 History keeps the latest 100 previews per project: timestamps, outcome, and resource change counts only. Devpulse does not store diagnostics or state. Use your terminal to inspect detailed errors or changes; Terraform output there can contain sensitive information.
+
+## Read project status from Codex or a Dot
+
+Devpulse includes a Windows `devpulse-mcp.exe` helper beside the desktop executable. Register the helper at user scope in local Codex. Substitute the absolute path to your installed helper:
+
+```powershell
+codex mcp add devpulse -- "C:\path\to\devpulse-mcp.exe"
+codex mcp get devpulse
+```
+
+In the project's **Overview**, turn on **Share status with agents**. Sharing is off by default and requires a trusted folder. The MCP can list shared projects and read their saved Git and monitor summaries and the latest in-memory Terraform check. Git and monitor observations are shared only if they were saved after the current opt-in; older history remains visible in Devpulse. Revoking trust or changing folders clears sharing. Tool calls do not run checks, expose project paths, or change project data. Turning sharing off blocks future reads, but does not retract responses an agent already received.
+
+Use a fresh local Codex task, or ask your Dot to delegate to one on your connected Windows PC. Keep Devpulse and the Windows ChatGPT app running. No tunnel or API key is needed. The MCP is not directly callable from the Dot chat. To remove the user-level registration, run `codex mcp remove devpulse`.
+
+For a scratch test, set `DEVPULSE_DATA_DIR` and the same random UUID in `DEVPULSE_AGENT_INSTANCE` for both the desktop and helper. Quit the normal desktop first, or use a test build with a different app identifier, so Devpulse's single-instance policy does not route the launch to the normal instance.
 
 ## File tree
 

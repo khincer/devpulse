@@ -10,6 +10,8 @@
     "allow-register-project",
     "allow-relocate-project",
     "allow-set-project-trust",
+    "allow-get-project-agent-sharing",
+    "allow-set-project-agent-sharing",
     "allow-capture-snapshot",
     "allow-list-snapshots",
     "allow-compare-snapshots",
@@ -32,6 +34,7 @@
     "allow-check-monitors",
     "allow-list-terraform-runs",
     "allow-preview-terraform",
-    "allow-get-terraform-topology"
+    "allow-get-terraform-topology",
+    "allow-get-terraform-check"
   ]
 }

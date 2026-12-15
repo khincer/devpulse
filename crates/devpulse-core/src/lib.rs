@@ -43,6 +43,6 @@ pub use terraform::{
     TerraformRepository, TerraformRun,
 };
 pub use terraform_topology::{
-    TerraformDependency, TerraformNode, TerraformNodeKind, TerraformTopology,
-    TerraformTopologyWarning,
+    TerraformCheckStatus, TerraformCheckSummary, TerraformDependency, TerraformNode,
+    TerraformNodeKind, TerraformTopology, TerraformTopologyWarning,
 };

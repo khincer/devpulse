@@ -5,6 +5,8 @@ fn main() {
             "register_project",
             "relocate_project",
             "set_project_trust",
+            "get_project_agent_sharing",
+            "set_project_agent_sharing",
             "capture_snapshot",
             "list_snapshots",
             "compare_snapshots",
@@ -28,6 +30,7 @@ fn main() {
             "list_terraform_runs",
             "preview_terraform",
             "get_terraform_topology",
+            "get_terraform_check",
         ]),
     ))
     .expect("configure Devpulse capabilities");

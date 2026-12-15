@@ -1,10 +1,17 @@
 mod activity;
+#[cfg(windows)]
+pub mod agent_ipc;
+#[cfg(windows)]
+pub mod agent_mcp;
+#[cfg(windows)]
+pub mod agent_status;
 mod commands;
 mod git_history;
 mod project_notes;
 mod pull_requests;
 mod runtime;
 mod startup;
+mod terraform_check;
 mod terraform_topology;
 mod tray;
 
@@ -27,6 +34,8 @@ fn api() -> Builder<Wry> {
             register_project,
             relocate_project,
             set_project_trust,
+            get_project_agent_sharing,
+            set_project_agent_sharing,
             capture_snapshot,
             list_snapshots,
             compare_snapshots,
@@ -50,10 +59,12 @@ fn api() -> Builder<Wry> {
             list_terraform_runs,
             preview_terraform,
             terraform_topology::get_terraform_topology,
+            get_terraform_check,
         ])
         .events(collect_events![
             runtime::SnapshotCaptured,
-            runtime::MonitorsChecked
+            runtime::MonitorsChecked,
+            runtime::TerraformCheckChanged
         ])
 }
 
@@ -90,6 +101,8 @@ pub fn run() -> tauri::Result<()> {
                 tray::show_main_window(app.handle());
             }
             runtime::start_scheduler(app.handle().clone());
+            #[cfg(windows)]
+            runtime::start_agent_bridge(app.handle());
             tracing::info!("Devpulse started");
             Ok(())
         })
@@ -104,5 +117,12 @@ pub fn run() -> tauri::Result<()> {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|_app, _event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::Exit = _event {
+                runtime::stop_agent_bridge(_app);
+            }
+        });
+    Ok(())
 }

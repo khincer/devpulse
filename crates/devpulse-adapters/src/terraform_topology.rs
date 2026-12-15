@@ -29,15 +29,41 @@ const MAX_EDGES: usize = 1024;
 const MAX_LABEL_BYTES: usize = 128;
 const MAX_PATH_BYTES: usize = 512;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerraformRootStatus {
+    ConfigurationRead,
+    Warnings,
+    NoRootConfiguration,
+}
+
+struct ModuleInspection {
+    found_native_files: bool,
+    topology: TerraformTopology,
+}
+
+pub fn inspect_terraform_root(root: &Path) -> Result<TerraformRootStatus, CoreError> {
+    let module = module_path(root, "")?;
+    let inspection = inspect_module(root, &module)?;
+    Ok(if !inspection.topology.warnings.is_empty() {
+        TerraformRootStatus::Warnings
+    } else if inspection.found_native_files {
+        TerraformRootStatus::ConfigurationRead
+    } else {
+        TerraformRootStatus::NoRootConfiguration
+    })
+}
+
 pub async fn inspect_terraform_topology(
     root: &Path,
     module_dir: Option<&str>,
 ) -> Result<TerraformTopology, CoreError> {
     let module = module_path(root, module_dir.unwrap_or_default())?;
     let root = root.to_owned();
-    tokio::task::spawn_blocking(move || inspect_module(&root, &module))
-        .await
-        .map_err(|_| CoreError::InvalidProjectFolder)?
+    tokio::task::spawn_blocking(move || {
+        inspect_module(&root, &module).map(|result| result.topology)
+    })
+    .await
+    .map_err(|_| CoreError::InvalidProjectFolder)?
 }
 
 fn module_path(root: &Path, requested: &str) -> Result<PathBuf, CoreError> {
@@ -62,7 +88,7 @@ fn module_path(root: &Path, requested: &str) -> Result<PathBuf, CoreError> {
     Ok(module)
 }
 
-fn inspect_module(root: &Path, module: &Path) -> Result<TerraformTopology, CoreError> {
+fn inspect_module(root: &Path, module: &Path) -> Result<ModuleInspection, CoreError> {
     if !resolved_to_self(root) || !resolved_to_self(module) {
         return Err(CoreError::InvalidProjectFolder);
     }
@@ -79,15 +105,30 @@ fn inspect_module(root: &Path, module: &Path) -> Result<TerraformTopology, CoreE
             continue;
         };
         let filename = entry.file_name();
+        let encoded = filename.as_encoded_bytes();
+        if encoded.starts_with(b".")
+            || !(encoded.ends_with(b".tf") || encoded.ends_with(b".tf.json"))
+        {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            warnings.insert(Warning::UnreadableFile);
+            continue;
+        };
+        if plain_directory(&metadata) {
+            continue;
+        }
         let Some(name) = filename.to_str() else {
+            warnings.insert(Warning::UnreadableFile);
             continue;
         };
         if name.ends_with(".tf.json") || name == "override.tf" || name.ends_with("_override.tf") {
             warnings.insert(Warning::UnsupportedFiles);
-        } else if name.ends_with(".tf") {
+        } else {
             files.push(filename);
         }
     }
+    let found_native_files = !files.is_empty();
     files.sort_unstable();
     if files.len() > MAX_FILES {
         warnings.insert(Warning::InputLimit);
@@ -130,7 +171,23 @@ fn inspect_module(root: &Path, module: &Path) -> Result<TerraformTopology, CoreE
     if !resolved_to_self(module) {
         return Err(CoreError::InvalidProjectFolder);
     }
-    Ok(make_graph(declarations, warnings))
+    Ok(ModuleInspection {
+        found_native_files,
+        topology: make_graph(declarations, warnings),
+    })
+}
+
+fn plain_directory(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    metadata.is_dir()
 }
 
 fn resolved_to_self(path: &Path) -> bool {

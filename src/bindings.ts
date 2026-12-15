@@ -10,6 +10,8 @@ export const commands = {
 	registerProject: (options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("register_project", undefined, options)),
 	relocateProject: (projectId: string, options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("relocate_project", { projectId }, options)),
 	setProjectTrust: (projectId: string, trusted: boolean, options?: InvokeOptions) => typedError<Project, CoreError>(__TAURI_INVOKE("set_project_trust", { projectId, trusted }, options)),
+	getProjectAgentSharing: (projectId: string, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("get_project_agent_sharing", { projectId }, options)),
+	setProjectAgentSharing: (projectId: string, shared: boolean, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("set_project_agent_sharing", { projectId, shared }, options)),
 	captureSnapshot: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize, CoreError>(__TAURI_INVOKE("capture_snapshot", { projectId }, options)),
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
@@ -33,12 +35,14 @@ export const commands = {
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
 	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
 	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
+	getTerraformCheck: (projectId: string, options?: InvokeOptions) => typedError<TerraformCheckSummary | null, CoreError>(__TAURI_INVOKE("get_terraform_check", { projectId }, options)),
 };
 
 /** Events */
 export const events = {
 	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
+	terraformCheckChanged: makeEvent<TerraformCheckChanged, TerraformCheckChanged>("terraform-check-changed"),
 };
 
 /* Types */
@@ -401,6 +405,17 @@ export type StartupError = "startup_unavailable" | "startup_operation_failed" | 
 export type StartupState = {
 	available: boolean,
 	enabled: boolean,
+};
+
+export type TerraformCheckChanged = {
+	project_id: string,
+};
+
+export type TerraformCheckStatus = "configuration_read" | "warnings" | "no_root_configuration" | "unavailable";
+
+export type TerraformCheckSummary = {
+	status: TerraformCheckStatus,
+	checked_at: string,
 };
 
 export type TerraformCounts = {

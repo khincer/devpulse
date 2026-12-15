@@ -15,10 +15,31 @@ use sqlx::{
 use uuid::Uuid;
 
 const PROJECT_NOTE_LIMIT: usize = 2_000;
+const SHARED_AGENT_PROJECT_FETCH_LIMIT: u32 = 51; // A 50-project page plus a lookahead row.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedAgentProject {
+    pub project_id: Uuid,
+    pub display_name: String,
+}
 
 #[derive(Clone)]
 pub struct SqliteProjectRepository {
     pool: SqlitePool,
+}
+
+fn decode_snapshot(
+    project_id: Uuid,
+    (id, captured_at, git_json): (String, String, String),
+) -> Result<ProjectSnapshot, CoreError> {
+    Ok(ProjectSnapshot {
+        id: id.parse().map_err(|_| CoreError::Storage)?,
+        project_id,
+        captured_at: DateTime::parse_from_rfc3339(&captured_at)
+            .map_err(|_| CoreError::Storage)?
+            .with_timezone(&Utc),
+        git: serde_json::from_str(&git_json).map_err(|_| CoreError::Storage)?,
+    })
 }
 
 impl SqliteProjectRepository {
@@ -42,6 +63,134 @@ impl SqliteProjectRepository {
             .await
             .map_err(|_| CoreError::Storage)?;
         Ok(Self { pool })
+    }
+
+    /// Unknown, untrusted, and unshared projects all return false.
+    pub async fn get_project_agent_sharing(&self, id: Uuid) -> Result<bool, CoreError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM projects
+                 JOIN agent_project_sharing ON agent_project_sharing.project_id = projects.id
+                 WHERE projects.id = ? AND projects.trusted = 1
+             )",
+        )
+        .bind(id.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(storage)
+    }
+
+    pub async fn set_project_agent_sharing(
+        &self,
+        id: Uuid,
+        shared: bool,
+    ) -> Result<bool, CoreError> {
+        let id = id.to_string();
+        // Lock out concurrent root and trust changes before reading trust.
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let trusted: bool = sqlx::query_scalar("SELECT trusted FROM projects WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(storage)?
+            .ok_or(CoreError::ProjectNotFound)?;
+
+        if shared {
+            if !trusted {
+                return Err(CoreError::NotTrusted);
+            }
+            sqlx::query(
+                "INSERT INTO agent_project_sharing (project_id, generation) VALUES (?, ?)
+                 ON CONFLICT(project_id) DO NOTHING",
+            )
+            .bind(id)
+            .bind(Uuid::new_v4().to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage)?;
+        } else {
+            sqlx::query("DELETE FROM agent_project_sharing WHERE project_id = ?")
+                .bind(id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(storage)?;
+        }
+
+        transaction.commit().await.map_err(storage)?;
+        Ok(shared)
+    }
+
+    pub async fn list_shared_agent_projects(
+        &self,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Vec<SharedAgentProject>, CoreError> {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT sharing.project_id, projects.name
+             FROM agent_project_sharing AS sharing
+             JOIN projects ON projects.id = sharing.project_id
+             WHERE sharing.project_id > ? AND projects.trusted = 1
+             ORDER BY sharing.project_id LIMIT ?",
+        )
+        .bind(after.map(|id| id.to_string()).unwrap_or_default())
+        .bind(i64::from(limit.min(SHARED_AGENT_PROJECT_FETCH_LIMIT)))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(|(id, display_name)| {
+            Ok(SharedAgentProject {
+                project_id: id.parse().map_err(|_| CoreError::Storage)?,
+                display_name,
+            })
+        })
+        .collect()
+    }
+
+    /// Returns the latest snapshot saved under the project's current sharing grant.
+    pub async fn get_agent_snapshot(&self, id: Uuid) -> Result<Option<ProjectSnapshot>, CoreError> {
+        sqlx::query_as::<_, (String, String, String)>(
+            "SELECT snapshots.id, snapshots.captured_at, snapshots.git_json
+             FROM project_snapshots AS snapshots
+             JOIN agent_project_sharing AS sharing ON sharing.project_id = snapshots.project_id
+                 AND sharing.generation = snapshots.agent_sharing_generation
+             JOIN projects ON projects.id = sharing.project_id
+             WHERE snapshots.project_id = ? AND projects.trusted = 1
+             ORDER BY snapshots.captured_at DESC, snapshots.rowid DESC LIMIT 1",
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage)?
+        .map(|row| decode_snapshot(id, row))
+        .transpose()
+    }
+
+    /// Returns at most eight monitor observations saved under the current sharing grant.
+    pub async fn list_agent_monitor_observations(
+        &self,
+        id: Uuid,
+    ) -> Result<Vec<MonitorRecord>, CoreError> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT history.record_json
+             FROM project_monitor_history AS history
+             JOIN agent_project_sharing AS sharing ON sharing.project_id = history.project_id
+                 AND sharing.generation = history.agent_sharing_generation
+             JOIN projects ON projects.id = sharing.project_id
+             WHERE history.project_id = ? AND projects.trusted = 1
+             ORDER BY history.checked_at DESC, history.id DESC LIMIT 8",
+        )
+        .bind(id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .map(|json| serde_json::from_str(&json).map_err(|_| CoreError::Storage))
+        .collect()
     }
 
     pub async fn get_project_note(&self, project_id: Uuid) -> Result<Option<String>, CoreError> {
@@ -222,16 +371,7 @@ impl ProjectRepository for SqliteProjectRepository {
         .await
         .map_err(storage)?
         .into_iter()
-        .map(|(snapshot_id, captured_at, git_json)| {
-            Ok(ProjectSnapshot {
-                id: snapshot_id.parse().map_err(|_| CoreError::Storage)?,
-                project_id: id,
-                captured_at: DateTime::parse_from_rfc3339(&captured_at)
-                    .map_err(|_| CoreError::Storage)?
-                    .with_timezone(&Utc),
-                git: serde_json::from_str(&git_json).map_err(|_| CoreError::Storage)?,
-            })
-        })
+        .map(|row| decode_snapshot(id, row))
         .collect()
     }
 }

@@ -90,6 +90,7 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         .await
         .unwrap();
     let expected = [
+        "agent_project_sharing",
         "deployments",
         "monitor_samples",
         "monitor_targets",
