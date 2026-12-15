@@ -76,9 +76,57 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 
 .rail { padding: 1.25rem .76rem; background: var(--surface-low); border-inline-end: 1px solid var(--line); }
 .rail nav { min-inline-size: 0; }
-.views { display: grid; gap: .17rem; }
-.views > .eyebrow { padding: .25rem .7rem .42rem; }
-.project-nav { margin-block-start: 1.4rem; border-block-start: 1px solid var(--line); padding-block-start: .8rem; }
+.project-nav { padding-block-start: .2rem; }
+
+.view-tabs {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  gap: .15rem;
+  overflow-x: auto;
+  padding-inline: clamp(1rem, 2.35vw, 2rem);
+  border-block-end: 1px solid var(--line);
+  background: var(--workspace);
+}
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  flex: none;
+  min-block-size: 3rem;
+  padding: .5rem 1rem;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  margin-block-end: -1px;
+  background: none;
+  color: var(--muted);
+  font-size: .94rem;
+  white-space: nowrap;
+}
+.view-tab:is(:hover, :focus-visible) { color: var(--text); }
+.view-tab[aria-current] { color: var(--text); font-weight: 600; border-block-end-color: var(--accent); }
+.view-tab:focus-visible { outline-offset: -2px; }
+
+/* Main column plus a fixed-width side rail; stacks on narrow windows. */
+.split-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem); gap: var(--layout-gap); align-items: start; }
+.split-main, .split-rail { display: grid; gap: var(--layout-gap); align-content: start; min-inline-size: 0; }
+.split-rail .trust-strip { grid-template-columns: auto minmax(0, 1fr); }
+.split-rail .trust-strip .button { grid-column: 1 / -1; justify-self: start; }
+@media (max-width: 70rem) { .split-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.summary-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+.summary-tiles > div { display: flex; flex-direction: column-reverse; padding: .7rem 1rem; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--surface); }
+.summary-tiles dd { font-size: 1.7rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
+.summary-tiles dt { color: var(--muted); font-size: .82rem; }
+.summary-tiles [data-zero] dd { color: var(--muted); font-weight: 400; }
+.summary-tiles [data-tone="ok"] dd { color: #92d7a3; }
+.summary-tiles [data-tone="warn"] dd { color: var(--warning); }
+.summary-tiles [data-tone="bad"] dd { color: #f5a0a0; }
+.summary-tiles [data-tone="info"] dd { color: var(--accent); }
+
+/* Zero counts recede so non-zero ones stand out. */
+.working-summary dd[data-zero], .terraform-counts dd[data-zero] { color: var(--muted); font-weight: 400; }
 .rail-title { display: flex; justify-content: space-between; align-items: center; padding-inline-start: .7rem; }
 .eyebrow { color: var(--muted); font-size: .73rem; font-weight: 600; line-height: 1.4; text-transform: uppercase; letter-spacing: .045em; }
 .rail ul { padding: 0; list-style: none; display: grid; gap: .2rem; }
@@ -109,7 +157,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .add-icon:disabled { opacity: .55; }
 
 .workspace { background: var(--workspace); }
-.workspace-content { display: grid; gap: var(--layout-gap); align-content: start; max-inline-size: 82rem; margin-inline: auto; padding: clamp(1rem, 2.35vw, 2rem); }
+.workspace-content { display: grid; gap: var(--layout-gap); align-content: start; padding: clamp(1rem, 2.35vw, 2rem); }
 .page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; }
 .heading-text { min-inline-size: 0; }
 .heading-text > h1 { margin-block: .3rem; }
@@ -184,7 +232,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .welcome .button { margin-block-start: .3rem; }
 .welcome .signal-track { position: absolute; inset: auto 0 0; border-block-end: 0; border-radius: 0 0 var(--panel-radius) var(--panel-radius); }
 
-.details-panels { display: grid; gap: 1.1rem; }
+.details-panels { display: grid; gap: 1.1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); align-items: start; }
 .inventory-group { border-block-start: 1px solid var(--line); padding-inline: 1.1rem; }
 .inventory-group h3 { display: flex; align-items: center; gap: .4rem; padding-block: .72rem .4rem; }
 .inventory-group h3 svg { color: var(--muted); flex: none; }
@@ -293,6 +341,10 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .monitor-outcome [data-status="unhealthy"] { color: var(--warning); }
 .monitor-outcome [data-status="unavailable"],
 .monitor-name > span, .monitor-outcome > span, .monitor-row time { color: var(--muted); font-size: .83rem; }
+/* Latest results: one card per check instead of a full-width row. */
+.monitor-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: .75rem; padding: 1rem 1.1rem; border-block-start: 1px solid var(--line); }
+.monitor-cards .monitor-row { grid-template-columns: minmax(0, 1fr); align-content: start; gap: .5rem; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface-low); }
+.monitor-cards .monitor-outcome strong { font-size: 1.05rem; }
 .monitor-config, .monitor-pagination { padding: .65rem 1.1rem; border-block-start: 1px solid var(--line); }
 .monitor-config { color: var(--muted); background: var(--surface-low); font-size: .89rem; }
 
@@ -331,8 +383,6 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 @media (max-width: 48rem) {
   .shell { grid-template-columns: 1fr; }
   .rail { display: grid; grid-template-columns: 1fr; gap: .5rem; padding: .6rem .7rem; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-  .views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .views > .eyebrow { grid-column: 1 / -1; }
   .rail-action { padding-inline: .45rem; }
   .project-nav { margin: 0; padding: .1rem 0 0; }
   .rail ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }

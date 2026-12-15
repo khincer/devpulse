@@ -4,6 +4,12 @@
   min-inline-size: 0;
 }
 
+/* Uncommitted changes span the top; commit graph and pull requests sit side by side. */
+@media (min-width: 70rem) {
+  .git-inspection { grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem); align-items: start; }
+  .git-inspection > :first-child { grid-column: 1 / -1; }
+}
+
 .git-inspection .panel-heading {
   flex-wrap: wrap;
   gap: .65rem;

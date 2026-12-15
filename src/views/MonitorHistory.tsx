@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { MonitorRecord, Project } from "../desktop";
-import { ErrorNotice, Icon } from "../ui";
+import { ErrorNotice, Icon, SummaryTiles } from "../ui";
 
 const PAGE_SIZE = 20;
 const kinds = { http: "HTTP", process: "Process" } satisfies Record<MonitorRecord["kind"], string>;
@@ -113,6 +113,14 @@ export function MonitorHistory({ project }: { project: Project }) {
           {noChecks ? "No checks configured." : `${check.data} ${check.data === 1 ? "check" : "checks"} recorded.`}
         </p>
       ) : null}
+      {latest.length > 0 ? (
+        <SummaryTiles label="Monitor summary" tiles={[
+          { label: "Checks", value: latest.length },
+          { label: "Passing", value: latest.filter((record) => record.status === "healthy").length, tone: "ok" },
+          { label: "Failing", value: latest.filter((record) => record.status === "unhealthy").length, tone: "bad" },
+          { label: "No result", value: latest.filter((record) => record.status === "unavailable").length, tone: "warn" },
+        ]} />
+      ) : null}
       <section className="panel" aria-labelledby="monitor-latest">
         <div className="panel-heading">
           <div>
@@ -128,7 +136,7 @@ export function MonitorHistory({ project }: { project: Project }) {
           </div>
         ) : null}
         {latest.length > 0 ? (
-          <ul className="monitor-list">
+          <ul className="monitor-list monitor-cards">
             {latest.map((record) => <MonitorRow key={monitorKey(record)} record={record} />)}
           </ul>
         ) : history.isSuccess ? <p className="section-note">No saved checks yet.</p> : null}

@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GitStatusReport, Project, SnapshotDiff } from "../desktop";
 import { desktop } from "../desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "../ui";
 import { DeliveryStatus } from "./DeliveryStatus";
+import { agentSharingKey, agentSharingMutationKey, ProjectAgentSharing } from "./ProjectAgentSharing";
 import { ProjectNotes } from "./ProjectNotes";
+import { TerraformCheck, terraformCheckKey } from "./TerraformCheck";
 import type { ActionsRunSelection } from "./actionsDiagram";
 
 export const projectsKey = ["projects"] as const;
@@ -30,10 +32,10 @@ function GitReport({ git }: { git: GitStatusReport }) {
         <code title={git.head ?? undefined}>{git.head?.slice(0, 10) ?? "No commits yet"}</code>
       </div>
       <dl className="working-summary">
-        <div><dt>Staged</dt><dd>{git.staged}</dd></div>
-        <div><dt>Unstaged</dt><dd>{git.unstaged}</dd></div>
-        <div><dt>Untracked</dt><dd>{git.untracked}</dd></div>
-        <div><dt>Conflicts</dt><dd>{git.conflicted}</dd></div>
+        <div><dt>Staged</dt><dd data-zero={git.staged === 0 || undefined}>{git.staged}</dd></div>
+        <div><dt>Unstaged</dt><dd data-zero={git.unstaged === 0 || undefined}>{git.unstaged}</dd></div>
+        <div><dt>Untracked</dt><dd data-zero={git.untracked === 0 || undefined}>{git.untracked}</dd></div>
+        <div><dt>Conflicts</dt><dd data-zero={git.conflicted === 0 || undefined}>{git.conflicted}</dd></div>
       </dl>
       <dl className="drift-summary">
         <div><dt>Upstream</dt><dd>{git.upstream ?? "Not configured"}</dd></div>
@@ -109,12 +111,23 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
     queryFn: () => desktop.listSnapshots(project.id),
   });
 
+  const trustMutationKey = ["set-project-trust", project.id] as const;
+  const changingTrust = useIsMutating({ mutationKey: trustMutationKey, exact: true }) > 0;
+  const savingSharing = useIsMutating({ mutationKey: agentSharingMutationKey(project.id), exact: true }) > 0;
   const trust = useMutation({
+    mutationKey: trustMutationKey,
     mutationFn: (trusted: boolean) => desktop.setProjectTrust(project.id, trusted),
-    onSuccess: (next) => {
+    onSuccess: async (next) => {
+      const checkFilter = { queryKey: terraformCheckKey(next.id, next.root_path), exact: true };
+      const sharingFilter = { queryKey: agentSharingKey(next.id, next.root_path), exact: true };
+      if (!next.trusted) await Promise.all([client.cancelQueries(checkFilter), client.cancelQueries(sharingFilter)]);
       client.setQueryData<Project[]>(projectsKey, (projects) =>
         projects?.map((item) => item.id === next.id && item.root_path === next.root_path ? next : item),
       );
+      if (!next.trusted) {
+        client.setQueryData(checkFilter.queryKey, null);
+        client.removeQueries(sharingFilter);
+      }
     },
   });
 
@@ -134,7 +147,7 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
     : current.git.conflicted > 0 ? "Conflicts present"
     : changedCount(current.git) > 0 ? "Working tree changes"
     : "Clean working tree";
-  const busy = capture.isPending || trust.isPending || isChangingFolder;
+  const busy = capture.isPending || changingTrust || isChangingFolder || savingSharing;
 
   return (
     <>
@@ -164,25 +177,11 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
         </div>
       </header>
 
-      <DeliveryStatus project={project} onOpenRun={onOpenRun} />
-
-      <div className="trust-strip">
-        <Icon name="lock" size={18} />
-        <div role="status">
-          <strong>{project.trusted ? "Trusted folder" : "Folder not trusted"}</strong>
-          <p>{project.trusted ? "Git capture is enabled. Saved history stays after revocation." : "Devpulse will not run Git here until you grant trust."}</p>
-        </div>
-        <button type="button" className="button secondary" disabled={busy}
-          onClick={() => {
-            capture.reset();
-            trust.mutate(!project.trusted);
-          }}>
-          {trust.isPending ? "Waiting…" : project.trusted ? "Revoke trust" : "Trust folder"}
-        </button>
-      </div>
       <ErrorNotice error={folderChangeError ?? trust.error ?? capture.error} />
       {capture.isSuccess ? <p className="save-status" role="status">Snapshot saved.</p> : null}
 
+      <div className="split-layout">
+      <div className="split-main">
       <section className="panel snapshot-panel" aria-label="Git snapshot">
         <div className="panel-heading">
           <div>
@@ -228,6 +227,29 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
         )}
       </section>
       <ProjectNotes projectId={project.id} getProjectNote={desktop.getProjectNote} saveProjectNote={desktop.saveProjectNote} />
+      </div>
+
+      <div className="split-rail">
+        <DeliveryStatus project={project} onOpenRun={onOpenRun} />
+        <TerraformCheck project={project} />
+        <div className="trust-strip">
+          <Icon name="lock" size={18} />
+          <div role="status">
+            <strong>{project.trusted ? "Trusted folder" : "Folder not trusted"}</strong>
+            <p>{project.trusted ? "Git capture is enabled. Saved history stays after revocation." : "Devpulse will not run Git here until you grant trust."}</p>
+          </div>
+          <button type="button" className="button secondary" disabled={busy}
+            onClick={() => {
+              capture.reset();
+              trust.mutate(!project.trusted);
+            }}>
+            {changingTrust ? "Waiting…" : project.trusted ? "Revoke trust" : "Trust folder"}
+          </button>
+        </div>
+        <ProjectAgentSharing key={JSON.stringify([project.root_path, project.trusted])}
+          project={project} disabled={changingTrust || isChangingFolder} saving={savingSharing} />
+      </div>
+      </div>
     </>
   );
 }

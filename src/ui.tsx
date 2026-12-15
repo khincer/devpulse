@@ -27,6 +27,22 @@ export function ErrorNotice({ error }: { error: Error | null }) {
   return error ? <p className="notice error" role="alert">{error.message}</p> : null;
 }
 
+export type SummaryTile = { label: string; value: number; tone?: "ok" | "warn" | "bad" | "info" };
+
+/** Row of headline counts. Zeros recede so non-zero values stand out. */
+export function SummaryTiles({ label, tiles }: { label: string; tiles: SummaryTile[] }) {
+  return (
+    <dl className="summary-tiles" aria-label={label}>
+      {tiles.map((tile) => (
+        <div key={tile.label} data-tone={tile.value > 0 ? tile.tone : undefined} data-zero={tile.value === 0 || undefined}>
+          <dd>{tile.value}</dd>
+          <dt>{tile.label}</dt>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function displayPath(path: string) {
   const prefix = "\\\\?\\";
   if (!path.startsWith(prefix)) return path;

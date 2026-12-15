@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CliToolStatus } from "../desktop";
-import { ErrorNotice, Icon } from "../ui";
+import { ErrorNotice, Icon, SummaryTiles } from "../ui";
 
 function formatProbeState(state: CliToolStatus["auth_state"]): string {
   if (state === "available") return "Available";
@@ -30,6 +30,13 @@ export function ToolchainView() {
       </header>
       <ErrorNotice error={tools.error} />
       {tools.isPending ? <p className="section-note" role="status">Probing local tools…</p> : null}
+      {tools.data && (
+        <SummaryTiles label="Toolchain summary" tiles={[
+          { label: "Tools on PATH", value: tools.data.filter((tool) => tool.path).length },
+          { label: "Not found", value: tools.data.filter((tool) => !tool.path).length, tone: "warn" },
+          { label: "Auth probed OK", value: tools.data.filter((tool) => tool.auth_state === "available").length, tone: "ok" },
+        ]} />
+      )}
       {tools.data && (
         <section className="panel inventory-panel" aria-labelledby="tools-heading">
           <div className="panel-heading">

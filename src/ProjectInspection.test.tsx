@@ -9,10 +9,13 @@ vi.mock("./desktop", () => ({
   desktop: {
     getStartupState: vi.fn(),
     listProjects: vi.fn(),
+    getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
     getProjectNote: vi.fn(),
     getProjectActivity: vi.fn(),
     onSnapshotCaptured: vi.fn(),
+    getTerraformCheck: async () => null,
+    onTerraformCheckChanged: async () => () => undefined,
     getGitHistory: vi.fn(),
     getGitChanges: vi.fn(),
     listOpenPullRequests: vi.fn(),

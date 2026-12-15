@@ -75,8 +75,6 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </button>
       </header>
 
-      {children}
-
       <p className="notice terraform-note">
         Preview uses the current workspace in this initialized folder. Terraform may contact the configured
         backend and cloud services and run installed provider code. HCP Terraform remote runs are not supported.
@@ -92,6 +90,9 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </p>
       ) : null}
 
+      <div className="split-layout">
+      <div className="split-main">{children}</div>
+      <div className="split-rail">
       <section className="panel" aria-labelledby="terraform-latest">
         <div className="panel-heading">
           <div>
@@ -139,6 +140,8 @@ export function TerraformHistory({ project, children }: { project: Project; chil
           </ol>
         </section>
       ) : null}
+      </div>
+      </div>
     </>
   );
 }

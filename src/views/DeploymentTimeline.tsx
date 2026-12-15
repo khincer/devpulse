@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { DeploymentRecord, DeployProvider, Project, ProviderError, ProviderOutcome } from "../desktop";
-import { ErrorNotice, Icon } from "../ui";
+import { ErrorNotice, Icon, SummaryTiles, type SummaryTile } from "../ui";
 import { ActionsRunDetail } from "./ActionsRunDetail";
 import type { ActionsRunSelection } from "./actionsDiagram";
 import { isProviderDeployment, localDayKey, localMidnight, pageDeployments, shiftLocalDay } from "./deploymentHistory";
@@ -32,6 +32,22 @@ function statusKey(state: string) {
 function formatState(state: string) {
   const words = statusKey(state);
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const okStates = /^(success|succeeded|successful|ready|active|completed?|deployed)$/;
+const badStates = /fail|error|cancel|timed out|rollback/;
+const liveStates = /progress|pending|queued|building|deploying|running|waiting|initializ/;
+
+function weekTiles(records: DeploymentRecord[]): SummaryTile[] {
+  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const recent = records.filter((record) => new Date(record.occurred_at).getTime() >= since);
+  const count = (test: (state: string) => boolean) => recent.filter((record) => test(statusKey(record.state))).length;
+  return [
+    { label: "Deploys, 7 days", value: recent.length },
+    { label: "Successful", value: count((state) => okStates.test(state)), tone: "ok" },
+    { label: "Needs attention", value: count((state) => badStates.test(state)), tone: "bad" },
+    { label: "In flight", value: count((state) => liveStates.test(state)), tone: "info" },
+  ];
 }
 
 function formatTime(occurredAt: string) {
@@ -186,6 +202,8 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
           heading.current?.focus();
         }} />
       )}
+
+      {history.isSuccess ? <SummaryTiles label="Deployments, last 7 days" tiles={weekTiles(records)} /> : null}
 
       <section className="panel" aria-labelledby="deployment-history">
         <div className="panel-heading">

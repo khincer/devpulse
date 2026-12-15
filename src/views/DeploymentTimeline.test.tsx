@@ -10,12 +10,15 @@ vi.mock("../desktop", () => ({
   desktop: {
     getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
+    getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
     listDeployments: vi.fn(),
     getProjectActivity: vi.fn(),
     getProjectNote: vi.fn().mockResolvedValue(null),
     refreshDeployments: vi.fn(),
     onSnapshotCaptured: vi.fn(),
+    getTerraformCheck: async () => null,
+    onTerraformCheckChanged: async () => () => undefined,
   },
 }));
 

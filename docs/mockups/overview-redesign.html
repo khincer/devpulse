@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse Overview — redesign mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --text:#f2f2f2; --chrome:#0c0c0c; --workspace:#080808; --surface:#101010; --surface-high:#1a1a1a;
+  --line:#2a2a2a; --control-line:#686868; --muted:#a3a3a3; --accent:#8fc4ff; --accent-ink:#081321;
+  --ok:#92d7a3; --warn:#ebbc7d; --bad:#f5a0a0; --radius:10px;
+  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing:border-box; margin:0; }
+body { background:var(--workspace); color:var(--text); font-size:14px; line-height:1.5; }
+.switch { position:sticky; top:0; z-index:5; display:flex; gap:8px; align-items:center; padding:10px 16px; background:#000; border-bottom:1px solid var(--line); }
+.switch span { color:var(--muted); font-size:12px; margin-right:8px; }
+.switch button { font:inherit; font-size:13px; color:var(--text); background:transparent; border:1px solid var(--control-line); border-radius:8px; padding:6px 14px; cursor:pointer; }
+.switch button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+.switch button:focus-visible, .btn:focus-visible, .row:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+.app { display:grid; grid-template-columns:232px 1fr; min-height:calc(100vh - 49px); }
+aside { background:var(--chrome); border-right:1px solid var(--line); padding:16px 12px; display:flex; flex-direction:column; gap:4px; }
+.eyebrow { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); padding:8px 10px; }
+.nav { display:flex; gap:10px; align-items:center; padding:9px 10px; border-radius:8px; color:var(--muted); font-size:14px; }
+.nav[aria-current] { background:var(--surface-high); color:var(--text); box-shadow:inset 2px 0 0 var(--accent); }
+.nav i { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; opacity:.8; }
+.sep { height:1px; background:var(--line); margin:10px 6px; }
+.proj small { display:block; color:var(--muted); font-size:11px; margin-top:-2px; }
+.proj { flex-direction:column; align-items:flex-start; gap:0; }
+
+main { padding:28px 36px 48px; min-width:0; }
+.page { max-width:1240px; margin:0 auto; }
+.head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:18px; }
+.head h1 { font-size:28px; letter-spacing:-.02em; line-height:1.2; }
+.path { font-family:"Cascadia Mono", Consolas, monospace; font-size:12px; color:var(--muted); }
+.actions { display:flex; gap:8px; }
+.btn { font:inherit; font-size:13px; font-weight:600; padding:8px 14px; min-height:36px; border-radius:8px; border:1px solid var(--control-line); background:transparent; color:var(--text); cursor:pointer; }
+.btn.primary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+.btn.quiet { border-color:var(--line); color:var(--muted); font-weight:500; }
+
+.chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
+.chip { display:inline-flex; align-items:center; gap:8px; padding:5px 12px; border:1px solid var(--line); border-radius:999px; font-size:12.5px; color:var(--text); background:var(--surface); }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+.dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.off { background:transparent; border:1.5px solid var(--muted); }
+
+.card { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); }
+.card > header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); }
+.card h2 { font-size:15px; font-weight:600; }
+.sub { color:var(--muted); font-size:12.5px; }
+.pad { padding:18px; }
+
+.branch { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+.branch code { font-family:"Cascadia Mono", Consolas, monospace; font-size:15px; font-weight:600; }
+.sha { margin-left:auto; font-family:"Cascadia Mono", Consolas, monospace; font-size:12px; color:var(--muted); background:var(--surface-high); padding:2px 8px; border-radius:6px; }
+.stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+.stat { background:var(--surface-high); border-radius:8px; padding:12px 14px; }
+.stat b { display:block; font-size:26px; font-weight:600; line-height:1.15; font-variant-numeric:tabular-nums; }
+.stat span { color:var(--muted); font-size:12px; }
+.stat.zero b { color:var(--muted); font-weight:400; }
+.stat.hot b { color:var(--warn); }
+.meta { display:flex; flex-wrap:wrap; gap:6px 24px; margin-top:14px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:12.5px; }
+.meta b { color:var(--text); font-weight:500; }
+
+.spark { display:flex; align-items:flex-end; gap:3px; height:36px; }
+.spark i { flex:1; min-width:3px; background:#3a3a3a; border-radius:2px; }
+.spark i.now { background:var(--accent); }
+
+.row { display:flex; align-items:center; gap:14px; padding:13px 18px; border-bottom:1px solid var(--line); }
+.row:last-child { border-bottom:0; }
+.row .main { flex:1; min-width:0; }
+.row .main b { display:block; font-weight:600; font-size:14px; }
+.row .main span { color:var(--muted); font-size:12.5px; }
+.state { font-size:12px; color:var(--muted); white-space:nowrap; display:inline-flex; gap:6px; align-items:center; }
+.tog { width:36px; height:20px; border-radius:999px; background:var(--accent); position:relative; flex:none; }
+.tog::after { content:""; position:absolute; right:3px; top:3px; width:14px; height:14px; border-radius:50%; background:var(--accent-ink); }
+.tog.off { background:#3a3a3a; } .tog.off::after { right:auto; left:3px; background:#bbb; }
+
+details.card summary { list-style:none; cursor:pointer; display:flex; justify-content:space-between; align-items:center; padding:14px 18px; }
+details.card summary::-webkit-details-marker { display:none; }
+details.card[open] summary { border-bottom:1px solid var(--line); }
+.caret { color:var(--muted); font-size:12px; }
+
+.grid2 { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr); gap:18px; align-items:start; }
+.stack { display:grid; gap:18px; }
+.note { font-size:12.5px; color:var(--muted); padding:12px 18px; border-top:1px solid var(--line); }
+.label-a { display:inline-block; margin-bottom:14px; font-size:12px; color:var(--muted); }
+.hidden { display:none; }
+.tabs { display:none; gap:2px; border-bottom:1px solid var(--line); margin:0 0 22px; overflow-x:auto; }
+.tab { padding:10px 16px; color:var(--muted); font-size:14px; border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+.tab[aria-selected="true"] { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+body.tabs-mode .tabs { display:flex; }
+body.tabs-mode .ws { display:none; }
+body.tabs-mode .page { max-width:none; }
+body.tabs-mode main { padding:20px 28px 48px; }
+body.tabs-mode .app { grid-template-columns:208px 1fr; }
+body.tabs-mode .grid2 { grid-template-columns:minmax(0,1fr) 380px; }
+body.tabs-mode .stats { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media (max-width:1100px) { .grid2 { grid-template-columns:1fr; } .stats { grid-template-columns:repeat(2,1fr); } }
+@media (max-width:760px) { .app { grid-template-columns:1fr; } aside { display:none; } main { padding:20px 16px; } .head { flex-direction:column; } }
+@media (prefers-reduced-motion:no-preference) { .btn, .row { transition:background .15s; } .row:hover { background:var(--surface-high); } }
+</style>
+</head>
+<body>
+
+<div class="switch" role="group" aria-label="Mockup variant">
+  <span>Overview redesign</span>
+  <button type="button" data-v="a" aria-pressed="true">A · Summary first</button>
+  <button type="button" data-v="b" aria-pressed="false">B · Main + side rail</button>
+  <button type="button" data-v="c" aria-pressed="false">C · B + top tabs, full width</button>
+</div>
+
+<div class="app">
+  <aside aria-label="Workspace">
+    <div class="ws">
+    <div class="eyebrow">Workspace</div>
+    <div class="nav" aria-current="page"><i></i>Overview</div>
+    <div class="nav"><i></i>Git</div>
+    <div class="nav"><i></i>Deployments</div>
+    <div class="nav"><i></i>Monitoring</div>
+    <div class="nav"><i></i>Terraform</div>
+    <div class="nav"><i></i>Environment</div>
+    <div class="nav"><i></i>Toolchain</div>
+    <div class="sep"></div>
+    </div>
+    <div class="eyebrow">Projects (6)</div>
+    <div class="nav proj" aria-current="true" style="background:var(--surface-high);color:var(--text)">devpulse<small>D:\projects</small></div>
+    <div class="nav proj">dot-task<small>D:\projects</small></div>
+    <div class="nav proj">sample-monorepo<small>D:\projects\work</small></div>
+    <div class="nav proj">sample-monorepo<small>D:\archive</small></div>
+    <div class="nav proj">incer-crea<small>D:\projects</small></div>
+    <div class="nav proj">portfolio<small>D:\projects</small></div>
+    <div style="flex:1"></div>
+    <div class="sep"></div>
+    <div class="sub" style="padding:0 10px">Start with Windows · on</div>
+  </aside>
+
+  <main>
+    <div class="page">
+      <div class="tabs" role="tablist" aria-label="Workspace sections">
+        <div class="tab" role="tab" aria-selected="true">Overview</div>
+        <div class="tab" role="tab" aria-selected="false">Git</div>
+        <div class="tab" role="tab" aria-selected="false">Deployments</div>
+        <div class="tab" role="tab" aria-selected="false">Monitoring</div>
+        <div class="tab" role="tab" aria-selected="false">Terraform</div>
+        <div class="tab" role="tab" aria-selected="false">Environment</div>
+        <div class="tab" role="tab" aria-selected="false">Toolchain</div>
+      </div>
+
+      <!-- ============ VARIANT A ============ -->
+      <section id="a">
+        <div class="head">
+          <div>
+            <div class="eyebrow" style="padding:0 0 4px">Project workspace</div>
+            <h1>devpulse</h1>
+            <div class="path">D:\projects\devpulse</div>
+          </div>
+          <div class="actions">
+            <button class="btn quiet" type="button">Change folder</button>
+            <button class="btn primary" type="button">Capture snapshot</button>
+          </div>
+        </div>
+
+        <div class="chips" aria-label="Project health">
+          <span class="chip"><span class="dot ok"></span>Trusted folder</span>
+          <span class="chip"><span class="dot ok"></span>Sharing with agents</span>
+          <span class="chip"><span class="dot warn"></span>Terraform: no root configuration</span>
+          <span class="chip"><span class="dot off"></span>Delivery: unavailable</span>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <header>
+              <div><h2>Git status</h2><div class="sub">Working tree changes · Dec 15, 2026, 3:38 PM</div></div>
+              <label class="sub" style="display:flex;gap:8px;align-items:center">Snapshot
+                <select style="font:inherit;font-size:13px;background:var(--surface-high);color:var(--text);border:1px solid var(--control-line);border-radius:8px;padding:6px 10px">
+                  <option>Dec 15, 3:38 PM (latest)</option>
+                </select>
+              </label>
+            </header>
+            <div class="pad">
+              <div class="branch">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-12 2-12 7"/></svg>
+                <code>feat/background-terraform-check</code>
+                <span class="sha">08639f4d93</span>
+              </div>
+              <div class="stats">
+                <div class="stat zero"><b>0</b><span>Staged</span></div>
+                <div class="stat hot"><b>28</b><span>Unstaged</span></div>
+                <div class="stat hot"><b>22</b><span>Untracked</span></div>
+                <div class="stat zero"><b>0</b><span>Conflicts</span></div>
+              </div>
+              <div class="meta">
+                <span>Upstream <b>not configured</b></span>
+                <span>Ahead / behind <b>n/a</b></span>
+              </div>
+            </div>
+            <div class="note" style="display:flex;gap:16px;align-items:center">
+              <span style="white-space:nowrap">Last 33 snapshots</span>
+              <div class="spark" style="flex:1" aria-hidden="true"></div>
+              <button class="btn quiet" type="button" style="min-height:32px">Compare with previous</button>
+            </div>
+          </div>
+
+          <details class="card">
+            <summary><div><h2>Project settings</h2><div class="sub">Trust, agent sharing, Terraform check</div></div><span class="caret">Show ▾</span></summary>
+            <div class="row"><div class="main"><b>Trusted folder</b><span>Git capture is enabled. Saved history stays after revocation.</span></div><button class="btn quiet" type="button">Revoke trust</button></div>
+            <div class="row"><div class="main"><b>Share status with agents</b><span>Name, ID and latest Git, monitor and Terraform summaries can leave this PC. Turning it off blocks future reads only.</span></div><span class="tog" role="switch" aria-checked="true" aria-label="Share status with agents"></span></div>
+            <div class="row"><div class="main"><b>Terraform check</b><span>No root configuration · checked Dec 15, 3:37 PM</span></div><button class="btn quiet" type="button">Re-check</button></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- ============ VARIANT B ============ -->
+      <section id="b" class="hidden">
+        <div class="head">
+          <div>
+            <div class="eyebrow" style="padding:0 0 4px">Project workspace</div>
+            <h1>devpulse</h1>
+            <div class="path">D:\projects\devpulse</div>
+          </div>
+          <div class="actions">
+            <button class="btn quiet" type="button">Change folder</button>
+            <button class="btn primary" type="button">Capture snapshot</button>
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div class="card">
+            <header>
+              <div><h2>Git snapshot</h2><div class="sub">Working tree changes</div></div>
+              <span class="sub">Dec 15, 2026, 3:38 PM ▾</span>
+            </header>
+            <div class="pad">
+              <div class="branch">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-12 2-12 7"/></svg>
+                <code>feat/background-terraform-check</code>
+                <span class="sha">08639f4d93</span>
+              </div>
+              <div class="stats">
+                <div class="stat zero"><b>0</b><span>Staged</span></div>
+                <div class="stat hot"><b>28</b><span>Unstaged</span></div>
+                <div class="stat hot"><b>22</b><span>Untracked</span></div>
+                <div class="stat zero"><b>0</b><span>Conflicts</span></div>
+              </div>
+              <div class="meta">
+                <span>Upstream <b>not configured</b></span>
+                <span>Ahead / behind <b>n/a</b></span>
+              </div>
+            </div>
+            <div class="note">
+              <div class="sub" style="margin-bottom:8px">Snapshot history · 33 captures</div>
+              <div class="spark" aria-hidden="true"></div>
+            </div>
+            <div class="note"><button class="btn quiet" type="button" style="min-height:32px">Compare with previous</button></div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <header><h2>Checks</h2><span class="sub">2 need attention</span></header>
+              <div class="row" tabindex="0"><span class="dot warn"></span><div class="main"><b>Terraform</b><span>No root configuration · 3:37 PM</span></div><button class="btn quiet" type="button" style="min-height:32px">Re-check</button></div>
+              <div class="row" tabindex="0"><span class="dot off"></span><div class="main"><b>Delivery activity</b><span>Unavailable</span></div></div>
+            </div>
+            <div class="card">
+              <header><h2>Access</h2></header>
+              <div class="row"><span class="dot ok"></span><div class="main"><b>Trusted folder</b><span>Git capture enabled</span></div><button class="btn quiet" type="button" style="min-height:32px">Revoke</button></div>
+              <div class="row"><div class="main"><b>Share with agents</b><span>Summaries only. Can't be retracted once read.</span></div><span class="tog" role="switch" aria-checked="true" aria-label="Share status with agents"></span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  // Fake 33-point snapshot history
+  const heights = [40,55,35,60,48,70,52,45,66,58,40,72,50,62,44,68,54,47,75,56,42,64,51,69,46,60,53,71,49,63,57,66,100];
+  document.querySelectorAll('.spark').forEach(el => {
+    el.innerHTML = heights.map((h,i) => `<i class="${i===heights.length-1?'now':''}" style="height:${h}%"></i>`).join('');
+  });
+  const buttons = document.querySelectorAll('.switch button');
+  buttons.forEach(b => b.addEventListener('click', () => {
+    buttons.forEach(x => x.setAttribute('aria-pressed', x === b));
+    const v = b.dataset.v;
+    document.body.classList.toggle('tabs-mode', v === 'c');
+    ['a','b'].forEach(id => document.getElementById(id).classList.toggle('hidden', id !== (v === 'c' ? 'b' : v)));
+  }));
+</script>
+</body>
+</html>

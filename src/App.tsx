@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
@@ -9,7 +9,9 @@ import { EnvironmentView } from "./views/EnvironmentView";
 import { GitHistory } from "./views/GitHistory";
 import { MonitorHistory } from "./views/MonitorHistory";
 import { OpenPullRequests } from "./views/OpenPullRequests";
+import { agentSharingKey } from "./views/ProjectAgentSharing";
 import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
+import { terraformCheckKey } from "./views/TerraformCheck";
 import { TerraformHistory } from "./views/TerraformHistory";
 import { TerraformTopology } from "./views/TerraformTopology";
 import { ToolchainView } from "./views/ToolchainView";
@@ -50,7 +52,9 @@ export function App() {
     mutationFn: (project: Project) => desktop.relocateProject(project.id),
     onSuccess: async (next, previous) => {
       if (!next || next.root_path === previous.root_path) return;
-      const staleQueries = [
+      const checkFilter = { queryKey: terraformCheckKey(previous.id, previous.root_path), exact: true };
+      const staleQueries: QueryFilters[] = [
+        { queryKey: agentSharingKey(previous.id, previous.root_path), exact: true },
         { queryKey: ["project-activity", previous.id, previous.root_path], exact: true },
         { queryKey: ["environment", previous.id, previous.root_path], exact: true },
         { queryKey: ["actions-run", previous.id] },
@@ -61,12 +65,14 @@ export function App() {
       ];
       await Promise.all([
         client.cancelQueries({ queryKey: projectsKey, exact: true }),
+        client.cancelQueries(checkFilter),
         ...staleQueries.map((filters) => client.cancelQueries(filters)),
       ]);
       setRunSelection((selection) => selection?.projectId === next.id ? undefined : selection);
       client.setQueryData<Project[]>(projectsKey, (items) =>
         items?.map((item) => item.id === next.id ? next : item),
       );
+      client.setQueryData(checkFilter.queryKey, null);
       staleQueries.forEach((filters) => client.removeQueries(filters));
     },
   });
@@ -106,16 +112,6 @@ export function App() {
       </header>
       <div className="shell">
         <aside className="rail" aria-label="Workspace sidebar">
-          <nav className="views" aria-label="Workspace sections">
-            <p className="eyebrow">Workspace</p>
-            {views.map((item) => (
-              <button type="button" className="rail-action"
-                aria-current={view === item.id ? "page" : undefined}
-                key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
-                <Icon name={item.icon} size={18} />{item.title}
-              </button>
-            ))}
-          </nav>
           <nav className="project-nav" aria-label="Local projects">
             <div className="rail-title">
               <p className="eyebrow">Projects ({projectList.length})</p>
@@ -146,6 +142,15 @@ export function App() {
           <StartupSetting getState={desktop.getStartupState} setEnabled={desktop.setStartupEnabled} />
         </aside>
         <main id="workspace" className="workspace" tabIndex={-1}>
+          <nav className="view-tabs" aria-label="Workspace sections">
+            {views.map((item) => (
+              <button type="button" className="view-tab"
+                aria-current={view === item.id ? "page" : undefined}
+                key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
+                <Icon name={item.icon} size={17} />{item.title}
+              </button>
+            ))}
+          </nav>
           <div className="workspace-content">
             <ErrorNotice error={registration.error} />
             {view === "toolchain" ? <ToolchainView /> : projects.isPending ? (

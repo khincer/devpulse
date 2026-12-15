@@ -8,8 +8,11 @@ vi.mock("./desktop", () => ({
   desktop: {
     getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
+    getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
     onSnapshotCaptured: vi.fn(),
+    getTerraformCheck: async () => null,
+    onTerraformCheckChanged: async () => () => undefined,
   },
 }));
 
