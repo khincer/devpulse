@@ -201,6 +201,71 @@ describe("deployment timeline", () => {
     expect(screen.getByText("Page 1 of 2")).toBeTruthy();
   });
 
+  it("shows providers as one line of icons labelled with their record counts", async () => {
+    await openTimeline();
+    await screen.findByRole("button", { name: /Main deployment/ });
+    const line = screen.getByRole("group", { name: "Providers" });
+    const labels = within(line).getAllByRole("img").map((icon) => icon.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "GitHub · 1 record", "Vercel · 1 record", "Railway · no records yet", "AWS · no records yet",
+    ]);
+  });
+
+  it("marks unlinked providers on the icon instead of printing a row per provider", async () => {
+    vi.mocked(desktop.refreshDeployments).mockResolvedValue([
+      { provider: "gh", imported: 1, error: null },
+      { provider: "railway", imported: 0, error: "not_configured" },
+      { provider: "vercel", imported: 0, error: "auth_required" },
+    ]);
+    const user = await openTimeline();
+    await screen.findByRole("button", { name: /Main deployment/ });
+    await user.click(screen.getByRole("button", { name: "Refresh history" }));
+    const line = screen.getByRole("group", { name: "Providers" });
+    expect(await within(line).findByRole("img", { name: "Railway · not linked" })).toBeTruthy();
+    expect(within(line).getByRole("img", { name: "Vercel · sign-in needed" })).toBeTruthy();
+    expect(screen.queryByText("This provider is not linked or configured for the project.")).toBeNull();
+    expect(screen.queryByText(/records? synced/)).toBeNull();
+    // A real problem still gets visible text.
+    expect(screen.getByText("Sign in to the provider CLI and try again.")).toBeTruthy();
+  });
+
+  it("summarises the latest deployment of each environment beside the history", async () => {
+    const production = { ...deployment, environment: "production" };
+    const olderProduction = {
+      ...deployment, external_id: "deployment:122", state: "failed", environment: "production",
+      occurred_at: new Date(2026, 10, 27, 9).toISOString(),
+    };
+    vi.mocked(desktop.listDeployments).mockResolvedValue([olderProduction, production, preview]);
+    await openTimeline();
+    await screen.findByRole("button", { name: /Main deployment/ });
+    const card = screen.getByRole("region", { name: "Latest by environment" });
+    const rows = within(card).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText("production")).toBeTruthy();
+    expect(within(rows[0]).getByText("Success")).toBeTruthy();
+    expect(within(rows[0]).getByText("2 in 7 days")).toBeTruthy();
+    expect(within(rows[1]).getByText("preview")).toBeTruthy();
+    expect(within(rows[1]).getByText("Failed")).toBeTruthy();
+  });
+
+  it("omits the environment card when no record names an environment", async () => {
+    vi.mocked(desktop.listDeployments).mockResolvedValue([deployment]);
+    await openTimeline();
+    await screen.findByRole("button", { name: /Main deployment/ });
+    expect(screen.queryByRole("region", { name: "Latest by environment" })).toBeNull();
+  });
+
+  it("puts the day controls and both filters in one toolbar and shows only the time in rows", async () => {
+    await openTimeline();
+    const row = await screen.findByRole("button", { name: /Main deployment/ });
+    const toolbar = screen.getByRole("toolbar", { name: "Deployment day and filters" });
+    expect(within(toolbar).getByRole("button", { name: "Previous day" })).toBeTruthy();
+    expect(within(toolbar).getByRole("combobox", { name: "Provider" })).toBeTruthy();
+    expect(within(toolbar).getByRole("combobox", { name: "Status" })).toBeTruthy();
+    const time = row.querySelector("time")!;
+    expect(time.textContent).toBe(new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(deployment.occurred_at)));
+  });
+
   it("follows today across midnight until a day is selected", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 10, 28, 23, 59, 59));

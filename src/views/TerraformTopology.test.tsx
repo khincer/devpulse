@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { TerraformTopology } from "./TerraformTopology";
@@ -66,4 +66,36 @@ it("does not call the loader for an untrusted folder", async () => {
   launch(loadTopology, { ...project, trusted: false });
   expect(await screen.findByText(/Trust this folder to read/)).toBeTruthy();
   expect(loadTopology).not.toHaveBeenCalled();
+});
+
+it("summarises the declarations it found as count pills", async () => {
+  launch(async () => ({
+    nodes: [
+      { address: "a.one", kind: "resource" }, { address: "a.two", kind: "resource" },
+      { address: "data.b.one", kind: "data_source" }, { address: "module.c", kind: "module" },
+    ],
+    dependencies: [], warnings: [],
+  }));
+  const counts = await screen.findByRole("group", { name: "Declaration counts" });
+  expect(within(counts).getByText("2 resources")).toBeTruthy();
+  expect(within(counts).getByText("1 data source")).toBeTruthy();
+  expect(within(counts).getByText("1 module")).toBeTruthy();
+});
+
+it("shows zero counts and a clear empty state when nothing is declared", async () => {
+  launch(async () => ({ nodes: [], dependencies: [], warnings: [] }));
+  const counts = await screen.findByRole("group", { name: "Declaration counts" });
+  expect(within(counts).getByText("0 resources")).toBeTruthy();
+  expect(within(counts).getByText("0 data sources")).toBeTruthy();
+  expect(within(counts).getByText("0 modules")).toBeTruthy();
+  expect(screen.getByText("No declarations found")).toBeTruthy();
+  expect(screen.getByText("No resources, data sources, or modules were found in this directory.")).toBeTruthy();
+});
+
+it("offers the directory field and the read button in one toolbar", async () => {
+  launch(async () => graph);
+  await screen.findByRole("img");
+  const toolbar = screen.getByRole("toolbar", { name: "Directory and declaration counts" });
+  expect(within(toolbar).getByLabelText("Module directory")).toBeTruthy();
+  expect(within(toolbar).getByRole("button", { name: "Read configuration" })).toBeTruthy();
 });

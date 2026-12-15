@@ -2,29 +2,56 @@
   color: var(--muted);
 }
 
-.terraform-topology-form,
+.terraform-topology-toolbar,
 .terraform-topology-body {
   padding: .9rem 1.1rem;
   border-block-start: 1px solid var(--line);
 }
 
-.terraform-topology-form {
+.terraform-topology-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: .7rem;
+  align-items: center;
+  gap: .6rem 1rem;
+  padding-block: .6rem;
+}
+
+.terraform-topology-form {
+  display: flex;
+  flex: 1 1 24rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+  min-inline-size: 0;
 }
 
 .terraform-topology-field {
-  display: grid;
-  flex: 1 1 16rem;
+  display: flex;
+  flex: 1 1 14rem;
+  align-items: center;
   min-inline-size: 0;
-  gap: .35rem;
+  gap: .6rem;
 }
+
+.terraform-topology-field label { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.terraform-topology-counts { display: flex; flex-wrap: wrap; gap: .4rem; margin-inline-start: auto; }
+.terraform-pill {
+  padding: .15rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .78rem;
+  white-space: nowrap;
+}
+.terraform-topology-hint { margin: 0; padding: .35rem 1.1rem; color: var(--muted); font-size: .8rem; border-block-start: 1px solid var(--line); }
+.terraform-topology-empty { display: grid; justify-items: center; gap: .35rem; padding: 1.6rem 1rem; text-align: center; }
+.terraform-topology-empty p { margin: 0; }
+.terraform-ghosts { display: flex; gap: .6rem; margin-block-end: .4rem; }
+.terraform-ghosts i { inline-size: 4.4rem; block-size: 2.1rem; border: 1px dashed var(--control-line); border-radius: .5rem; }
 
 .terraform-topology-field input {
   inline-size: 100%;
-  min-block-size: 2.45rem;
+  min-block-size: 2.2rem;
   padding: .35rem .6rem;
   border: 1px solid var(--control-line);
   border-radius: .3rem;
@@ -39,10 +66,6 @@
 .terraform-topology-list span,
 .terraform-topology-list p {
   color: var(--muted);
-}
-
-.terraform-topology-form button {
-  margin-block-start: 1.85rem;
 }
 
 .terraform-topology-body {
@@ -102,8 +125,4 @@
   margin-block-start: .45rem;
 }
 
-@media (max-width: 30rem) {
-  .terraform-topology-form button {
-    margin-block-start: 0;
-  }
-}
+

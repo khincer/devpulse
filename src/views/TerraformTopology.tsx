@@ -157,6 +157,23 @@ function DependencyDiagram({ layout }: { layout: Layout }) {
   );
 }
 
+const countKinds = [
+  { kind: "resource", one: "resource", many: "resources" },
+  { kind: "data_source", one: "data source", many: "data sources" },
+  { kind: "module", one: "module", many: "modules" },
+] as const;
+
+function DeclarationCounts({ nodes }: { nodes: readonly TopologyNode[] }) {
+  return (
+    <div className="terraform-topology-counts" role="group" aria-label="Declaration counts">
+      {countKinds.map(({ kind, one, many }) => {
+        const count = nodes.filter((node) => node.kind === kind).length;
+        return <span key={kind} className="terraform-pill">{count} {count === 1 ? one : many}</span>;
+      })}
+    </div>
+  );
+}
+
 function TopologyResult({ data }: { data: TerraformTopologyData }) {
   const listId = useId();
   const [showList, setShowList] = useState<boolean>();
@@ -171,11 +188,15 @@ function TopologyResult({ data }: { data: TerraformTopologyData }) {
         </ul>
       )}
       {!layout && (
-        <p className="terraform-topology-note">
-          {data.warnings.length
-            ? "No supported declarations could be shown."
-            : "No resources, data sources, or modules were found in this directory."}
-        </p>
+        <div className="terraform-topology-empty">
+          <div className="terraform-ghosts" aria-hidden="true"><i /><i /><i /></div>
+          {!data.warnings.length && <strong>No declarations found</strong>}
+          <p className="terraform-topology-note">
+            {data.warnings.length
+              ? "No supported declarations could be shown."
+              : "No resources, data sources, or modules were found in this directory."}
+          </p>
+        </div>
       )}
       {layout === "size" && <p className="terraform-topology-note">This graph is too large to draw. Use the dependency list.</p>}
       {layout === "cycle" && <p className="terraform-topology-note">Circular references cannot be drawn. Use the dependency list.</p>}
@@ -230,29 +251,34 @@ export function TerraformTopology({ project, loadTopology }: {
       </div>
       {!project.trusted ? <p className="section-note">Trust this folder to read its Terraform configuration.</p> : (
         <>
-          <form className="terraform-topology-form" onSubmit={(event) => {
-            event.preventDefault();
-            const next = draftDirectory.trim() || null;
-            if (next === directory) {
-              void topology.refetch();
-            } else {
-              setDirectory(next);
-            }
-          }}>
-            <div className="terraform-topology-field">
-              <label htmlFor={`${id}-directory`}>Module directory</label>
-              <input
-                id={`${id}-directory`}
-                aria-describedby={`${id}-hint`}
-                maxLength={512}
-                placeholder="Project root"
-                value={draftDirectory}
-                onChange={(event) => setDraftDirectory(event.target.value)}
-              />
-              <p id={`${id}-hint`}>Leave blank for the project root, or enter a relative path such as <code>infra/staging</code>.</p>
-            </div>
-            <button className="button secondary" type="submit">Read configuration</button>
-          </form>
+          <div className="terraform-topology-toolbar" role="toolbar" aria-label="Directory and declaration counts">
+            <form className="terraform-topology-form" onSubmit={(event) => {
+              event.preventDefault();
+              const next = draftDirectory.trim() || null;
+              if (next === directory) {
+                void topology.refetch();
+              } else {
+                setDirectory(next);
+              }
+            }}>
+              <div className="terraform-topology-field">
+                <label htmlFor={`${id}-directory`}>Module directory</label>
+                <input
+                  id={`${id}-directory`}
+                  aria-describedby={`${id}-hint`}
+                  maxLength={512}
+                  placeholder="Project root"
+                  value={draftDirectory}
+                  onChange={(event) => setDraftDirectory(event.target.value)}
+                />
+              </div>
+              <button className="button secondary" type="submit">Read configuration</button>
+            </form>
+            {topology.isSuccess ? <DeclarationCounts nodes={topology.data.nodes} /> : null}
+          </div>
+          <p id={`${id}-hint`} className="terraform-topology-hint">
+            Leave blank for the project root, or enter a relative path such as <code>infra/staging</code>.
+          </p>
           {topology.isFetching && <p className="section-note" role="status">Reading configuration…</p>}
           <ErrorNotice error={topology.error} />
           {topology.isSuccess && !topology.isFetching && <TopologyResult data={topology.data} />}

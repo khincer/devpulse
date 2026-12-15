@@ -1,4 +1,4 @@
-type SymbolName = "settings" | "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment";
+type SymbolName = "settings" | "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment" | "search" | "plug";
 
 const paths: Record<SymbolName, React.ReactNode> = {
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5m0 13V21M3 12h2.5m13 0H21M5.6 5.6l1.8 1.8m9.2 9.2 1.8 1.8m0-12.8-1.8 1.8m-9.2 9.2-1.8 1.8" /></>,
@@ -13,6 +13,8 @@ const paths: Record<SymbolName, React.ReactNode> = {
   branch: <><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v10m12-10c0 5-3 5-6 5H6" /></>,
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   deployment: <><path d="M6 7v10m5-12h9m-9 7h9m-9 7h9" /><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>,
+  plug: <path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4" />,
 };
 
 export function Icon({ name, size = 18 }: { name: SymbolName; size?: number }) {

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse — Git tab redesign mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--text:#f2f2f2;--chrome:#0c0c0c;--workspace:#080808;--surface:#101010;--hi:#1a1a1a;--line:#2a2a2a;--ctl:#686868;--muted:#a3a3a3;--accent:#8fc4ff;--ink:#081321;--ok:#92d7a3;--warn:#ebbc7d;--bad:#f5a0a0;--r:10px;
+font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--workspace);color:var(--text);font-size:14px;line-height:1.5}
+.mono,code{font-family:"Cascadia Mono",Consolas,monospace}
+.switch{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;padding:10px 16px;background:#000;border-bottom:1px solid var(--line)}
+.switch span{color:var(--muted);font-size:12px;margin-right:8px}
+.switch button{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--ctl);border-radius:8px;padding:6px 14px;cursor:pointer}
+.switch button[aria-pressed=true]{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+button:focus-visible,.row:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:grid;grid-template-columns:208px 1fr;min-height:calc(100vh - 49px)}
+aside{background:var(--chrome);border-right:1px solid var(--line);padding:16px 12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px}
+.proj{display:block;padding:8px 10px;border-radius:8px;color:var(--muted)}.proj.on{background:var(--hi);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+main{min-width:0;padding:0 28px 48px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px}
+.tab{padding:14px 16px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.head h1{font-size:24px;letter-spacing:-.02em}
+.btn{font:inherit;font-size:13px;font-weight:500;padding:6px 12px;min-height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.btn:hover{color:var(--text);border-color:var(--ctl)}
+.push{margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--text);white-space:nowrap}
+.pill.head{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600;margin:0;padding:4px 9px}
+.pill.loc{border-color:#4a4a4a}.pill.rem{color:var(--muted);border-style:dashed}.pill.more{color:var(--muted)}
+.pill.ok{color:var(--ok);border-color:#35563f}.pill.warn{color:var(--warn);border-color:#5c4a2a}.pill.mut{color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:600}.sub{color:var(--muted);font-size:12.5px}
+.grid{display:grid;gap:18px;align-items:start}.main-rail{grid-template-columns:minmax(0,1fr) 380px}.two{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+.stack{display:grid;gap:18px}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px}
+.files{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;padding:4px 18px 12px;border-top:1px solid var(--line)}
+.file{display:flex;gap:10px;align-items:center;padding:5px 0;font-size:12.5px;min-width:0}
+.file code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.st{width:18px;height:18px;border-radius:4px;display:grid;place-items:center;font:600 11px "Cascadia Mono",Consolas,monospace;flex:none}
+.st.M{background:#3a3220;color:var(--warn)}.st.U{background:#1f3326;color:var(--ok)}
+.day{padding:7px 18px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);background:#0c0c0c;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:10px;height:40px;padding:0 18px 0 6px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--hi)}.row.sel{background:var(--hi);box-shadow:inset 2px 0 0 var(--accent)}
+.row svg{flex:none;display:block}
+.subj{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refs{display:flex;gap:6px;flex:none}
+.rel{color:var(--muted);font-size:12px;width:76px;text-align:right;flex:none}
+.sha{color:var(--muted);font-size:12px;width:62px;flex:none}
+.pager{display:flex;justify-content:center;padding:12px}
+dl.kv{display:grid;grid-template-columns:78px 1fr;gap:8px 12px;padding:16px 18px;font-size:13px}dl.kv dt{color:var(--muted)}dl.kv dd{min-width:0;overflow-wrap:anywhere}
+.item{display:flex;align-items:center;gap:12px;padding:12px 18px;color:var(--muted)}
+.sticky{position:sticky;top:64px}
+.group{padding:8px 18px 4px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.hidden{display:none}
+.note{margin:0 0 16px;padding:10px 14px;border:1px dashed var(--ctl);border-radius:var(--r);color:var(--muted);font-size:12.5px}
+@media (max-width:1100px){.main-rail,.two{grid-template-columns:1fr}.sticky{position:static}.files{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:no-preference){.row,.btn{transition:background .15s,color .15s}}
+</style>
+</head>
+<body>
+<div class="switch" role="group" aria-label="Mockup variant">
+  <span>Git tab redesign · data from your screenshot</span>
+  <button type="button" data-v="a" aria-pressed="true">A · Dense log + detail rail</button>
+  <button type="button" data-v="b" aria-pressed="false">B · Working tree + history panes</button>
+</div>
+<div class="app">
+<aside><div class="eyebrow">Projects (6)</div><a class="proj">devpulse</a><a class="proj">dot-task</a><a class="proj on">sample-monorepo</a><a class="proj">incer-crea</a><a class="proj">portfolio</a></aside>
+<main>
+<nav class="tabs"><span class="tab">Overview</span><span class="tab on">Git</span><span class="tab">Deployments</span><span class="tab">Monitoring</span><span class="tab">Terraform</span><span class="tab">Environment</span></nav>
+
+<div class="head">
+  <h1>Git</h1>
+  <span class="pill loc mono">feat/catalog-rebuild</span>
+  <span class="sub">tracking <code>origin/feat/catalog-rebuild</code></span>
+  <span class="pill ok">↑ 56 ahead</span><span class="pill mut">↓ 0 behind</span>
+  <button class="btn push" type="button">Reload</button>
+</div>
+
+<!-- ================= A ================= -->
+<section id="a">
+  <div class="card" style="margin-bottom:18px">
+    <div class="bar">
+      <b>Working tree</b>
+      <span class="pill warn">3 modified</span><span class="pill ok">19 untracked</span><span class="pill mut">0 staged</span><span class="pill mut">0 conflicts</span>
+      <span class="sub" style="margin-left:auto">Showing 6 of 22</span>
+    </div>
+    <div class="files" id="files-a"></div>
+    <div class="pager" style="padding:0 0 12px"><button class="btn" type="button">Show 16 more</button></div>
+  </div>
+  <div class="grid main-rail">
+    <div class="card"><header><h2>History</h2><span class="sub">Local and last-fetched remote branches</span></header><div id="log-a"></div>
+      <div class="pager"><button class="btn" type="button">Load older commits</button></div></div>
+    <div class="stack sticky">
+      <div class="card"><header><h2>Commit</h2><span class="pill mut mono" id="d-sha">1a2b3c4d</span></header>
+        <dl class="kv" id="detail"></dl></div>
+      <div class="card"><header><h2>Open pull requests</h2><button class="btn" type="button">Refresh</button></header><div class="item"><span class="pill mut">0</span>No open pull requests.</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= B ================= -->
+<section id="b" class="hidden">
+  <div class="note">Variant B drops the right rail. Working tree and history sit side by side, and the open-PR count lives in the header. Commit details expand inline under the selected row.</div>
+  <div class="grid two">
+    <div class="card"><header><div><h2>Working tree</h2><div class="sub">22 changed files</div></div><span class="pill mut">0 staged</span></header>
+      <div class="group">Modified · 3</div><div id="mod-b"></div>
+      <div class="group" style="border-top:1px solid var(--line)">Untracked · 19</div><div id="unt-b"></div>
+      <div class="pager"><button class="btn" type="button">Show 15 more</button></div></div>
+    <div class="card"><header><div><h2>History</h2><div class="sub">Local and last-fetched remote branches</div></div><span class="pill mut">0 open PRs</span></header><div id="log-b"></div>
+      <div class="pager"><button class="btn" type="button">Load older commits</button></div></div>
+  </div>
+</section>
+</main>
+</div>
+
+<script>
+const lane=['#8fc4ff','#92d7a3','#ebbc7d'];
+// Made-up sample commits.
+const commits=[
+ {day:'Today',t:'Merge branch \'staging\' into feat/catalog-rebuild',sha:'1a2b3c4d',who:'Alex Example',when:'Dec 15, 2026, 11:52 AM',rel:'11:52 AM',refs:[['head','HEAD'],['loc','feat/catalog-rebuild']],lanes:[0,1],node:0,merge:1,parents:'0f1e2d3c, 2b3c4d5e'},
+ {day:'Yesterday',t:'Merge pull request #12 from example/feat/product-list-redesign-staging',sha:'2b3c4d5e',who:'example-user',when:'Dec 14, 2026, 7:33 PM',rel:'7:33 PM',refs:[['loc','staging'],['rem','origin/staging']],lanes:[0,1,2],node:1,merge:2,parents:'9d8c7b6a, 3c4d5e6f'},
+ {t:'feat(web): product photos, catalog search and full-width list page',sha:'3c4d5e6f',who:'Alex Example',when:'Dec 14, 2026, 7:26 PM',rel:'7:26 PM',refs:[['loc','feat/product-list-redesign-staging'],['rem','origin/feat/product-list-…']],lanes:[0,1,2],node:2,parents:'4d5e6f7a'},
+ {t:'feat(catalog): product photos in search results',sha:'4d5e6f7a',who:'Alex Example',when:'Dec 14, 2026, 7:26 PM',rel:'7:26 PM',refs:[],lanes:[0,1,2],node:2,parents:'5e6f7a8b'},
+ {t:'fix(web): tint the primary filter chips with color-mix',sha:'5e6f7a8b',who:'Alex Example',when:'Dec 14, 2026, 6:46 PM',rel:'6:46 PM',refs:[],lanes:[0,1,2],node:2,parents:'6f7a8b9c'},
+ {t:'feat(web): side-by-side layout for the comparison screen',sha:'6f7a8b9c',who:'Alex Example',when:'Dec 14, 2026, 6:43 PM',rel:'6:43 PM',refs:[],lanes:[0,1,2],node:2,parents:'7a8b9c0d'},
+ {t:'feat(web): redesign the product list in dashboard style',sha:'7a8b9c0d',who:'Alex Example',when:'Dec 14, 2026, 6:42 PM',rel:'6:42 PM',refs:[],lanes:[0,1,2],node:2,parents:'8b9c0d1e'},
+ {t:'feat(web): add product view logic',sha:'8b9c0d1e',who:'Alex Example',when:'Dec 14, 2026, 6:31 PM',rel:'6:31 PM',refs:[],lanes:[0,1,2],node:2,parents:'9c0d1e2f'}];
+const mod=['apps/api/Dockerfile','apps/worker/Dockerfile','libs/db/src/client.ts'];
+const unt=['docs/guides/local-setup.md','docs/guides/deploy.md','docs/guides/testing.md','docs/README.md'];
+
+const gutter=(c)=>{const W=56,H=40;let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
+ c.lanes.forEach(l=>{s+=`<line x1="${12+l*16}" y1="0" x2="${12+l*16}" y2="${H}" stroke="${lane[l]}" stroke-width="2" opacity=".85"/>`});
+ if(c.merge!==undefined)s+=`<path d="M${12+c.node*16} ${H/2} C ${12+c.node*16} 8, ${12+c.merge*16} 12, ${12+c.merge*16} 0" fill="none" stroke="${lane[c.merge]}" stroke-width="2"/>`;
+ return s+`<circle cx="${12+c.node*16}" cy="${H/2}" r="5" fill="#101010" stroke="${lane[c.node]}" stroke-width="2"/></svg>`};
+const pill=([k,t])=>`<span class="pill ${k}${k==='head'?'':''}" title="${t}">${t.length>26?t.slice(0,25)+'…':t}</span>`;
+const refsHtml=(r,max)=>{const shown=r.slice(0,max).map(pill).join('');const extra=r.length-max;return shown+(extra>0?`<span class="pill more">+${extra}</span>`:'')};
+function log(id,sel){const el=document.getElementById(id);el.innerHTML=commits.map((c,i)=>(c.day?`<div class="day">${c.day}</div>`:'')+
+ `<div class="row ${i===sel?'sel':''}" tabindex="0" data-i="${i}">${gutter(c)}<span class="subj" title="${c.t}">${c.t}</span><span class="refs">${refsHtml(c.refs,2)}</span><span class="rel">${c.rel}</span><span class="sha mono">${c.sha}</span></div>`+
+ (id==='log-b'&&i===sel?`<dl class="kv" style="background:#0c0c0c;border-bottom:1px solid var(--line)"><dt>Author</dt><dd>${c.who}</dd><dt>Date</dt><dd>${c.when}</dd><dt>Parents</dt><dd class="mono">${c.parents}</dd></dl>`:'')).join('');
+ el.querySelectorAll('.row').forEach(r=>{const go=()=>{select(+r.dataset.i)};r.addEventListener('click',go);r.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go()}})})}
+function select(i){log('log-a',i);log('log-b',i);const c=commits[i];document.getElementById('d-sha').textContent=c.sha;
+ document.getElementById('detail').innerHTML=`<dt>Message</dt><dd>${c.t}</dd><dt>Author</dt><dd>${c.who}</dd><dt>Date</dt><dd>${c.when}</dd><dt>Parents</dt><dd class="mono">${c.parents}</dd><dt>Refs</dt><dd style="display:flex;gap:6px;flex-wrap:wrap">${c.refs.length?c.refs.map(([k,t])=>`<span class="pill ${k}">${t}</span>`).join(''):'<span class="sub">None</span>'}</dd>`}
+const file=(st,p)=>`<div class="file"><span class="st ${st}">${st==='M'?'M':'?'}</span><code title="${p}">&lrm;${p}</code></div>`;
+document.getElementById('files-a').innerHTML=[...mod.map(p=>file('M',p)),...unt.slice(0,3).map(p=>file('U',p))].join('');
+document.getElementById('mod-b').innerHTML=mod.map(p=>`<div class="file" style="padding:6px 18px">${file('M',p).replace('class="file"','style="display:contents"')}</div>`).join('');
+document.getElementById('unt-b').innerHTML=unt.map(p=>`<div class="file" style="padding:6px 18px">${file('U',p).replace('class="file"','style="display:contents"')}</div>`).join('');
+select(0);
+const bs=document.querySelectorAll('.switch button');
+bs.forEach(b=>b.addEventListener('click',()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));['a','b'].forEach(id=>document.getElementById(id).classList.toggle('hidden',id!==b.dataset.v))}));
+</script>
+</body>
+</html>

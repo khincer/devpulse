@@ -6,6 +6,7 @@ import { ErrorNotice, Icon, SummaryTiles, type SummaryTile } from "../ui";
 import { ActionsRunDetail } from "./ActionsRunDetail";
 import type { ActionsRunSelection } from "./actionsDiagram";
 import { isProviderDeployment, localDayKey, localMidnight, pageDeployments, shiftLocalDay } from "./deploymentHistory";
+import { ProviderIcon } from "./ProviderIcons";
 
 const providers: Record<DeployProvider, string> = {
   gh: "GitHub",
@@ -22,8 +23,18 @@ const providerErrors: Record<ProviderError, string> = {
   invalid_response: "The CLI returned an unexpected response. Cached history was kept.",
   timed_out: "The provider did not respond in time. Cached history was kept.",
 };
+const providerProblems: Record<ProviderError, string> = {
+  not_configured: "not linked",
+  cli_not_found: "CLI not found",
+  auth_required: "sign-in needed",
+  request_failed: "refresh failed",
+  invalid_response: "refresh failed",
+  timed_out: "refresh failed",
+};
 const deploymentTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const deploymentDay = new Intl.DateTimeFormat(undefined, { dateStyle: "full" });
+const deploymentDay = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
+const rowTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const weekMs = 7 * 24 * 60 * 60 * 1000;
 
 function statusKey(state: string) {
   return state.toLowerCase().replace(/[_-]+/g, " ").trim() || "unknown";
@@ -39,7 +50,7 @@ const badStates = /fail|error|cancel|timed out|rollback/;
 const liveStates = /progress|pending|queued|building|deploying|running|waiting|initializ/;
 
 function weekTiles(records: DeploymentRecord[]): SummaryTile[] {
-  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const since = Date.now() - weekMs;
   const recent = records.filter((record) => new Date(record.occurred_at).getTime() >= since);
   const count = (test: (state: string) => boolean) => recent.filter((record) => test(statusKey(record.state))).length;
   return [
@@ -48,6 +59,32 @@ function weekTiles(records: DeploymentRecord[]): SummaryTile[] {
     { label: "Needs attention", value: count((state) => badStates.test(state)), tone: "bad" },
     { label: "In flight", value: count((state) => liveStates.test(state)), tone: "info" },
   ];
+}
+
+type Tone = "ok" | "bad" | "live" | "idle";
+
+function toneOf(state: string): Tone {
+  const key = statusKey(state);
+  if (okStates.test(key)) return "ok";
+  if (badStates.test(key)) return "bad";
+  if (liveStates.test(key)) return "live";
+  return "idle";
+}
+
+function latestByEnvironment(records: DeploymentRecord[]) {
+  const since = Date.now() - weekMs;
+  const groups = new Map<string, { latest: DeploymentRecord; week: number }>();
+  for (const record of records) {
+    if (!record.environment) continue;
+    const group = groups.get(record.environment) ?? { latest: record, week: 0 };
+    if (Date.parse(record.occurred_at) > Date.parse(group.latest.occurred_at)) group.latest = record;
+    if (Date.parse(record.occurred_at) >= since) group.week += 1;
+    groups.set(record.environment, group);
+  }
+  return [...groups.entries()]
+    .map(([environment, group]) => ({ environment, ...group }))
+    .sort((left, right) => Date.parse(right.latest.occurred_at) - Date.parse(left.latest.occurred_at)
+      || (left.environment < right.environment ? -1 : 1));
 }
 
 function formatTime(occurredAt: string) {
@@ -98,19 +135,40 @@ function DeploymentDrawer({ record, onDismiss }: { record: DeploymentRecord; onD
   );
 }
 
+/** Unlinked providers are shown on their icon; only real problems need a sentence. */
 function RefreshOutcomes({ outcomes }: { outcomes: ProviderOutcome[] }) {
-  if (!outcomes.length) return null;
+  const problems = outcomes.filter(({ error }) => error && error !== "not_configured");
+  if (!problems.length) return null;
   return (
     <ul className="deployment-outcomes" aria-label="Provider refresh results" aria-live="polite">
-      {outcomes.map(({ provider, error, imported }) => (
+      {problems.map(({ provider, error }) => (
         <li key={provider}>
           <strong>{providers[provider]}</strong>
-          <span className={error ? "warning-text" : undefined}>
-            {error ? providerErrors[error] : `${imported} ${imported === 1 ? "record" : "records"} synced.`}
-          </span>
+          <span className="warning-text">{error ? providerErrors[error] : ""}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+function ProviderLine({ records, outcomes }: { records: DeploymentRecord[]; outcomes: ProviderOutcome[] }) {
+  return (
+    <span className="provider-line" role="group" aria-label="Providers">
+      {(Object.keys(providers) as DeployProvider[]).map((id) => {
+        const count = records.filter((record) => record.provider === id).length;
+        const problem = outcomes.find((outcome) => outcome.provider === id)?.error ?? null;
+        const detail = problem ? providerProblems[problem]
+          : count ? `${count} ${count === 1 ? "record" : "records"}` : "no records yet";
+        const tone = problem ? (problem === "not_configured" ? "off" : "warn") : count ? "ok" : "off";
+        const label = `${providers[id]} · ${detail}`;
+        return (
+          <span key={id} className="provider-icon" data-tone={tone} role="img" tabIndex={0}
+            aria-label={label} data-tip={label}>
+            <ProviderIcon provider={id} />
+          </span>
+        );
+      })}
+    </span>
   );
 }
 
@@ -128,7 +186,6 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
   const [selectedPage, setSelectedPage] = useState<{ day: string; index: number }>();
   const [details, setDetails] = useState<DeploymentRecord>();
   const detailsTrigger = useRef<HTMLButtonElement>(null);
-  const filtersId = useId();
   const queryKey = ["deployments", project.id] as const;
   const mutationKey = ["refresh-deployments", project.id] as const;
   const history = useQuery({ queryKey, queryFn: () => desktop.listDeployments(project.id) });
@@ -176,6 +233,9 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
     detailsTrigger.current?.focus();
   };
 
+  const environments = latestByEnvironment(records);
+  const outcomes = refresh.data ?? [];
+
   return (
     <>
       <header className="page-heading">
@@ -184,17 +244,20 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
           <h1 tabIndex={-1} ref={heading}>Deployments</h1>
           <p>Deployments fetched from providers for this project.</p>
         </div>
-        <button type="button" className="button primary" disabled={!project.trusted || refreshing}
-          onClick={() => refresh.mutate(provider || null)}>
-          <Icon name="refresh" size={17} />
-          {refreshing ? "Refreshing…" : provider ? `Refresh ${providers[provider]}` : "Refresh history"}
-        </button>
+        <div className="heading-actions">
+          <ProviderLine records={records} outcomes={outcomes} />
+          <button type="button" className="button primary" disabled={!project.trusted || refreshing}
+            onClick={() => refresh.mutate(provider || null)}>
+            <Icon name="refresh" size={17} />
+            {refreshing ? "Refreshing…" : provider ? `Refresh ${providers[provider]}` : "Refresh history"}
+          </button>
+        </div>
       </header>
       {!project.trusted && (
         <p className="notice"><strong>Folder not trusted.</strong> You can read saved history. Grant trust in Overview to refresh it.</p>
       )}
       <ErrorNotice error={refresh.error} />
-      <RefreshOutcomes outcomes={refresh.data ?? []} />
+      <RefreshOutcomes outcomes={outcomes} />
 
       {runSelection?.projectId === project.id && onDismissRun && (
         <ActionsRunDetail selection={runSelection} trusted={project.trusted} onDismiss={() => {
@@ -203,90 +266,113 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
         }} />
       )}
 
-      {history.isSuccess ? <SummaryTiles label="Deployments, last 7 days" tiles={weekTiles(records)} /> : null}
-
-      <section className="panel" aria-labelledby="deployment-history">
-        <div className="panel-heading">
-          <h2 id="deployment-history">Deployment history</h2>
+      <div className="split-layout">
+        <div className="split-main">
+          <section className="panel deployment-panel" aria-labelledby="deployment-history">
+            <h2 id="deployment-history" className="visually-hidden">Deployment history</h2>
+            <div className="deployment-toolbar" role="toolbar" aria-label="Deployment day and filters">
+              <time dateTime={day} aria-live="polite">{deploymentDay.format(localMidnight(day))}</time>
+              <div className="deployment-segment" role="group" aria-label="Deployment day">
+                <button type="button" className="button secondary" onClick={() => chooseDay(shiftLocalDay(day, -1))}>Previous day</button>
+                <button type="button" className="button secondary" onClick={() => {
+                  setToday(localDayKey(new Date()));
+                  chooseDay();
+                }}>Today</button>
+                <button type="button" className="button secondary" disabled={day >= today}
+                  onClick={() => chooseDay(shiftLocalDay(day, 1))}>Next day</button>
+              </div>
+              <div className="deployment-filters">
+                <select aria-label="Provider" value={provider}
+                  onChange={(event) => { setProvider(event.target.value as DeployProvider | ""); setSelectedPage(undefined); }}>
+                  <option value="">All providers</option>
+                  {providerChoices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+                <select aria-label="Status" value={state}
+                  onChange={(event) => { setState(event.target.value); setSelectedPage(undefined); }}>
+                  <option value="">All statuses</option>
+                  {recordStates.map((item) => <option key={item} value={item}>{formatState(item)}</option>)}
+                </select>
+                {(provider || state) && (
+                  <button type="button" className="button secondary" onClick={() => {
+                    setProvider(""); setState(""); setSelectedPage(undefined);
+                  }}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+            {history.isPending && <p className="section-note" role="status">Loading saved history…</p>}
+            {history.isError && (
+              <div className="request-error">
+                <ErrorNotice error={history.error} />
+                <button type="button" className="button secondary" onClick={() => void history.refetch()}>Retry history</button>
+              </div>
+            )}
+            {rows.length > 0 && (
+              <ol className="deployment-list">
+                {rows.map((record) => (
+                  <li key={`${record.provider}:${record.external_id}`}>
+                    <button className="deployment-row" type="button" aria-haspopup="dialog" data-tone={toneOf(record.state)}
+                      onClick={(event) => {
+                        detailsTrigger.current = event.currentTarget;
+                        setDetails(record);
+                      }}>
+                      <span className="status-dot" aria-hidden="true" />
+                      <span className="deployment-name">
+                        <strong>{record.title}</strong>
+                        <span>{providers[record.provider]}</span>
+                      </span>
+                      <span className="deployment-env">
+                        {record.environment && <span className="env-pill" data-env={record.environment}>{record.environment}</span>}
+                      </span>
+                      <span className="deployment-state">{formatState(record.state)}</span>
+                      <time dateTime={record.occurred_at}>
+                        {Number.isNaN(Date.parse(record.occurred_at)) ? "Time unavailable" : rowTime.format(new Date(record.occurred_at))}
+                      </time>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {pageCount > 1 && (
+              <div className="deployment-row-controls" role="group" aria-label="Deployment pages">
+                <button type="button" className="button secondary" disabled={page === 0}
+                  onClick={() => setSelectedPage({ day, index: page - 1 })}>Previous page</button>
+                <span className="snapshot-state" role="status">Page {page + 1} of {pageCount}</span>
+                <button type="button" className="button secondary" disabled={page === pageCount - 1}
+                  onClick={() => setSelectedPage({ day, index: page + 1 })}>Next page</button>
+              </div>
+            )}
+            {history.isSuccess && rows.length === 0 && (
+              <p className="section-note">
+                {provider || state ? "No deployments match these filters."
+                  : project.trusted ? "No saved deployments for this day. Refresh history to check providers."
+                    : "No saved deployments for this day."}
+              </p>
+            )}
+          </section>
         </div>
-        <div className="deployment-day-controls" role="group" aria-label="Deployment day">
-          <time dateTime={day} aria-live="polite">{deploymentDay.format(localMidnight(day))}</time>
-          <div>
-            <button type="button" className="button secondary" onClick={() => chooseDay(shiftLocalDay(day, -1))}>Previous day</button>
-            <button type="button" className="button secondary" onClick={() => {
-              setToday(localDayKey(new Date()));
-              chooseDay();
-            }}>Today</button>
-            <button type="button" className="button secondary" disabled={day >= today}
-              onClick={() => chooseDay(shiftLocalDay(day, 1))}>Next day</button>
-          </div>
-        </div>
-        <div className="deployment-filters">
-          <label htmlFor={`${filtersId}-provider`}>Provider
-            <select id={`${filtersId}-provider`} value={provider}
-              onChange={(event) => { setProvider(event.target.value as DeployProvider | ""); setSelectedPage(undefined); }}>
-              <option value="">All providers</option>
-              {providerChoices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
-          <label htmlFor={`${filtersId}-state`}>Status
-            <select id={`${filtersId}-state`} value={state}
-              onChange={(event) => { setState(event.target.value); setSelectedPage(undefined); }}>
-              <option value="">All statuses</option>
-              {recordStates.map((item) => <option key={item} value={item}>{formatState(item)}</option>)}
-            </select>
-          </label>
-          {(provider || state) && (
-            <button type="button" className="button secondary" onClick={() => {
-              setProvider(""); setState(""); setSelectedPage(undefined);
-            }}>
-              Clear filters
-            </button>
+        <div className="split-rail">
+          {environments.length > 0 && (
+            <section className="panel" aria-labelledby="deployment-environments">
+              <div className="panel-heading"><h2 id="deployment-environments">Latest by environment</h2></div>
+              <ul className="environment-list">
+                {environments.map(({ environment, latest, week }) => (
+                  <li key={environment} data-tone={toneOf(latest.state)}>
+                    <span className="env-pill" data-env={environment}>{environment}</span>
+                    <span className="environment-state">
+                      <span><span className="status-dot" aria-hidden="true" />{formatState(latest.state)}</span>
+                      <small>{formatTime(latest.occurred_at)}</small>
+                    </span>
+                    <small>{week} in 7 days</small>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
+          {history.isSuccess ? <SummaryTiles label="Deployments, last 7 days" tiles={weekTiles(records)} /> : null}
         </div>
-        {history.isPending && <p className="section-note" role="status">Loading saved history…</p>}
-        {history.isError && (
-          <div className="request-error">
-            <ErrorNotice error={history.error} />
-            <button type="button" className="button secondary" onClick={() => void history.refetch()}>Retry history</button>
-          </div>
-        )}
-        {rows.length > 0 && (
-          <ol className="deployment-list">
-            {rows.map((record) => (
-              <li key={`${record.provider}:${record.external_id}`}>
-                <button className="deployment-row" type="button" aria-haspopup="dialog" onClick={(event) => {
-                  detailsTrigger.current = event.currentTarget;
-                  setDetails(record);
-                }}>
-                  <span className="deployment-name">
-                    <strong>{record.title}</strong>
-                    <span>{providers[record.provider]}{record.environment ? ` · ${record.environment}` : ""}</span>
-                  </span>
-                  <span className="deployment-state">{formatState(record.state)}</span>
-                  <time dateTime={record.occurred_at}>{formatTime(record.occurred_at)}</time>
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
-        {pageCount > 1 && (
-          <div className="deployment-row-controls" role="group" aria-label="Deployment pages">
-            <button type="button" className="button secondary" disabled={page === 0}
-              onClick={() => setSelectedPage({ day, index: page - 1 })}>Previous page</button>
-            <span className="snapshot-state" role="status">Page {page + 1} of {pageCount}</span>
-            <button type="button" className="button secondary" disabled={page === pageCount - 1}
-              onClick={() => setSelectedPage({ day, index: page + 1 })}>Next page</button>
-          </div>
-        )}
-        {history.isSuccess && rows.length === 0 && (
-          <p className="section-note">
-            {provider || state ? "No deployments match these filters."
-              : project.trusted ? "No saved deployments for this day. Refresh history to check providers."
-                : "No saved deployments for this day."}
-          </p>
-        )}
-      </section>
+      </div>
       {details && <DeploymentDrawer record={details} onDismiss={dismiss} />}
     </>
   );

@@ -121,18 +121,22 @@ describe("Settings", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Settings" }));
 
+    expect(await screen.findByRole("heading", { name: "Windows startup" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Start with Windows" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Agents" }));
     expect(await screen.findByRole("heading", { name: "Codex connection" })).toBeTruthy();
     expect(await screen.findByText("Not connected")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Windows startup" })).toBeTruthy();
-    expect(screen.getByRole("checkbox", { name: "Start with Windows" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Global environment" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Toolchain" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Toolchain" }));
+    expect(await screen.findByRole("heading", { name: "CLI inventory" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Environment" }));
+    expect(await screen.findByRole("heading", { name: "Global environment" })).toBeTruthy();
   });
 
   it("works before any project is registered", async () => {
     launch();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Environment" }));
     expect(await screen.findByText("Register a project folder to list the environment names.")).toBeTruthy();
     expect(desktop.inspectEnvironment).not.toHaveBeenCalled();
   });
@@ -506,12 +510,14 @@ describe("project workbench", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Environment" }));
     expect(await screen.findByText("DATABASE_URL")).toBeTruthy();
-    expect(screen.getByText("Set")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Project .env files" })).getByText("Set")).toBeTruthy();
     expect(screen.queryByText("PATH")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Environment" }));
     expect(await screen.findByText("PATH")).toBeTruthy();
-    expect(await screen.findByText("2.54.0")).toBeTruthy();
-    expect(screen.getByText("Not checked")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Toolchain" }));
+    expect(await screen.findByText("v2.54.0")).toBeTruthy();
+    expect(screen.getByText("Auth: Not checked")).toBeTruthy();
   });
 
   it("compares a capture with the previous stored snapshot on request", async () => {

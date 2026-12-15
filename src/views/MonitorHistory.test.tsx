@@ -147,6 +147,48 @@ describe("project monitoring", () => {
     expect(within(latest).getByText("HTTP 200")).toBeTruthy();
   });
 
+  it("always offers setup help beside the results, even before any check exists", async () => {
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    expect(await within(latest).findByText("No saved checks yet.")).toBeTruthy();
+    const setup = screen.getByRole("region", { name: "Configure checks" });
+    expect(within(setup).getByText(".devpulse/monitors.json")).toBeTruthy();
+    expect(within(setup).getByText("Up to 8 checks per project.")).toBeTruthy();
+    expect(within(setup).getByText("HTTP checks accept local addresses only.")).toBeTruthy();
+    expect(within(setup).getByText("Process checks take an executable name, not a path.")).toBeTruthy();
+    const summary = screen.getByLabelText("Monitor summary");
+    expect(within(summary).getByText("Checks")).toBeTruthy();
+  });
+
+  it("copies a valid example manifest", async () => {
+    const user = await launch();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await user.click(await screen.findByRole("button", { name: "Copy example" }));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const manifest = JSON.parse(writeText.mock.calls[0][0]);
+    expect(manifest.checks.map((check: { kind: string }) => check.kind)).toEqual(["http", "process"]);
+    expect(manifest.checks[0].url).toMatch(/^http:\/\/localhost:\d+\//);
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  it("says so when the example cannot be copied", async () => {
+    const user = await launch();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) }, configurable: true,
+    });
+    await user.click(await screen.findByRole("button", { name: "Copy example" }));
+    expect(await screen.findByRole("button", { name: "Copy failed" })).toBeTruthy();
+  });
+
+  it("marks each result with a status dot tone", async () => {
+    vi.mocked(desktop.listMonitorHistory).mockResolvedValue([unhealthy, processCheck]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest results" });
+    const tones = within(latest).getAllByRole("listitem").map((item) => item.getAttribute("data-tone"));
+    expect(tones).toEqual(["bad", "warn"]);
+  });
+
   it("reads scheduled results saved while Monitoring was closed", async () => {
     vi.mocked(desktop.listMonitorHistory).mockResolvedValue([healthy]);
     const user = await launch();

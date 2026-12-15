@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse — Deployments tab redesign mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--text:#f2f2f2;--chrome:#0c0c0c;--workspace:#080808;--surface:#101010;--hi:#1a1a1a;--line:#2a2a2a;--ctl:#686868;--muted:#a3a3a3;--accent:#8fc4ff;--ink:#081321;--ok:#92d7a3;--warn:#ebbc7d;--bad:#f5a0a0;--r:10px;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--workspace);color:var(--text);font-size:14px;line-height:1.5}
+.mono{font-family:"Cascadia Mono",Consolas,monospace}
+.switch{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;padding:10px 16px;background:#000;border-bottom:1px solid var(--line)}
+.switch span{color:var(--muted);font-size:12px;margin-right:8px}
+.switch button{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--ctl);border-radius:8px;padding:6px 14px;cursor:pointer}
+.switch button[aria-pressed=true]{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:grid;grid-template-columns:208px 1fr;min-height:calc(100vh - 49px)}
+aside{background:var(--chrome);border-right:1px solid var(--line);padding:16px 12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px}
+.proj{display:block;padding:8px 10px;border-radius:8px;color:var(--muted)}.proj.on{background:var(--hi);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+main{min-width:0;padding:0 28px 48px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px}
+.tab{padding:14px 16px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.head h1{font-size:24px;letter-spacing:-.02em}
+.btn{font:inherit;font-size:13px;font-weight:500;padding:6px 12px;min-height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.btn:hover{color:var(--text);border-color:var(--ctl)}.btn.pri{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+.push{margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--text);white-space:nowrap}
+.pill.ok{color:var(--ok);border-color:#35563f}.pill.warn{color:var(--warn);border-color:#5c4a2a}.pill.bad{color:var(--bad);border-color:#5c2f2f}.pill.mut{color:var(--muted)}
+.pill.env{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px}.pill.prod{color:var(--accent);border-color:#2f4d6e}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:600}.sub{color:var(--muted);font-size:12.5px}
+.grid{display:grid;gap:18px;align-items:start}.main-rail{grid-template-columns:minmax(0,1fr) 360px}
+.stack{display:grid;gap:18px}.hidden{display:none}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px}
+.tile dt{font-size:12px;color:var(--muted)}.tile dd{font-size:24px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.tile.ok dd{color:var(--ok)}.tile.zero dd{color:#6b6b6b}
+.pvs{display:inline-flex;gap:8px;align-items:center}
+.pv{position:relative;display:grid;place-items:center;width:34px;height:34px;border-radius:8px;border:1px solid #35563f;background:var(--surface);color:var(--text);cursor:default}
+.pv svg{width:18px;height:18px;fill:currentColor}
+.pv::after{content:"";position:absolute;right:-3px;bottom:-3px;width:9px;height:9px;border-radius:50%;background:var(--ok);border:2px solid var(--workspace)}
+.pv.off{border-style:dashed;border-color:var(--line);color:#6b6b6b}.pv.off::after{background:#4a4a4a}
+.pv:hover::before,.pv:focus-visible::before{content:attr(data-tip);position:absolute;top:calc(100% + 8px);left:0;white-space:nowrap;background:#000;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;z-index:5}
+
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line)}
+.toolbar b{font-size:14px;margin-right:6px}
+.toolbar select{font:inherit;font-size:13px;color:var(--text);background:var(--hi);border:1px solid var(--line);border-radius:8px;padding:5px 8px;min-height:32px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;border-right:1px solid var(--line)}.seg button:last-child{border-right:0}
+.dep{display:grid;grid-template-columns:20px minmax(0,1fr) 120px 110px 84px;gap:12px;align-items:center;padding:10px 18px;border-bottom:1px solid var(--line)}
+.dep:hover{background:var(--hi)}
+.dep .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dep .t small{color:var(--muted);margin-left:8px}
+.dep time{color:var(--muted);font-size:12.5px;text-align:right;font-variant-numeric:tabular-nums}
+.s-ok{color:var(--ok)}.s-bad{color:var(--bad)}.s-mut{color:#7a7a7a}.s-run{color:var(--warn)}
+.envrow{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}.envrow:last-child{border-bottom:0}
+.envrow .grow{flex:1;min-width:0}.envrow small{display:block;color:var(--muted);font-size:12px}
+.prow{display:flex;align-items:center;gap:10px;padding:10px 18px;border-bottom:1px solid var(--line)}.prow:last-child{border-bottom:0}
+.prow .grow{flex:1}.prow small{color:var(--muted)}
+.note{margin:0 0 16px;padding:10px 14px;border:1px dashed var(--ctl);border-radius:var(--r);color:var(--muted);font-size:12.5px}
+details summary{cursor:pointer;color:var(--muted);font-size:12.5px;padding:2px 4px;list-style:none}details[open] summary{margin-bottom:8px}
+@media (max-width:1100px){.main-rail{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}.dep{grid-template-columns:20px minmax(0,1fr) 84px}.dep .e,.dep .st{display:none}}
+</style>
+</head>
+<body>
+<div class="switch" role="group" aria-label="Mockup variant">
+  <span>Deployments tab redesign · data from your screenshot</span>
+  <button type="button" data-v="a" aria-pressed="true">A · Compact toolbar timeline</button>
+  <button type="button" data-v="b" aria-pressed="false">B · Timeline + environments rail</button>
+</div>
+<div class="app">
+<aside><div class="eyebrow">Projects (6)</div><a class="proj">devpulse</a><a class="proj">dot-task</a><a class="proj on">sample-monorepo</a><a class="proj">incer-crea</a><a class="proj">portfolio</a></aside>
+<main>
+<nav class="tabs"><span class="tab">Overview</span><span class="tab">Git</span><span class="tab on">Deployments</span><span class="tab">Monitoring</span><span class="tab">Terraform</span><span class="tab">Environment</span></nav>
+<div class="head"><h1>Deployments</h1><span class="sub">Fetched from providers for this project</span><span class="push" style="display:flex;gap:12px;align-items:center"><span class="pvs" role="group" aria-label="Providers"><span class="pv" tabindex="0" role="img" aria-label="GitHub · 30 records synced" data-tip="GitHub · 30 records synced"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></span><span class="pv off" tabindex="0" role="img" aria-label="Vercel · not linked" data-tip="Vercel · not linked"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l7 12H1z"/></svg></span><span class="pv off" tabindex="0" role="img" aria-label="Railway · not linked" data-tip="Railway · not linked"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v2H2zM2 7h12v2H2zM2 11h8v2H2z"/></svg></span><span class="pv off" tabindex="0" role="img" aria-label="AWS · not linked" data-tip="AWS · not linked"><svg viewBox="0 0 16 16" aria-hidden="true"><text x="8" y="11.5" font-size="8.5" font-weight="700" text-anchor="middle" font-family="Segoe UI,sans-serif">aws</text></svg></span></span><button class="btn pri" type="button">Refresh history</button></span></div>
+
+<!-- A -->
+<section id="a">
+  <dl class="tiles" id="tiles-a"></dl>
+  <div class="card">
+    <div class="toolbar">
+      <b>Mon, Dec 14</b>
+      <span class="seg"><button class="btn" type="button">‹ Prev</button><button class="btn" type="button">Today</button><button class="btn" type="button">Next ›</button></span>
+      <span class="push" style="display:flex;gap:8px">
+        <select aria-label="Provider"><option>All providers</option></select>
+        <select aria-label="Status"><option>All statuses</option></select>
+      </span>
+    </div>
+    <div id="list-a"></div>
+  </div>
+</section>
+
+<!-- B -->
+<section id="b" class="hidden">
+  <div class="note">Variant B keeps the timeline wide and moves context to a rail: latest deploy per environment and the week's numbers. Providers are the icon line in the header (shared by both variants).</div>
+  <div class="grid main-rail">
+    <div class="card">
+      <div class="toolbar">
+        <b>Mon, Dec 14</b>
+        <span class="seg"><button class="btn" type="button">‹ Prev</button><button class="btn" type="button">Today</button><button class="btn" type="button">Next ›</button></span>
+        <span class="push" style="display:flex;gap:8px">
+          <select aria-label="Environment"><option>All environments</option></select>
+          <select aria-label="Status"><option>All statuses</option></select>
+        </span>
+      </div>
+      <div id="list-b"></div>
+    </div>
+    <div class="stack">
+      <div class="card"><header><h2>Latest by environment</h2></header>
+        <div class="envrow"><span class="pill env prod">production</span><div class="grow"><span class="s-ok"><span class="dot"></span> Success</span><small>7:38 PM · 5 deploys today</small></div></div>
+        <div class="envrow"><span class="pill env">staging</span><div class="grow"><span class="s-ok"><span class="dot"></span> Success</span><small>7:39 PM · 1 deploy today</small></div></div>
+      </div>
+      <dl class="tiles" id="tiles-b" style="grid-template-columns:1fr 1fr;margin:0"></dl>
+    </div>
+  </div>
+</section>
+</main></div>
+<script>
+// Rows from the screenshot (times shown there; the visible rows are all GitHub).
+const rows=[['staging','ok','Success','7:39 PM'],['production','ok','Success','7:38 PM'],['production','ok','Success','6:25 PM'],['production','mut','Inactive','5:13 PM'],['production','ok','Success','5:13 PM'],['production','ok','Success','4:51 PM'],['staging','ok','Success','4:50 PM']];
+const tiles=[['Deploys, 7 days',15,''],['Successful',12,'ok'],['Needs attention',0,'zero'],['In flight',0,'zero']];
+const th=t=>t.map(([a,b,c])=>`<div class="tile ${c}"><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+document.getElementById('tiles-a').innerHTML=th(tiles);document.getElementById('tiles-b').innerHTML=th(tiles);
+const list=rows.map(([e,s,l,t])=>`<div class="dep"><span class="dot s-${s}" title="${l}" role="img" aria-label="${l}"></span>
+<span class="t">Deployment <small>GitHub</small></span>
+<span class="e"><span class="pill env ${e==='production'?'prod':''}">${e}</span></span>
+<span class="st s-${s}">${l}</span><time>${t}</time></div>`).join('');
+document.getElementById('list-a').innerHTML=list;document.getElementById('list-b').innerHTML=list;
+const bs=document.querySelectorAll('.switch button');
+bs.forEach(b=>b.addEventListener('click',()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));['a','b'].forEach(id=>document.getElementById(id).classList.toggle('hidden',id!==b.dataset.v))}));
+</script>
+</body>
+</html>

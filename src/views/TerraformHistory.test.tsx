@@ -164,4 +164,64 @@ describe("Terraform previews", () => {
     expect(within(latest).getByText("No changes")).toBeTruthy();
     expect(vi.mocked(desktop.listTerraformRuns).mock.calls.filter(([id]) => id === other.id)).toHaveLength(1);
   });
+
+  it("keeps the backend warning one click away instead of printing it above the content", async () => {
+    await launch();
+    await screen.findByText("No saved previews yet.");
+    const summary = screen.getByText("How previews work");
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    expect(within(details).getByText(/Terraform may contact/)).toBeTruthy();
+    expect(within(details).getByText(/HCP Terraform remote runs are not supported/)).toBeTruthy();
+  });
+
+  it("shows how long the latest preview took", async () => {
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([changes, prior]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest preview" });
+    expect(await within(latest).findByText("Took 3 s")).toBeTruthy();
+  });
+
+  it("lists what to check after a failed preview, and only then", async () => {
+    const failed: TerraformRun = { ...changes, id: "failed", outcome: "failed", counts: null };
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([failed, prior]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest preview" });
+    expect(await within(latest).findByText("Preview failed")).toBeTruthy();
+    expect(within(latest).getByText("Folder is initialized")).toBeTruthy();
+    expect(within(latest).getByText("Required variables are set")).toBeTruthy();
+    expect(within(latest).getByText("Credentials and backend are reachable")).toBeTruthy();
+    expect(within(latest).queryByText("To add")).toBeNull();
+  });
+
+  it("does not show the checklist for a successful preview", async () => {
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([changes, prior]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest preview" });
+    await within(latest).findByText("Changes proposed");
+    expect(within(latest).queryByText("Folder is initialized")).toBeNull();
+  });
+
+  it("marks each earlier preview with a tone and calls out consecutive failures", async () => {
+    const failed = (id: string, finished: string): TerraformRun => ({
+      ...changes, id, outcome: "failed", counts: null, finished_at: finished,
+    });
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([
+      failed("f1", "2026-11-27T13:00:03Z"), failed("f2", "2026-11-27T12:30:03Z"),
+      failed("f3", "2026-11-27T12:10:03Z"), prior,
+    ]);
+    await launch();
+    const history = await screen.findByRole("region", { name: "Preview history" });
+    expect(within(history).getByText("3 failed in a row")).toBeTruthy();
+    const tones = within(history).getAllByRole("listitem").map((item) => item.getAttribute("data-tone"));
+    expect(tones).toEqual(["bad", "bad", "idle"]);
+  });
+
+  it("stays quiet about failures when the last preview did not fail repeatedly", async () => {
+    const failed: TerraformRun = { ...changes, id: "f", outcome: "failed", counts: null };
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([failed, prior, changes]);
+    await launch();
+    const history = await screen.findByRole("region", { name: "Preview history" });
+    expect(within(history).queryByText(/failed in a row/)).toBeNull();
+  });
 });

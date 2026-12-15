@@ -2,6 +2,7 @@ import { useId } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CodexConnection } from "../desktop";
 import { ErrorNotice } from "../ui";
+import { ToolIcon } from "./ProviderIcons";
 
 type Props = {
   getState: () => Promise<CodexConnection>;
@@ -39,9 +40,12 @@ export function CodexConnectionSetting({ getState, connect, disconnect }: Props)
   return (
     <section className="panel" aria-labelledby={headingId}>
       <div className="panel-heading">
-        <div>
-          <p className="eyebrow">Agents</p>
-          <h2 id={headingId}>Codex connection</h2>
+        <div className="heading-with-logo">
+          <span className="tool-logo"><ToolIcon name="codex" /></span>
+          <div>
+            <p className="eyebrow">Agents</p>
+            <h2 id={headingId}>Codex connection</h2>
+          </div>
         </div>
         {action ? (
           <button type="button" className={action.run === "connect" ? "button primary" : "button secondary"}
