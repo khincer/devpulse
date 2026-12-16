@@ -10,6 +10,7 @@ export type {
   GitStatusReport_Serialize as GitStatusReport,
   Project,
   ProviderError,
+  ProjectSnapshot_Serialize as ProjectSnapshot,
   SnapshotDiff,
 } from "./bindings";
 

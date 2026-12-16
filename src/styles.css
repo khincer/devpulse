@@ -223,6 +223,25 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .signal-track [data-density="4"] { height: 30px; }
 .signal-track [data-density="5"] { height: 34px; }
 .signal-track [data-density]:last-child { background: var(--accent); }
+.snapshot-track { display: grid; grid-template-columns: repeat(36, minmax(0, 1fr)); gap: 3px; align-items: end; height: 4rem; padding: .5rem 1.1rem; border-block: 1px solid var(--line); background: var(--surface-low); }
+.snapshot-track-empty { height: 6px; border-radius: 2px; background: #262626; align-self: end; }
+.snapshot-bar { all: unset; box-sizing: border-box; position: relative; align-self: end; min-height: 6px; border-radius: 2px 2px 0 0; background: #5d5d5d; cursor: pointer; transition: background .12s; }
+.snapshot-bar:hover { background: #a8a8a8; }
+.snapshot-bar[data-latest] { background: #4f7fae; }
+.snapshot-bar[data-latest]:hover { background: var(--accent); }
+.snapshot-bar[aria-pressed="true"] { background: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
+.snapshot-bar:focus-visible { outline: 2px solid #fff; outline-offset: 2px; z-index: 2; }
+.snapshot-tip { position: absolute; inset-block-end: calc(100% + 8px); inset-inline-start: 50%; translate: -50% 0; display: none; padding: .4rem .6rem; border: 1px solid var(--control-line); border-radius: .5rem; background: #000; color: var(--text); font-size: .75rem; white-space: nowrap; pointer-events: none; z-index: 5; }
+.snapshot-tip b { display: block; font-weight: 600; }
+.snapshot-tip span { color: var(--muted); }
+.snapshot-bar[data-edge="start"] .snapshot-tip { inset-inline-start: 0; translate: 0 0; }
+.snapshot-bar[data-edge="end"] .snapshot-tip { inset-inline-start: auto; inset-inline-end: 0; translate: 0 0; }
+.snapshot-bar:hover .snapshot-tip, .snapshot-bar:focus-visible .snapshot-tip { display: block; }
+.snapshot-track-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1rem; padding: .45rem 1.1rem; border-block-end: 1px solid var(--line); color: var(--muted); font-size: .76rem; }
+.snapshot-track-legend { display: inline-flex; gap: .9rem; }
+.snapshot-track-legend i { display: inline-block; width: .55rem; height: .55rem; margin-inline-end: .35rem; border-radius: 2px; }
+.snapshot-track-legend i[data-key="viewing"] { background: var(--accent); }
+.snapshot-track-legend i[data-key="latest"] { background: #4f7fae; }
 .git-ref { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; padding: 1rem 1.05rem; }
 .icon-tile { width: 2.45rem; height: 2.45rem; flex: none; border-radius: .38rem; color: var(--muted); background: var(--surface-low); }
 .git-ref div { display: grid; min-inline-size: 0; }

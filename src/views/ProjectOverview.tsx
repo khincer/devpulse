@@ -2,10 +2,11 @@ import { useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GitStatusReport, Project, SnapshotDiff } from "../desktop";
 import { desktop } from "../desktop";
-import { displayPath, ErrorNotice, Icon, SignalTrack } from "../ui";
+import { displayPath, ErrorNotice, Icon } from "../ui";
 import { DeliveryStatus } from "./DeliveryStatus";
 import { agentSharingKey, agentSharingMutationKey, ProjectAgentSharing } from "./ProjectAgentSharing";
 import { ProjectNotes } from "./ProjectNotes";
+import { SnapshotTrack, changedCount } from "./SnapshotTrack";
 import { TerraformCheck, terraformCheckKey } from "./TerraformCheck";
 import type { ActionsRunSelection } from "./actionsDiagram";
 
@@ -13,7 +14,6 @@ export const projectsKey = ["projects"] as const;
 export const snapshotsKey = (projectId: string) => ["snapshots", projectId] as const;
 
 const longTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-const changedCount = (git: GitStatusReport) => git.staged + git.unstaged + git.untracked + git.conflicted;
 const counts = [
   ["staged", "Staged"], ["unstaged", "Unstaged"], ["untracked", "Untracked"],
   ["conflicted", "Conflicts"], ["ahead", "Ahead"], ["behind", "Behind"],
@@ -190,7 +190,6 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
           </div>
           <span className={current && current.git.conflicted > 0 ? "snapshot-state warning-text" : "snapshot-state"}>{status}</span>
         </div>
-        <SignalTrack history={snapshots.map((snapshot) => changedCount(snapshot.git))} />
         {history.isPending ? (
           <p className="section-note" role="status">Loading snapshot history…</p>
         ) : history.isError ? (
@@ -200,7 +199,9 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
           </div>
         ) : current ? (
           <>
-            <p className="section-note">Recorded Git status from <time dateTime={current.captured_at}>{longTime.format(new Date(current.captured_at))}</time>.</p>
+            <SnapshotTrack snapshots={snapshots} selectedId={current.id}
+              onSelect={(id) => setSnapshotId(id === latest.id ? "" : id)} />
+            <p className="section-note">Recorded Git status from <time dateTime={current.captured_at}>{longTime.format(new Date(current.captured_at))}</time>.{current.id !== latest.id ? <> <span className="status-pill" data-tone="idle">Not the latest</span></> : null}</p>
             <GitReport git={current.git} />
             <div className="history-control">
               <label htmlFor="snapshot-history">

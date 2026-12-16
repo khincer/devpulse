@@ -497,6 +497,24 @@ describe("project workbench", () => {
     expect(within(report).getByText("dev")).toBeTruthy();
   });
 
+  it("switches the snapshot panel when a history bar is clicked", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: true }]);
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
+    launch();
+    const user = userEvent.setup();
+    const report = await screen.findByRole("region", { name: "Git snapshot" });
+    const track = await within(report).findByRole("group", { name: "Snapshot history, oldest to newest" });
+    expect(within(report).queryByText("Not the latest")).toBeNull();
+    const bars = within(track).getAllByRole("button");
+    expect(bars).toHaveLength(2);
+    await user.click(bars[0]);
+    expect(within(report).getByText("Not the latest")).toBeTruthy();
+    expect(bars[0].getAttribute("aria-pressed")).toBe("true");
+    expect((within(report).getByRole("combobox", { name: "Snapshot history" }) as HTMLSelectElement).value).toBe(older.id);
+    await user.click(bars[1]);
+    expect(within(report).queryByText("Not the latest")).toBeNull();
+  });
+
   it("shows only masked environment key metadata and separates toolchain state", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([project]);
     vi.mocked(desktop.inspectEnvironment).mockResolvedValue({
