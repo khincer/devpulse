@@ -57,6 +57,7 @@ windows-sys = { version = "0.61.2", features = [
 custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
+async-trait.workspace = true
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]

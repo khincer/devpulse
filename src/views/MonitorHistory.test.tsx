@@ -12,6 +12,7 @@ vi.mock("../desktop", () => ({
     listProjects: vi.fn(),
     getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
+    onSessionsChanged: async () => () => undefined,
     onPlanningChanged: async () => () => undefined,
     getProjectPlan: async () => ({ tasks: [], milestones: [] }),
     onSnapshotCaptured: vi.fn(),

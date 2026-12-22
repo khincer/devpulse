@@ -1,9 +1,9 @@
 import { commands, events } from "./bindings";
 import type {
-  CodexError, CoreError, PlanningError, StartupError,
-  DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
-  ReminderInput, TaskInput_Serialize as TaskInput,
+  Decision, DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
+  ReminderInput, SessionCursor, TaskInput_Serialize as TaskInput,
 } from "./bindings";
+import { DesktopRequestError, type DesktopErrorCode } from "./desktopError";
 
 export type {
   ProjectPlan_Serialize as ProjectPlan,
@@ -15,6 +15,8 @@ export type {
   MilestoneState,
   ReminderInput,
   ReminderOccurrence_Serialize as ReminderOccurrence,
+  Decision,
+  SessionCursor,
   CliToolStatus_Serialize as CliToolStatus,
   CodexConnection,
   DeployProvider,
@@ -25,9 +27,12 @@ export type {
   SnapshotDiff,
 } from "./bindings";
 
-type DesktopError = CoreError | StartupError | CodexError | PlanningError;
-
-const messages: Partial<Record<DesktopError, string>> = {
+const messages: Partial<Record<DesktopErrorCode, string>> = {
+  consent_required: "Enable simulated sessions for this trusted project first.",
+  not_found: "This session or request is no longer available.",
+  unavailable: "Session information is unavailable. Reload before acting.",
+  cursor_reset: "Activity history changed. Reload the session.",
+  recovering: "Session recovery is in progress. Try again shortly.",
   conflict: "This item changed. Reload and try again.",
   invalid_input: "Check the text, dates, and times you entered.",
   item_not_found: "This item is no longer available.",
@@ -52,7 +57,7 @@ const messages: Partial<Record<DesktopError, string>> = {
   codex_command_failed: "Codex did not accept the change. Run the command shown below yourself.",
 };
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopError };
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopErrorCode };
 
 async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
   let result: Result<T>;
@@ -62,12 +67,36 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
     throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
   }
   if (result.status === "error") {
-    throw new Error(messages[result.error] ?? "Devpulse could not complete this operation.");
+    throw new DesktopRequestError(
+      result.error, messages[result.error] ?? "Devpulse could not complete this operation.",
+    );
   }
   return result.data;
 }
 
 export const desktop = {
+  getSessionGrant: (projectId: string) => unwrap(commands.getSessionGrant(projectId)),
+  setSessionEnabled: (projectId: string, enabled: boolean) => unwrap(commands.setSessionEnabled(projectId, enabled)),
+  listCodingSessions: (projectId: string, taskId: string | null = null) =>
+    unwrap(commands.listCodingSessions(projectId, taskId)),
+  linkTaskSession: (projectId: string, taskId: string, sessionId: string) =>
+    unwrap(commands.linkTaskSession(projectId, taskId, sessionId)),
+  startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string) =>
+    unwrap(commands.startSimulatedSession(projectId, taskId, key, prompt)),
+  resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
+    unwrap(commands.resumeSimulatedSession(projectId, sessionId, key, prompt)),
+  stopCodingSession: (projectId: string, sessionId: string, key: string) =>
+    unwrap(commands.stopCodingSession(projectId, sessionId, key)),
+  getSessionSnapshot: (projectId: string, sessionId: string) =>
+    unwrap(commands.getSessionSnapshot(projectId, sessionId)),
+  getSessionEvents: (projectId: string, cursor: SessionCursor, limit = 100) =>
+    unwrap(commands.getSessionEvents(projectId, cursor, limit)),
+  listSessionApprovals: () => unwrap(commands.listSessionApprovals()),
+  replySessionApproval: (
+    projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision,
+  ) => unwrap(commands.replySessionApproval(projectId, sessionId, approvalId, expectedRevision, key, decision)),
+  onSessionsChanged: (notify: (projectId: string | null) => void) =>
+    events.sessionsChanged.listen(({ payload }) => notify(payload.project_id)),
   getProjectPlan: (projectId: string) => unwrap(commands.getProjectPlan(projectId)),
   saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput) =>
     unwrap(commands.saveProjectTask(projectId, id, expectedRevision, input)),
@@ -149,3 +178,9 @@ export type ProviderOutcome = Awaited<ReturnType<typeof desktop.refreshDeploymen
 export type MonitorRecord = Awaited<ReturnType<typeof desktop.listMonitorHistory>>[number];
 export type TerraformRun = Awaited<ReturnType<typeof desktop.listTerraformRuns>>[number];
 export type TerraformCheckSummary = NonNullable<Awaited<ReturnType<typeof desktop.getTerraformCheck>>>;
+export type CodingSession = Awaited<ReturnType<typeof desktop.startSimulatedSession>>;
+export type SessionSnapshot = Awaited<ReturnType<typeof desktop.getSessionSnapshot>>;
+export type SessionPage = Awaited<ReturnType<typeof desktop.getSessionEvents>>;
+export type SessionEvent = SessionPage["events"][number];
+export type SessionApproval = Awaited<ReturnType<typeof desktop.listSessionApprovals>>[number];
+export type SessionGrant = NonNullable<Awaited<ReturnType<typeof desktop.getSessionGrant>>>;

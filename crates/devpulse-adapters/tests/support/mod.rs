@@ -1,0 +1,362 @@
+//! Shared fixtures for session tests. The scripted provider keeps its own truth,
+//! separate from the DevPulse activity log, so recovery cannot cheat.
+#![allow(dead_code)]
+use async_trait::async_trait;
+use devpulse_adapters::SqliteProjectRepository;
+use devpulse_core::*;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+pub const NOW: &str = "2026-12-22T12:00:00Z";
+
+pub fn now() -> String {
+    NOW.into()
+}
+
+pub fn start(prompt: &str) -> CommandKind {
+    CommandKind::Start {
+        prompt: prompt.into(),
+    }
+}
+
+pub fn resume(prompt: &str) -> CommandKind {
+    CommandKind::Resume {
+        prompt: prompt.into(),
+    }
+}
+
+pub fn reply(approval: &SessionApproval, decision: Decision) -> CommandKind {
+    CommandKind::Reply {
+        approval_id: approval.id,
+        expected_revision: approval.revision,
+        decision,
+    }
+}
+
+pub struct Fixture {
+    pub dir: tempfile::TempDir,
+    pub repo: SqliteProjectRepository,
+    pub project: Uuid,
+    pub task: Uuid,
+    pub grant: SessionGrant,
+}
+
+impl Fixture {
+    pub async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = SqliteProjectRepository::open(&dir.path().join("sessions.db"))
+            .await
+            .unwrap();
+        let project = Uuid::new_v4();
+        repo.insert_project(&Project {
+            id: project,
+            name: "Fixture".into(),
+            root_path: dir.path().into(),
+            trusted: true,
+        })
+        .await
+        .unwrap();
+        let task = repo
+            .save_project_task(
+                project,
+                None,
+                None,
+                TaskInput {
+                    title: "Task".into(),
+                    details: String::new(),
+                    status: TaskStatus::Todo,
+                    due_date: None,
+                    milestone_id: None,
+                    reminder: None,
+                },
+                now(),
+            )
+            .await
+            .unwrap()
+            .id;
+        let grant = repo
+            .set_grant(project, true, dir.path().to_string_lossy().into())
+            .await
+            .unwrap()
+            .unwrap();
+        Self {
+            dir,
+            repo,
+            project,
+            task,
+            grant,
+        }
+    }
+
+    pub fn service<P: SessionProvider>(
+        &self,
+        provider: P,
+    ) -> SessionService<SqliteProjectRepository, P> {
+        SessionService::new(self.repo.clone(), provider)
+    }
+
+    pub async fn start<P: SessionProvider>(
+        &self,
+        service: &SessionService<SqliteProjectRepository, P>,
+    ) -> CodingSession {
+        service
+            .execute(
+                self.project,
+                Some(self.task),
+                None,
+                Uuid::new_v4(),
+                start("Explain"),
+                now(),
+            )
+            .await
+            .unwrap()
+    }
+
+    pub async fn run<P: SessionProvider>(
+        &self,
+        service: &SessionService<SqliteProjectRepository, P>,
+        session: Uuid,
+        kind: CommandKind,
+    ) -> Result<CodingSession, SessionError> {
+        service
+            .execute(
+                self.project,
+                None,
+                Some(session),
+                Uuid::new_v4(),
+                kind,
+                now(),
+            )
+            .await
+    }
+
+    pub async fn prepare(&self, session: Option<Uuid>, kind: CommandKind) -> SessionOperation {
+        let task = session.is_none().then_some(self.task);
+        self.repo
+            .prepare(
+                self.project,
+                session,
+                task,
+                Uuid::new_v4(),
+                self.grant.generation,
+                kind,
+                now(),
+            )
+            .await
+            .unwrap()
+    }
+
+    pub async fn snapshot(&self, session: Uuid) -> SessionSnapshot {
+        self.repo.snapshot(self.project, session).await.unwrap()
+    }
+
+    pub async fn history(&self, session: Uuid) -> Vec<SessionEvent> {
+        let mut cursor = self.snapshot(session).await.cursor;
+        cursor.after_seq = "0".into();
+        let mut events = vec![];
+        loop {
+            let page = self.repo.page(self.project, cursor, 2).await.unwrap();
+            events.extend(page.events);
+            cursor = page.cursor;
+            if !page.has_more {
+                return events;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Script {
+    pub durable: bool,
+    /// The action happens, but its acknowledgment never arrives.
+    pub lose_ack: bool,
+    /// The provider rejects before anything happens.
+    pub fail_before: bool,
+    pub fail_inspect: bool,
+    /// Sessions whose truth query fails.
+    pub fail_sessions: Vec<Uuid>,
+    /// Sessions for which the provider answers with another session's event.
+    pub corrupt_sessions: Vec<Uuid>,
+    /// Extra payload returned by the next dispatch.
+    pub inject: Option<SessionEventPayload>,
+    pub effects: Vec<Uuid>,
+    operations: HashMap<Uuid, Vec<ProviderEvent>>,
+    runs: HashMap<Uuid, Vec<ProviderEvent>>,
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptedProvider(pub Arc<Mutex<Script>>);
+
+impl ScriptedProvider {
+    pub fn durable() -> Self {
+        let provider = Self::default();
+        provider.script(|s| s.durable = true);
+        provider
+    }
+
+    pub fn script<T>(&self, change: impl FnOnce(&mut Script) -> T) -> T {
+        change(&mut self.0.lock().unwrap())
+    }
+
+    pub fn effects(&self) -> usize {
+        self.script(|s| s.effects.len())
+    }
+
+    /// Something other than DevPulse resolved this run's permission.
+    pub fn resolve_elsewhere(&self, session: &CodingSession, approval: Uuid) {
+        self.script(|s| {
+            let events = s.runs.get_mut(&session.id).unwrap();
+            for payload in [
+                SessionEventPayload::ApprovalResolved {
+                    approval_id: approval,
+                    decision: Decision::Once,
+                },
+                SessionEventPayload::StateChanged {
+                    state: SessionState::Idle,
+                    outcome: RunOutcome::Succeeded,
+                },
+            ] {
+                events.push(event(session, payload));
+            }
+        });
+    }
+}
+
+pub fn event(session: &CodingSession, payload: SessionEventPayload) -> ProviderEvent {
+    ProviderEvent {
+        id: Uuid::new_v4(),
+        session_id: session.id,
+        run_id: session.run_id,
+        payload,
+    }
+}
+
+pub fn approval(session: &CodingSession) -> SessionApproval {
+    SessionApproval {
+        id: Uuid::new_v4(),
+        project_id: session.project_id,
+        session_id: session.id,
+        run_id: session.run_id,
+        revision: 1,
+        // Deliberately reused by every run.
+        provider_request_id: "permission-1".into(),
+        action: "Scripted inspection".into(),
+        resources: vec!["example.txt".into()],
+        state: ApprovalState::Pending,
+    }
+}
+
+#[async_trait]
+impl SessionProvider for ScriptedProvider {
+    async fn dispatch(
+        &self,
+        operation: SessionOperation,
+        session: CodingSession,
+    ) -> Result<Vec<ProviderEvent>, SessionError> {
+        self.script(|s| {
+            if s.fail_before {
+                return Err(SessionError::Unavailable);
+            }
+            let mut payloads = match &operation.kind {
+                CommandKind::Start { .. } | CommandKind::Resume { .. } => {
+                    s.runs.remove(&session.id);
+                    vec![
+                        SessionEventPayload::StateChanged {
+                            state: SessionState::Running,
+                            outcome: RunOutcome::None,
+                        },
+                        SessionEventPayload::ApprovalAsked {
+                            approval: approval(&session),
+                        },
+                    ]
+                }
+                CommandKind::Reply {
+                    approval_id,
+                    decision,
+                    ..
+                } => vec![
+                    SessionEventPayload::ApprovalResolved {
+                        approval_id: *approval_id,
+                        decision: decision.clone(),
+                    },
+                    SessionEventPayload::StateChanged {
+                        state: SessionState::Idle,
+                        outcome: if *decision == Decision::Once {
+                            RunOutcome::Succeeded
+                        } else {
+                            RunOutcome::Denied
+                        },
+                    },
+                ],
+                CommandKind::Stop => vec![SessionEventPayload::StateChanged {
+                    state: SessionState::Interrupted,
+                    outcome: RunOutcome::Cancelled,
+                }],
+            };
+            payloads.extend(s.inject.take());
+            let events: Vec<_> = payloads.into_iter().map(|p| event(&session, p)).collect();
+            s.effects.push(operation.id);
+            s.operations.insert(operation.id, events.clone());
+            s.runs.entry(session.id).or_default().extend(events.clone());
+            if s.lose_ack {
+                return Err(SessionError::Unavailable);
+            }
+            Ok(events)
+        })
+    }
+
+    async fn inspect(
+        &self,
+        operation: SessionOperation,
+        _session: CodingSession,
+    ) -> Result<ProviderTruth, SessionError> {
+        self.script(|s| {
+            if s.fail_inspect {
+                return Err(SessionError::Unavailable);
+            }
+            Ok(match s.operations.get(&operation.id) {
+                Some(events) => ProviderTruth {
+                    status: TruthStatus::Applied,
+                    events: events.clone(),
+                },
+                None => ProviderTruth {
+                    status: TruthStatus::NotDispatched,
+                    events: vec![],
+                },
+            })
+        })
+    }
+
+    async fn inspect_session(&self, session: CodingSession) -> Result<ProviderTruth, SessionError> {
+        self.script(|s| {
+            if s.fail_sessions.contains(&session.id) {
+                return Err(SessionError::Unavailable);
+            }
+            if s.corrupt_sessions.contains(&session.id) {
+                let mut foreign = event(&session, SessionEventPayload::SessionCreated);
+                foreign.session_id = Uuid::new_v4();
+                return Ok(ProviderTruth {
+                    status: TruthStatus::Applied,
+                    events: vec![foreign],
+                });
+            }
+            Ok(match s.runs.get(&session.id) {
+                Some(events) => ProviderTruth {
+                    status: TruthStatus::Applied,
+                    events: events.clone(),
+                },
+                None => ProviderTruth {
+                    status: TruthStatus::PermissionUnavailable,
+                    events: vec![],
+                },
+            })
+        })
+    }
+
+    fn permissions_durable(&self) -> bool {
+        self.script(|s| s.durable)
+    }
+}

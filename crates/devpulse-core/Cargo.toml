@@ -10,7 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 specta = { version = "=2.0.0-rc.28", features = ["derive", "uuid", "chrono"], optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 uuid.workspace = true
 zeroize = "1"
 

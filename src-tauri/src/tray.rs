@@ -43,7 +43,20 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
                     }
                 });
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                let app=app.clone();
+                tauri::async_runtime::spawn(async move {
+                    use devpulse_core::SessionRepository;
+                    use tauri_plugin_dialog::DialogExt;
+                    let result=app.state::<AppState>().repository.recovery_sessions().await;
+                    if result.is_ok_and(|sessions|crate::session_runtime::can_quit(sessions.into_iter().map(|s|s.state))) {
+                        app.exit(0);
+                    } else {
+                        show_main_window(&app);
+                        app.dialog().message("Stop active simulated sessions in Sessions before quitting. If session state is unavailable, reload it first.").title("Sessions are still active").show(|_|{});
+                    }
+                });
+            },
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {

@@ -6,6 +6,7 @@ pub mod agent_mcp;
 #[cfg(windows)]
 pub mod agent_status;
 mod codex_connection;
+mod coding_sessions;
 mod commands;
 mod git_history;
 mod local_health;
@@ -14,6 +15,7 @@ mod project_planning;
 mod pull_requests;
 mod reminder_dispatch;
 mod runtime;
+mod session_runtime;
 mod startup;
 mod terraform_check;
 mod terraform_topology;
@@ -47,6 +49,17 @@ fn api() -> Builder<Wry> {
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,
+            coding_sessions::get_session_grant,
+            coding_sessions::set_session_enabled,
+            coding_sessions::list_coding_sessions,
+            coding_sessions::link_task_session,
+            coding_sessions::start_simulated_session,
+            coding_sessions::resume_simulated_session,
+            coding_sessions::stop_coding_session,
+            coding_sessions::get_session_snapshot,
+            coding_sessions::get_session_events,
+            coding_sessions::list_session_approvals,
+            coding_sessions::reply_session_approval,
             project_planning::get_project_plan,
             project_planning::save_project_task,
             project_planning::delete_project_task,
@@ -80,6 +93,7 @@ fn api() -> Builder<Wry> {
             codex_connection::disconnect_codex,
         ])
         .events(collect_events![
+            coding_sessions::SessionsChanged,
             runtime::PlanningChanged,
             runtime::SnapshotCaptured,
             runtime::MonitorsChecked,

@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanst
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
 import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+import { ApprovalInbox } from "./views/ApprovalInbox";
+import { CodingSessions } from "./views/CodingSessions";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
 import { EnvironmentView } from "./views/EnvironmentView";
 import { GitHistory } from "./views/GitHistory";
@@ -21,6 +23,7 @@ import type { ActionsRunSelection } from "./views/actionsDiagram";
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
   { id: "plan", title: "Plan", icon: "clock" },
+  { id: "sessions", title: "Sessions", icon: "clock" },
   { id: "git", title: "Git", icon: "branch" },
   { id: "deployments", title: "Deployments", icon: "deployment" },
   { id: "monitoring", title: "Monitoring", icon: "pulse" },
@@ -28,12 +31,13 @@ const views = [
   { id: "environment", title: "Environment", icon: "environment" },
 ] as const;
 // Settings is app-wide, so it is reached from the sidebar rather than the project tabs.
-type View = typeof views[number]["id"] | "settings" | "reminders";
+type View = typeof views[number]["id"] | "settings" | "reminders" | "approvals";
 
 export function App() {
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
   const [selectedId, setSelectedId] = useState("");
+  const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedTaskId, setSelectedTaskId] = useState<string>();
   const [runSelection, setRunSelection] = useState<ActionsRunSelection>();
   const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
@@ -116,6 +120,23 @@ export function App() {
     return () => { stopped = true; dispose?.(); };
   }, [client]);
 
+  useEffect(() => {
+    let stopped = false; let dispose: (() => void) | undefined;
+    void desktop.onSessionsChanged(() => {
+      if (stopped) return;
+      for (const key of ["coding-sessions", "session-grant", "session-snapshot", "session-approvals"]) {
+        const filter = { queryKey: [key] };
+        void client.cancelQueries(filter).then(() => { if (!stopped) void client.invalidateQueries(filter); });
+      }
+    }).then((fn: () => void) => { if (stopped) fn(); else dispose = fn; }, () => undefined);
+    return () => { stopped = true; dispose?.(); };
+  }, [client]);
+
+  function openSession(projectId: string, sessionId: string) {
+    setSelectedId(projectId);
+    setSelectedSessionId(sessionId);
+    setView("sessions");
+  }
   function openTask(projectId: string, taskId: string) {
     setSelectedId(projectId);
     setSelectedTaskId(taskId);
@@ -152,7 +173,8 @@ export function App() {
                       if (selected?.id !== project.id) setRunSelection(undefined);
                       setSelectedId(project.id);
                       setSelectedTaskId(undefined);
-                      if (view === "settings" || view === "reminders") setView("overview");
+                      setSelectedSessionId(undefined);
+                      if (view === "settings" || view === "reminders" || view === "approvals") setView("overview");
                     }}
                     title={displayPath(project.root_path)}>
                     <Icon name="folder" size={17} />
@@ -164,6 +186,11 @@ export function App() {
             ) : <p className="rail-empty">{projects.isPending ? "Loading projects…" : "No folders registered."}</p>}
           </nav>
           <div className="rail-footer">
+            <button type="button" className="rail-action"
+              aria-current={view === "approvals" ? "page" : undefined}
+              onClick={() => { setRunSelection(undefined); setView("approvals"); }}>
+              <Icon name="lock" size={18} />Approvals
+            </button>
             <button type="button" className="rail-action"
               aria-current={view === "reminders" ? "page" : undefined}
               onClick={() => { setRunSelection(undefined); setView("reminders"); }}>
@@ -177,7 +204,7 @@ export function App() {
           </div>
         </aside>
         <main id="workspace" className="workspace" tabIndex={-1}>
-          {view !== "settings" && view !== "reminders" ? (
+          {view !== "settings" && view !== "reminders" && view !== "approvals" ? (
             <nav className="view-tabs" aria-label="Workspace sections">
               {views.map((item) => (
                 <button type="button" className="view-tab"
@@ -185,6 +212,7 @@ export function App() {
                   key={item.id} onClick={() => {
                     setRunSelection(undefined);
                     setSelectedTaskId(undefined);
+                    setSelectedSessionId(undefined);
                     setView(item.id);
                   }}>
                   <Icon name={item.icon} size={17} />{item.title}
@@ -194,7 +222,8 @@ export function App() {
           ) : null}
           <div className="workspace-content">
             <ErrorNotice error={registration.error} />
-            {view === "reminders" ? <ReminderInbox onOpenTask={openTask} />
+            {view === "approvals" ? <ApprovalInbox onOpenSession={openSession} />
+            : view === "reminders" ? <ReminderInbox onOpenTask={openTask} />
             : view === "settings" ? <SettingsView project={selected} /> : projects.isPending ? (
               <p className="section-note" role="status">Loading projects…</p>
             ) : projects.isError ? (
@@ -203,8 +232,11 @@ export function App() {
                 <ErrorNotice error={projects.error} />
                 <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
               </>
-            ) : selected ? view === "plan" ? (
-              <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId} />
+            ) : selected ? view === "sessions" ? (
+              <CodingSessions projectId={selected.id} sessionId={selectedSessionId} />
+            ) : view === "plan" ? (
+              <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId}
+                onOpenSession={(sessionId) => openSession(selected.id, sessionId)} />
             ) : view === "environment" ? (
               <EnvironmentView project={selected} key={selected.id} />
             ) : view === "deployments" ? (

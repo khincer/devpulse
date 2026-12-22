@@ -91,6 +91,7 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         .unwrap();
     let expected = [
         "agent_project_sharing",
+        "coding_sessions",
         "deployments",
         "monitor_samples",
         "monitor_targets",
@@ -102,11 +103,17 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         "projects",
         "reminder_occurrences",
         "secret_keys",
+        "session_approvals",
+        "session_commands",
+        "session_events",
+        "session_grants",
+        "session_log_identity",
         "task_reminders",
+        "task_session_links",
         "terraform_runs",
     ];
     let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 1) != '_' ORDER BY name",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 1) != '_' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
     )
     .fetch_all(&pool)
     .await

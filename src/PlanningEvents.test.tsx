@@ -13,6 +13,7 @@ const backend = vi.hoisted(() => ({
 vi.mock("./desktop", () => ({desktop: {
   listProjects: async () => [],
   onSnapshotCaptured: async () => () => undefined,
+  onSessionsChanged: async () => () => undefined,
     onPlanningChanged: async (notify: typeof backend.notify) => { backend.notify = notify; return () => undefined; },
   listReminderInbox: async () => ++backend.reads === 1 ? backend.initial : [{
     id: "fresh", project_id: "p", task_id: "t", reminder_revision: 1,

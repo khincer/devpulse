@@ -12,6 +12,7 @@ const store = vi.hoisted(() => ({
 }));
 vi.mock("../desktop", () => ({ desktop: {
   getProjectPlan: async (id: string) => structuredClone(store.plans[id]),
+  getSessionGrant: async () => null, listCodingSessions: async () => [], listProjects: async () => [],
   saveProjectTask: async (project: string, id: string | null, revision: number | null, input: TaskInput) => {
     if (store.failure) throw new Error(store.failure);
     const task = { id: id ?? "new-task", project_id: project, revision: (revision ?? 0) + 1,

@@ -4,6 +4,7 @@ import { desktop } from "../desktop";
 import type { TaskInput, ProjectTask, MilestoneInput, ProjectMilestone } from "../desktop";
 import { ErrorNotice } from "../ui";
 import { localReminder, reminderChoices } from "./planningTime";
+import { TaskSessions } from "./TaskSessions";
 import "./ProjectPlan.css";
 export const planKey = (id: string) => ["project-plan", id] as const;
 const emptyTask: TaskInput = { title: "", details: "", status: "todo", due_date: null, milestone_id: null, reminder: null };
@@ -11,11 +12,12 @@ const emptyMilestone: MilestoneInput = { title: "", target_date: null, state: "p
 type ProjectPlanProps = {
   projectId: string;
   selectedTaskId?: string;
+  onOpenSession?: (sessionId: string) => void;
 };
 export function ProjectPlan(props: ProjectPlanProps) {
   return <PlanEditor key={props.projectId} {...props} />;
 }
-function PlanEditor({ projectId, selectedTaskId }: ProjectPlanProps) {
+function PlanEditor({ projectId, selectedTaskId, onOpenSession }: ProjectPlanProps) {
   const client = useQueryClient();
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const focusedTask = useRef<string | undefined>(undefined);
@@ -140,6 +142,7 @@ function PlanEditor({ projectId, selectedTaskId }: ProjectPlanProps) {
           if (window.confirm(`Delete task “${t.input.title}”?`))
             void run(() => desktop.deleteProjectTask(projectId, t.id, t.revision));
         }}>Delete task</button>
+        <TaskSessions projectId={projectId} taskId={t.id} onOpenSession={onOpenSession} />
       </li>)}</ul>}</> : <>
       <button className="button primary" disabled={busy} onClick={event => {
         returnFocus.current = event.currentTarget;

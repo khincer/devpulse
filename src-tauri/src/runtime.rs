@@ -7,12 +7,12 @@ use std::{
 };
 
 use devpulse_adapters::{
-    GitInspector, LocalMonitorProbe, LocalProjectRoot, SqliteProjectRepository,
-    inspect_terraform_root,
+    FakeSessionProvider, GitInspector, LocalMonitorProbe, LocalProjectRoot,
+    SqliteProjectRepository, inspect_terraform_root,
 };
 use devpulse_core::{
     CoreError, Project, ProjectRepository, ProjectService, ProjectSnapshot, Scheduler,
-    TerraformCheckSummary,
+    SessionService, TerraformCheckSummary,
 };
 use serde::Serialize;
 use specta::Type;
@@ -77,6 +77,7 @@ const TERRAFORM_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
+    pub(crate) sessions: SessionService<SqliteProjectRepository, FakeSessionProvider>,
     pub(crate) repository: SqliteProjectRepository,
     pub dialogs: Mutex<()>,
     pub terraform_preview: Mutex<()>,
@@ -107,7 +108,19 @@ impl AppState {
             GitInspector::discover(),
             LocalProjectRoot,
         );
+        let sessions =
+            SessionService::awaiting_recovery(repository.clone(), FakeSessionProvider::default());
+        // Sessions are optional: a failed pass keeps their controls blocked and is retried
+        // on the next session request, but must not stop the rest of the app opening.
+        if sessions
+            .recover(chrono::Utc::now().to_rfc3339())
+            .await
+            .is_err()
+        {
+            tracing::warn!("Simulated session recovery failed; session controls stay blocked");
+        }
         Ok(Self {
+            sessions,
             projects,
             repository,
             dialogs: Mutex::new(()),
@@ -117,6 +130,18 @@ impl AppState {
             refresh: Mutex::new(()),
             _logs: guard,
         })
+    }
+
+    /// Stops a project's sessions after its folder consent was withdrawn. Call with the
+    /// project activity gate held, once the grant is already gone.
+    pub(crate) async fn end_session_consent(&self, app: &AppHandle, project_id: Uuid) {
+        if crate::session_runtime::stop_active(&self.sessions, project_id)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Session stop could not be confirmed after folder consent changed");
+        }
+        crate::coding_sessions::changed(app, project_id);
     }
 
     pub(crate) async fn project(&self, id: Uuid) -> Result<Project, CoreError> {

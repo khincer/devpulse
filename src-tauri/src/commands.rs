@@ -53,6 +53,7 @@ pub(crate) async fn relocate_project(
     let previous = state.project(project_id).await?;
     let project = state.projects.relocate_project(project_id, &path).await?;
     if previous.root_path != project.root_path {
+        state.end_session_consent(&app, project_id).await;
         state.invalidate_terraform_check(&app, project_id).await;
     }
     Ok(Some(project))
@@ -89,6 +90,7 @@ pub(crate) async fn set_project_trust(
     if !trusted {
         let _activity = state.lock_activity(project_id).await;
         let project = state.projects.set_project_trust(project_id, false).await?;
+        state.end_session_consent(&app, project_id).await;
         state.invalidate_terraform_check(&app, project_id).await;
         return Ok(project);
     }

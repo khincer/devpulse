@@ -30,3 +30,6 @@ pub use terraform_topology::{
 
 pub use environment::{EnvEntry, EnvFileSummary, ProjectEnvReport, inspect_project_env};
 pub use toolchain::{CliProbeState, CliToolStatus, inspect_toolchain};
+
+mod fake_sessions;
+pub use fake_sessions::FakeSessionProvider;

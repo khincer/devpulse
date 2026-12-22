@@ -3,7 +3,7 @@ import { render, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectPlan } from "./ProjectPlan";
-vi.mock("../desktop", () => ({ desktop: {getProjectPlan: vi.fn().mockResolvedValue({tasks:[],milestones:[]}),
+vi.mock("../desktop", () => ({ desktop: {getProjectPlan: vi.fn().mockResolvedValue({tasks:[],milestones:[]}),getSessionGrant: async () => null, listCodingSessions: async () => [], listProjects: async () => [],
   saveProjectTask: async (_p: string,_i: unknown,_r: unknown,input: unknown) => ({id:"t",project_id:"p",revision:1,input}), }}));
 afterEach(cleanup);
 it("creates a task and keeps its date independent from reminders", async () => {

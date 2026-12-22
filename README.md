@@ -27,6 +27,14 @@ Planning data stays in Devpulse's local database and follows the project when yo
 
 The global **Reminders** view keeps due reminders until you dismiss or snooze them. Completing or deleting a task cancels its reminder; reopening a completed task does not restore it. Closing the window leaves reminder processing running in the tray. **Quit** stops processing; reminders missed while the app is stopped or the PC is asleep appear after the next launch or resume. This version uses an in-app inbox, not Windows notifications, and does not wake the PC.
 
+## Simulated coding sessions
+
+From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. This mode executes no tools, changes no project files, contacts no AI provider, and consumes no AI credits.
+
+The project **Sessions** tab keeps local activity and separate session state/outcomes. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
+
+Real providers, history migration and standalone Tsukuru retirement remain later gated work.
+
 ## Git history and pull requests
 
 Open **Git** to browse branch and merge history and see staged, unstaged, untracked, and conflicted paths. Remote-tracking branches reflect the refs already in your clone; Devpulse does not fetch.
