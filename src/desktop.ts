@@ -1,9 +1,20 @@
 import { commands, events } from "./bindings";
 import type {
-  CodexError, CoreError, DeployProvider, GitHistoryCursor, PullRequestCursor, StartupError,
+  CodexError, CoreError, PlanningError, StartupError,
+  DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
+  ReminderInput, TaskInput_Serialize as TaskInput,
 } from "./bindings";
 
 export type {
+  ProjectPlan_Serialize as ProjectPlan,
+  ProjectTask_Serialize as ProjectTask,
+  ProjectMilestone_Serialize as ProjectMilestone,
+  TaskInput_Serialize as TaskInput,
+  TaskStatus,
+  MilestoneInput_Serialize as MilestoneInput,
+  MilestoneState,
+  ReminderInput,
+  ReminderOccurrence_Serialize as ReminderOccurrence,
   CliToolStatus_Serialize as CliToolStatus,
   CodexConnection,
   DeployProvider,
@@ -14,9 +25,12 @@ export type {
   SnapshotDiff,
 } from "./bindings";
 
-type DesktopError = CoreError | StartupError | CodexError;
+type DesktopError = CoreError | StartupError | CodexError | PlanningError;
 
 const messages: Partial<Record<DesktopError, string>> = {
+  conflict: "This item changed. Reload and try again.",
+  invalid_input: "Check the text, dates, and times you entered.",
+  item_not_found: "This item is no longer available.",
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
@@ -54,6 +68,21 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
 }
 
 export const desktop = {
+  getProjectPlan: (projectId: string) => unwrap(commands.getProjectPlan(projectId)),
+  saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput) =>
+    unwrap(commands.saveProjectTask(projectId, id, expectedRevision, input)),
+  deleteProjectTask: (projectId: string, id: string, expectedRevision: number) =>
+    unwrap(commands.deleteProjectTask(projectId, id, expectedRevision)),
+  saveProjectMilestone: (
+    projectId: string, id: string | null, expectedRevision: number | null, input: MilestoneInput,
+  ) => unwrap(commands.saveProjectMilestone(projectId, id, expectedRevision, input)),
+  deleteProjectMilestone: (projectId: string, id: string, expectedRevision: number) =>
+    unwrap(commands.deleteProjectMilestone(projectId, id, expectedRevision)),
+  listReminderInbox: () => unwrap(commands.listReminderInbox()),
+  dismissReminder: (id: string) => unwrap(commands.dismissReminder(id)),
+  snoozeReminder: (id: string, input: ReminderInput) => unwrap(commands.snoozeReminder(id, input)),
+  onPlanningChanged: (notify: (projectId: string | null) => void) =>
+    events.planningChanged.listen(({ payload }) => notify(payload.project_id)),
   listProjects: () => unwrap(commands.listProjects()),
   registerProject: () => unwrap(commands.registerProject()),
   relocateProject: (projectId: string) => unwrap(commands.relocateProject(projectId)),

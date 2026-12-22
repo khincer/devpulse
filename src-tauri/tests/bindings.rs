@@ -14,7 +14,20 @@ fn rust_command_contract_generates_current_typescript_bindings() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let generated = std::fs::read_to_string(generated_path).unwrap();
-    for entry in ["listMonitorHistory:", "checkMonitors:", "monitorsChecked:"] {
+    for entry in [
+        "getProjectPlan:",
+        "saveProjectTask:",
+        "deleteProjectTask:",
+        "saveProjectMilestone:",
+        "deleteProjectMilestone:",
+        "listReminderInbox:",
+        "dismissReminder:",
+        "snoozeReminder:",
+        "planningChanged:",
+        "listMonitorHistory:",
+        "checkMonitors:",
+        "monitorsChecked:",
+    ] {
         assert!(generated.contains(entry), "missing monitoring IPC: {entry}");
     }
     for entry in [

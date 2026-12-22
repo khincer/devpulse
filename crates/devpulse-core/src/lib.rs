@@ -46,3 +46,6 @@ pub use terraform_topology::{
     TerraformCheckStatus, TerraformCheckSummary, TerraformDependency, TerraformNode,
     TerraformNodeKind, TerraformTopology, TerraformTopologyWarning,
 };
+
+mod planning;
+pub use planning::*;

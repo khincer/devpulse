@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
@@ -10,6 +10,8 @@ import { MonitorHistory } from "./views/MonitorHistory";
 import { OpenPullRequests } from "./views/OpenPullRequests";
 import { agentSharingKey } from "./views/ProjectAgentSharing";
 import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
+import { ProjectPlan, planKey } from "./views/ProjectPlan";
+import { ReminderInbox, inboxKey } from "./views/ReminderInbox";
 import { terraformCheckKey } from "./views/TerraformCheck";
 import { TerraformHistory } from "./views/TerraformHistory";
 import { TerraformTopology } from "./views/TerraformTopology";
@@ -18,6 +20,7 @@ import type { ActionsRunSelection } from "./views/actionsDiagram";
 
 const views = [
   { id: "overview", title: "Overview", icon: "snapshot" },
+  { id: "plan", title: "Plan", icon: "clock" },
   { id: "git", title: "Git", icon: "branch" },
   { id: "deployments", title: "Deployments", icon: "deployment" },
   { id: "monitoring", title: "Monitoring", icon: "pulse" },
@@ -25,12 +28,13 @@ const views = [
   { id: "environment", title: "Environment", icon: "environment" },
 ] as const;
 // Settings is app-wide, so it is reached from the sidebar rather than the project tabs.
-type View = typeof views[number]["id"] | "settings";
+type View = typeof views[number]["id"] | "settings" | "reminders";
 
 export function App() {
   const client = useQueryClient();
   const [view, setView] = useState<View>("overview");
   const [selectedId, setSelectedId] = useState("");
+  const [selectedTaskId, setSelectedTaskId] = useState<string>();
   const [runSelection, setRunSelection] = useState<ActionsRunSelection>();
   const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
   const registration = useMutation({
@@ -98,6 +102,26 @@ export function App() {
     };
   }, [client]);
 
+  useEffect(() => {
+    let stopped = false; let dispose: (() => void) | undefined;
+    void desktop.onPlanningChanged((projectId) => {
+      if (stopped) return;
+      const filters: QueryFilters = projectId ? { queryKey: planKey(projectId) } : { queryKey: ["project-plan"] };
+      void client.cancelQueries(filters).then(() => { if (!stopped) void client.invalidateQueries(filters); });
+      const inboxFilter = { queryKey: inboxKey, exact: true };
+      void client.cancelQueries(inboxFilter).then(() => {
+        if (!stopped) void client.invalidateQueries(inboxFilter);
+      });
+    }).then((fn: () => void) => { if (stopped) fn(); else dispose = fn; }, () => undefined);
+    return () => { stopped = true; dispose?.(); };
+  }, [client]);
+
+  function openTask(projectId: string, taskId: string) {
+    setSelectedId(projectId);
+    setSelectedTaskId(taskId);
+    setView("plan");
+  }
+
   return (
     <>
       <a className="skip-link" href="#workspace">Skip to workspace</a>
@@ -127,7 +151,8 @@ export function App() {
                     onClick={() => {
                       if (selected?.id !== project.id) setRunSelection(undefined);
                       setSelectedId(project.id);
-                      if (view === "settings") setView("overview");
+                      setSelectedTaskId(undefined);
+                      if (view === "settings" || view === "reminders") setView("overview");
                     }}
                     title={displayPath(project.root_path)}>
                     <Icon name="folder" size={17} />
@@ -140,6 +165,11 @@ export function App() {
           </nav>
           <div className="rail-footer">
             <button type="button" className="rail-action"
+              aria-current={view === "reminders" ? "page" : undefined}
+              onClick={() => { setRunSelection(undefined); setView("reminders"); }}>
+              <Icon name="clock" size={18} />Reminders
+            </button>
+            <button type="button" className="rail-action"
               aria-current={view === "settings" ? "page" : undefined}
               onClick={() => { setRunSelection(undefined); setView("settings"); }}>
               <Icon name="settings" size={18} />Settings
@@ -147,12 +177,16 @@ export function App() {
           </div>
         </aside>
         <main id="workspace" className="workspace" tabIndex={-1}>
-          {view !== "settings" ? (
+          {view !== "settings" && view !== "reminders" ? (
             <nav className="view-tabs" aria-label="Workspace sections">
               {views.map((item) => (
                 <button type="button" className="view-tab"
                   aria-current={view === item.id ? "page" : undefined}
-                  key={item.id} onClick={() => { setRunSelection(undefined); setView(item.id); }}>
+                  key={item.id} onClick={() => {
+                    setRunSelection(undefined);
+                    setSelectedTaskId(undefined);
+                    setView(item.id);
+                  }}>
                   <Icon name={item.icon} size={17} />{item.title}
                 </button>
               ))}
@@ -160,7 +194,8 @@ export function App() {
           ) : null}
           <div className="workspace-content">
             <ErrorNotice error={registration.error} />
-            {view === "settings" ? <SettingsView project={selected} /> : projects.isPending ? (
+            {view === "reminders" ? <ReminderInbox onOpenTask={openTask} />
+            : view === "settings" ? <SettingsView project={selected} /> : projects.isPending ? (
               <p className="section-note" role="status">Loading projects…</p>
             ) : projects.isError ? (
               <>
@@ -168,7 +203,9 @@ export function App() {
                 <ErrorNotice error={projects.error} />
                 <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
               </>
-            ) : selected ? view === "environment" ? (
+            ) : selected ? view === "plan" ? (
+              <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId} />
+            ) : view === "environment" ? (
               <EnvironmentView project={selected} key={selected.id} />
             ) : view === "deployments" ? (
               <DeploymentTimeline project={selected} key={selected.id}
@@ -194,6 +231,7 @@ export function App() {
                   discoverModules={desktop.listTerraformModules} loadTopology={desktop.getTerraformTopology} />
               </TerraformHistory>
             ) : <ProjectOverview project={selected} key={selected.id}
+              onOpenPlan={() => { setSelectedTaskId(undefined); setView("plan"); }}
               onChangeFolder={() => relocation.mutate(selected)}
               isChangingFolder={relocation.isPending}
               folderChangeError={relocation.variables?.id === selected.id ? relocation.error : null}

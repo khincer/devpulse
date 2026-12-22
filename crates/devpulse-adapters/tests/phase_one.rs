@@ -94,11 +94,15 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         "deployments",
         "monitor_samples",
         "monitor_targets",
+        "project_milestones",
         "project_monitor_history",
         "project_notes",
         "project_snapshots",
+        "project_tasks",
         "projects",
+        "reminder_occurrences",
         "secret_keys",
+        "task_reminders",
         "terraform_runs",
     ];
     let tables: Vec<String> = sqlx::query_scalar(

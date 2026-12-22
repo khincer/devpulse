@@ -10,7 +10,9 @@ mod commands;
 mod git_history;
 mod local_health;
 mod project_notes;
+mod project_planning;
 mod pull_requests;
+mod reminder_dispatch;
 mod runtime;
 mod startup;
 mod terraform_check;
@@ -45,6 +47,14 @@ fn api() -> Builder<Wry> {
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,
+            project_planning::get_project_plan,
+            project_planning::save_project_task,
+            project_planning::delete_project_task,
+            project_planning::save_project_milestone,
+            project_planning::delete_project_milestone,
+            project_planning::list_reminder_inbox,
+            project_planning::dismiss_reminder,
+            project_planning::snooze_reminder,
             get_project_note,
             save_project_note,
             list_toolchain,
@@ -70,6 +80,7 @@ fn api() -> Builder<Wry> {
             codex_connection::disconnect_codex,
         ])
         .events(collect_events![
+            runtime::PlanningChanged,
             runtime::SnapshotCaptured,
             runtime::MonitorsChecked,
             runtime::TerraformCheckChanged

@@ -1,3 +1,4 @@
+import { PlanningSummary } from "./PlanningSummary";
 import { useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { GitStatusReport, Project, SnapshotDiff } from "../desktop";
@@ -96,7 +97,8 @@ function Comparison({ projectId, previousId, currentId }: {
   );
 }
 
-export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChangingFolder, folderChangeError }: {
+export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChangingFolder, folderChangeError, onOpenPlan }: {
+  onOpenPlan?: () => void;
   project: Project;
   onOpenRun: (selection: ActionsRunSelection) => void;
   onChangeFolder: () => void;
@@ -231,6 +233,7 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
       </div>
 
       <div className="split-rail">
+        {onOpenPlan ? <PlanningSummary projectId={project.id} onOpenPlan={onOpenPlan} /> : null}
         <DeliveryStatus project={project} onOpenRun={onOpenRun} />
         <TerraformCheck project={project} />
         <div className="trust-strip">

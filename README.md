@@ -19,6 +19,14 @@ Devpulse attempts a snapshot every five minutes for trusted projects, with backo
 
 In the installed Windows app, turn on **Start with Windows** in the sidebar to open Devpulse in the tray when you sign in. The setting is off by default and applies only to your Windows account. Opening Devpulse yourself still shows the window.
 
+## Tasks, reminders, and roadmap
+
+Open a project's **Plan** tab to manage tasks and roadmap milestones. Tasks have a status, optional due date, optional milestone, and an optional reminder. Due dates do not schedule reminders automatically. Milestone progress counts completed linked tasks; milestone completion is manual.
+
+Planning data stays in Devpulse's local database and follows the project when you use **Change folder**. Editing tasks does not require trusting the folder or run any project tools. Planning data is not exposed through MCP.
+
+The global **Reminders** view keeps due reminders until you dismiss or snooze them. Completing or deleting a task cancels its reminder; reopening a completed task does not restore it. Closing the window leaves reminder processing running in the tray. **Quit** stops processing; reminders missed while the app is stopped or the PC is asleep appear after the next launch or resume. This version uses an in-app inbox, not Windows notifications, and does not wake the PC.
+
 ## Git history and pull requests
 
 Open **Git** to browse branch and merge history and see staged, unstaged, untracked, and conflicted paths. Remote-tracking branches reflect the refs already in your clone; Devpulse does not fetch.

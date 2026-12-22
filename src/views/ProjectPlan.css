@@ -1,0 +1,66 @@
+.project-plan nav , .planning-toolbar {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  flex-wrap:wrap;
+  margin:16px 0
+}
+
+.planning-form fieldset {
+  border:1px solid var(--border , #39414d);
+  padding:16px;
+  display:grid;
+  gap:12px
+}
+
+.planning-form label {
+  display:grid;
+  gap:6px
+}
+
+.planning-form input , .planning-form textarea , .planning-form select {
+  width:100%;
+  padding:8px;
+  background:var(--surface , #161c24);
+  color:inherit;
+  border:1px solid var(--border , #39414d);
+  border-radius:4px
+}
+
+.planning-list {
+  list-style:none;
+  padding:0
+}
+
+.planning-list>li {
+  border-top:1px solid var(--border , #39414d);
+  padding:16px 0;
+  display:flex;
+  gap:12px;
+  flex-wrap:wrap;
+  align-items:center
+}
+
+.planning-list>li>div {
+  flex:1;
+  min-width:200px
+}
+
+.planning-list p {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere
+}
+
+.planning-list [data-selected=true] {
+  outline:2px solid currentColor
+}
+
+.planning-list button , .planning-form button {
+  padding:8px 12px
+}
+
+.planning-toolbar select {
+  margin-left:8px
+}
+
+

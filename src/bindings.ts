@@ -19,6 +19,14 @@ export const commands = {
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
+	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
+	saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput_Deserialize, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("save_project_task", { projectId, id, expectedRevision, input }, options)),
+	deleteProjectTask: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_task", { projectId, id, expectedRevision }, options)),
+	saveProjectMilestone: (projectId: string, id: string | null, expectedRevision: number | null, input: MilestoneInput_Deserialize, options?: InvokeOptions) => typedError<ProjectMilestone_Serialize, PlanningError>(__TAURI_INVOKE("save_project_milestone", { projectId, id, expectedRevision, input }, options)),
+	deleteProjectMilestone: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_milestone", { projectId, id, expectedRevision }, options)),
+	listReminderInbox: (options?: InvokeOptions) => typedError<ReminderOccurrence_Serialize[], PlanningError>(__TAURI_INVOKE("list_reminder_inbox", undefined, options)),
+	dismissReminder: (id: string, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("dismiss_reminder", { id }, options)),
+	snoozeReminder: (id: string, input: ReminderInput, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("snooze_reminder", { id, input }, options)),
 	getProjectNote: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_project_note", { projectId }, options)),
 	saveProjectNote: (projectId: string, text: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("save_project_note", { projectId, text }, options)),
 	listToolchain: (options?: InvokeOptions) => typedError<CliToolStatus_Serialize[], CoreError>(__TAURI_INVOKE("list_toolchain", undefined, options)),
@@ -47,6 +55,7 @@ export const commands = {
 /** Events */
 export const events = {
 	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
+	planningChanged: makeEvent<PlanningChanged_Serialize, PlanningChanged_Deserialize>("planning-changed"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
 	terraformCheckChanged: makeEvent<TerraformCheckChanged, TerraformCheckChanged>("terraform-check-changed"),
 };
@@ -277,6 +286,24 @@ export type GitStatusReport_Serialize = {
 	conflicted: number,
 };
 
+export type MilestoneInput = MilestoneInput_Serialize | MilestoneInput_Deserialize;
+
+export type MilestoneInput_Deserialize = {
+	title: string,
+	target_date?: string | null,
+	state: MilestoneState,
+	position: number,
+};
+
+export type MilestoneInput_Serialize = {
+	title: string,
+	target_date: string | null,
+	state: MilestoneState,
+	position: number,
+};
+
+export type MilestoneState = "planned" | "in_progress" | "done";
+
 export type MonitorKind = "http" | "process";
 
 export type MonitorRecord = MonitorRecord_Serialize | MonitorRecord_Deserialize;
@@ -305,6 +332,18 @@ export type MonitorsChecked = {
 	project_id: string,
 };
 
+export type PlanningChanged = PlanningChanged_Serialize | PlanningChanged_Deserialize;
+
+export type PlanningChanged_Deserialize = {
+	project_id?: string | null,
+};
+
+export type PlanningChanged_Serialize = {
+	project_id: string | null,
+};
+
+export type PlanningError = "project_not_found" | "item_not_found" | "invalid_input" | "conflict" | "storage";
+
 export type Project = {
 	id: string,
 	name: string,
@@ -315,6 +354,34 @@ export type Project = {
 export type ProjectEnvReport = {
 	files: EnvFileSummary[],
 	os_names: string[],
+};
+
+export type ProjectMilestone = ProjectMilestone_Serialize | ProjectMilestone_Deserialize;
+
+export type ProjectMilestone_Deserialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	input: MilestoneInput_Deserialize,
+};
+
+export type ProjectMilestone_Serialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	input: MilestoneInput_Serialize,
+};
+
+export type ProjectPlan = ProjectPlan_Serialize | ProjectPlan_Deserialize;
+
+export type ProjectPlan_Deserialize = {
+	tasks: ProjectTask_Deserialize[],
+	milestones: ProjectMilestone_Deserialize[],
+};
+
+export type ProjectPlan_Serialize = {
+	tasks: ProjectTask_Serialize[],
+	milestones: ProjectMilestone_Serialize[],
 };
 
 export type ProjectSnapshot = ProjectSnapshot_Serialize | ProjectSnapshot_Deserialize;
@@ -331,6 +398,26 @@ export type ProjectSnapshot_Serialize = {
 	project_id: string,
 	captured_at: string,
 	git: GitStatusReport_Serialize,
+};
+
+export type ProjectTask = ProjectTask_Serialize | ProjectTask_Deserialize;
+
+export type ProjectTask_Deserialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	input: TaskInput_Deserialize,
+};
+
+export type ProjectTask_Serialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	input: TaskInput_Serialize,
 };
 
 export type ProviderError = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out";
@@ -399,6 +486,38 @@ export type PullRequestSummary_Serialize = {
 
 export type PullRequestUnavailable = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out" | "stale_cursor";
 
+export type ReminderInput = {
+	at: string,
+	zone: string,
+	offset_minutes: number,
+};
+
+export type ReminderOccurrence = ReminderOccurrence_Serialize | ReminderOccurrence_Deserialize;
+
+export type ReminderOccurrence_Deserialize = {
+	id: string,
+	project_id: string,
+	task_id: string,
+	reminder_revision: number,
+	title: string,
+	scheduled_at: string,
+	processed_at: string,
+	acknowledged_at?: string | null,
+	actionable: boolean,
+};
+
+export type ReminderOccurrence_Serialize = {
+	id: string,
+	project_id: string,
+	task_id: string,
+	reminder_revision: number,
+	title: string,
+	scheduled_at: string,
+	processed_at: string,
+	acknowledged_at: string | null,
+	actionable: boolean,
+};
+
 export type SnapshotCaptured = {
 	project_id: string,
 };
@@ -423,6 +542,28 @@ export type StartupState = {
 	available: boolean,
 	enabled: boolean,
 };
+
+export type TaskInput = TaskInput_Serialize | TaskInput_Deserialize;
+
+export type TaskInput_Deserialize = {
+	title: string,
+	details: string,
+	status: TaskStatus,
+	due_date?: string | null,
+	milestone_id?: string | null,
+	reminder?: ReminderInput | null,
+};
+
+export type TaskInput_Serialize = {
+	title: string,
+	details: string,
+	status: TaskStatus,
+	due_date: string | null,
+	milestone_id: string | null,
+	reminder: ReminderInput | null,
+};
+
+export type TaskStatus = "todo" | "in_progress" | "blocked" | "done";
 
 export type TerraformCheckChanged = {
 	project_id: string,

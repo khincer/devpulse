@@ -300,6 +300,7 @@ pub(crate) fn data_directory(app: &AppHandle) -> Result<PathBuf, Box<dyn std::er
 }
 
 pub(crate) fn start_scheduler(app: AppHandle) {
+    start_reminders(app.clone());
     start_periodic(app.clone(), ScheduledCheck::Snapshot, CAPTURE_INTERVAL);
     start_periodic(app.clone(), ScheduledCheck::Monitoring, MONITOR_INTERVAL);
     start_terraform_checks(app);
@@ -380,6 +381,33 @@ fn start_periodic(app: AppHandle, check: ScheduledCheck, cadence: Duration) {
                     tracing::warn!(%project_id, ?check, %error, "Scheduled check failed");
                 }
                 scheduler.finish(task, result.is_ok());
+            }
+        }
+    });
+}
+
+#[derive(Clone, Serialize, Type, Event)]
+pub(crate) struct PlanningChanged {
+    pub project_id: Option<Uuid>,
+}
+fn start_reminders(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut timer = interval(SCAN_INTERVAL);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            let state = app.state::<AppState>();
+            if crate::reminder_dispatch::reconcile(
+                &state.repository,
+                chrono::Utc::now().to_rfc3339(),
+                || {
+                    let _ = (PlanningChanged { project_id: None }).emit(&app);
+                },
+            )
+            .await
+            .is_err()
+            {
+                tracing::warn!("Unable to reconcile local reminders");
             }
         }
     });

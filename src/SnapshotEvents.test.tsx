@@ -10,6 +10,8 @@ vi.mock("./desktop", () => ({
     listProjects: vi.fn(),
     getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
+    onPlanningChanged: async () => () => undefined,
+    getProjectPlan: async () => ({ tasks: [], milestones: [] }),
     onSnapshotCaptured: vi.fn(),
     getTerraformCheck: async () => null,
     onTerraformCheckChanged: async () => () => undefined,
