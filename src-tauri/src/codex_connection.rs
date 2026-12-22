@@ -117,7 +117,11 @@ async fn run_codex(codex: &Path, args: &[&OsStr]) -> Option<Vec<u8>> {
     let stdout = child.stdout.take()?;
     let work = async {
         let mut bytes = Vec::new();
-        stdout.take(OUTPUT_LIMIT).read_to_end(&mut bytes).await.ok()?;
+        stdout
+            .take(OUTPUT_LIMIT)
+            .read_to_end(&mut bytes)
+            .await
+            .ok()?;
         child.wait().await.ok()?.success().then_some(bytes)
     };
     timeout(CODEX_TIMEOUT, work).await.ok().flatten()
@@ -132,7 +136,12 @@ async fn current_status() -> CodexConnection {
     };
     let registration = run_codex(
         &codex,
-        &["mcp".as_ref(), "get".as_ref(), SERVER_NAME.as_ref(), "--json".as_ref()],
+        &[
+            "mcp".as_ref(),
+            "get".as_ref(),
+            SERVER_NAME.as_ref(),
+            "--json".as_ref(),
+        ],
     )
     .await
     .and_then(|json| registered_command(&json));
@@ -227,7 +236,8 @@ mod tests {
 
     #[test]
     fn ignores_registrations_that_are_not_stdio_or_malformed() {
-        let http = br#"{"name":"devpulse","transport":{"type":"streamable_http","url":"http://x"}}"#;
+        let http =
+            br#"{"name":"devpulse","transport":{"type":"streamable_http","url":"http://x"}}"#;
         assert_eq!(registered_command(http), None);
         assert_eq!(registered_command(b"not json"), None);
         assert_eq!(registered_command(b""), None);
