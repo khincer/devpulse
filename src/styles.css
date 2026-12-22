@@ -479,6 +479,19 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .monitor-rules li + li { border-block-start: 1px solid var(--line); }
 .monitor-config, .monitor-pagination { padding: .65rem 1.1rem; border-block-start: 1px solid var(--line); }
 .monitor-config { color: var(--muted); background: var(--surface-low); font-size: .89rem; }
+.monitor-health-form { display: grid; gap: .65rem; padding: .65rem 1.1rem 1.1rem; }
+.monitor-health-form p { margin: 0; }
+.monitor-health-form .button { justify-self: start; }
+.monitor-health-form input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  padding: .55rem .65rem;
+  color: inherit;
+  background: var(--surface-low);
+  font: inherit;
+}
 
 .terraform-info { display: flex; align-items: flex-start; gap: .6rem; color: var(--muted); font-size: .86rem; }
 .terraform-info-mark { display: grid; place-items: center; flex: none; inline-size: 1.15rem; block-size: 1.15rem; margin-block-start: .1rem; border: 1px solid var(--control-line); border-radius: 50%; font-size: .7rem; }

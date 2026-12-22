@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cap-primitives = "4.0.3"
 chrono.workspace = true
 devpulse-core = { path = "../devpulse-core" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

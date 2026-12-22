@@ -32,8 +32,11 @@
     "allow-set-startup-enabled",
     "allow-list-monitor-history",
     "allow-check-monitors",
+    "allow-get-local-health",
+    "allow-set-local-health",
     "allow-list-terraform-runs",
     "allow-preview-terraform",
+    "allow-list-terraform-modules",
     "allow-get-terraform-topology",
     "allow-get-terraform-check"
   ]

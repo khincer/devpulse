@@ -17,6 +17,8 @@ vi.mock("../desktop", () => ({
     onTerraformCheckChanged: async () => () => undefined,
     listMonitorHistory: vi.fn(),
     checkMonitors: vi.fn(),
+    getLocalHealth: vi.fn(),
+    setLocalHealth: vi.fn(),
     onMonitorsChecked: vi.fn(),
   },
 }));
@@ -68,12 +70,29 @@ beforeEach(() => {
   vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
   vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
   vi.mocked(desktop.listMonitorHistory).mockResolvedValue([]);
+  vi.mocked(desktop.getLocalHealth).mockResolvedValue(null);
   vi.mocked(desktop.onMonitorsChecked).mockResolvedValue(vi.fn());
 });
 
 afterEach(cleanup);
 
 describe("project monitoring", () => {
+  it("saves an explicitly declared loopback endpoint and allows changing it", async () => {
+    vi.mocked(desktop.setLocalHealth).mockResolvedValue(null);
+    const user = await launch();
+    const input = await screen.findByRole("textbox", { name: "Local health URL" });
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(desktop.setLocalHealth).not.toHaveBeenCalled();
+    await user.type(input, "http://127.0.0.1:3000/ready");
+    await user.click(screen.getByRole("button", { name: "Save health check" }));
+    await screen.findByText("Local health check saved.");
+    expect(desktop.setLocalHealth).toHaveBeenNthCalledWith(1, project.id, "http://127.0.0.1:3000/ready", null);
+    await user.clear(input);
+    await user.type(input, "http://127.0.0.1:3001/ready");
+    await user.click(screen.getByRole("button", { name: "Save health check" }));
+    await waitFor(() => expect(desktop.setLocalHealth).toHaveBeenNthCalledWith(2, project.id, "http://127.0.0.1:3001/ready", "http://127.0.0.1:3000/ready"));
+  });
+
   it("keeps both HTTP and process results visible without allowing checks for an untrusted folder", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: false }]);
     vi.mocked(desktop.listMonitorHistory).mockResolvedValue([unhealthy, processCheck, healthy]);
@@ -118,7 +137,7 @@ describe("project monitoring", () => {
     const user = await launch();
     await user.click(screen.getByRole("button", { name: "Check now" }));
     expect(await screen.findByText("No checks configured.")).toBeTruthy();
-    expect(screen.getByText(".devpulse/monitors.json")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Configure checks" })).getByText(".devpulse/monitors.json")).toBeTruthy();
   });
 
   it("keeps saved history readable when a manual check fails", async () => {
@@ -168,7 +187,7 @@ describe("project monitoring", () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     const manifest = JSON.parse(writeText.mock.calls[0][0]);
     expect(manifest.checks.map((check: { kind: string }) => check.kind)).toEqual(["http", "process"]);
-    expect(manifest.checks[0].url).toMatch(/^http:\/\/localhost:\d+\//);
+    expect(manifest.checks[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\//);
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
   });
 

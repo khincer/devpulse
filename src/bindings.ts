@@ -32,8 +32,11 @@ export const commands = {
 	setStartupEnabled: (enabled: boolean, options?: InvokeOptions) => typedError<StartupState, StartupError>(__TAURI_INVOKE("set_startup_enabled", { enabled }, options)),
 	listMonitorHistory: (projectId: string, options?: InvokeOptions) => typedError<MonitorRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_monitor_history", { projectId }, options)),
 	checkMonitors: (projectId: string, options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("check_monitors", { projectId }, options)),
+	getLocalHealth: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_local_health", { projectId }, options)),
+	setLocalHealth: (projectId: string, url: string, expectedUrl: string | null, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("set_local_health", { projectId, url, expectedUrl }, options)),
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
 	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
+	listTerraformModules: (projectId: string, options?: InvokeOptions) => typedError<TerraformModules, CoreError>(__TAURI_INVOKE("list_terraform_modules", { projectId }, options)),
 	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
 	getTerraformCheck: (projectId: string, options?: InvokeOptions) => typedError<TerraformCheckSummary | null, CoreError>(__TAURI_INVOKE("get_terraform_check", { projectId }, options)),
 	getCodexConnection: (options?: InvokeOptions) => __TAURI_INVOKE<CodexConnection>("get_codex_connection", undefined, options),
@@ -442,6 +445,12 @@ export type TerraformCounts = {
 export type TerraformDependency = {
 	dependent: string,
 	dependency: string,
+};
+
+export type TerraformModules = {
+	/**  Slash-separated project-relative paths. The empty path is the project root. */
+	directories: string[],
+	incomplete: boolean,
 };
 
 export type TerraformNode = {

@@ -228,17 +228,28 @@ function TopologyResult({ data }: { data: TerraformTopologyData }) {
   );
 }
 
-export function TerraformTopology({ project, loadTopology }: {
+export function TerraformTopology({ project, loadTopology, discoverModules }: {
   project: { id: string; root_path: string; trusted: boolean };
   loadTopology: (projectId: string, moduleDir: string | null) => Promise<TerraformTopologyData>;
+  discoverModules: (projectId: string) => Promise<{ directories: string[]; incomplete: boolean }>;
 }) {
   const id = useId();
-  const [draftDirectory, setDraftDirectory] = useState("");
-  const [directory, setDirectory] = useState<string | null>(null);
+  const [selectedDirectory, setSelectedDirectory] = useState<string>();
+  const discovery = useQuery({
+    queryKey: ["terraform-modules", project.id, project.root_path],
+    queryFn: () => discoverModules(project.id),
+    enabled: project.trusted,
+    retry: false,
+    refetchOnMount: "always",
+  });
+  const directories = discovery.data?.directories ?? [];
+  const directory = selectedDirectory !== undefined && directories.includes(selectedDirectory)
+    ? selectedDirectory
+    : directories[0];
   const topology = useQuery({
     queryKey: ["terraform-topology", project.id, project.root_path, directory],
-    queryFn: () => loadTopology(project.id, directory),
-    enabled: project.trusted,
+    queryFn: () => loadTopology(project.id, directory || null),
+    enabled: project.trusted && directory !== undefined,
     retry: false,
   });
   return (
@@ -248,40 +259,42 @@ export function TerraformTopology({ project, loadTopology }: {
           <h2 id={`${id}-heading`}>Configuration dependencies</h2>
           <p>Direct references between declarations, not deployed infrastructure. Module contents are not expanded.</p>
         </div>
+        {project.trusted ? (
+          <button className="button secondary" type="button" disabled={discovery.isFetching || topology.isFetching}
+            onClick={() => {
+              void discovery.refetch();
+              if (directory !== undefined) void topology.refetch();
+            }}>
+            Rescan project
+          </button>
+        ) : null}
       </div>
       {!project.trusted ? <p className="section-note">Trust this folder to read its Terraform configuration.</p> : (
         <>
-          <div className="terraform-topology-toolbar" role="toolbar" aria-label="Directory and declaration counts">
-            <form className="terraform-topology-form" onSubmit={(event) => {
-              event.preventDefault();
-              const next = draftDirectory.trim() || null;
-              if (next === directory) {
-                void topology.refetch();
-              } else {
-                setDirectory(next);
-              }
-            }}>
-              <div className="terraform-topology-field">
-                <label htmlFor={`${id}-directory`}>Module directory</label>
-                <input
-                  id={`${id}-directory`}
-                  aria-describedby={`${id}-hint`}
-                  maxLength={512}
-                  placeholder="Project root"
-                  value={draftDirectory}
-                  onChange={(event) => setDraftDirectory(event.target.value)}
-                />
-              </div>
-              <button className="button secondary" type="submit">Read configuration</button>
-            </form>
-            {topology.isSuccess ? <DeclarationCounts nodes={topology.data.nodes} /> : null}
-          </div>
-          <p id={`${id}-hint`} className="terraform-topology-hint">
-            Leave blank for the project root, or enter a relative path such as <code>infra/staging</code>.
-          </p>
-          {topology.isFetching && <p className="section-note" role="status">Reading configuration…</p>}
+          {directories.length > 0 ? (
+            <div className="terraform-topology-toolbar" role="group" aria-label="Module and declaration counts">
+              {directories.length > 1 ? (
+                <div className="terraform-topology-field">
+                  <label htmlFor={`${id}-directory`}>Module directory</label>
+                  <select id={`${id}-directory`} value={directory} onChange={(event) => setSelectedDirectory(event.target.value)}>
+                    {directories.map((path) => <option key={path} value={path}>{path || "Project root"}</option>)}
+                  </select>
+                </div>
+              ) : <span className="terraform-topology-note">{directory || "Project root"}</span>}
+              {topology.isSuccess ? <DeclarationCounts nodes={topology.data.nodes} /> : null}
+            </div>
+          ) : null}
+          {discovery.isFetching ? <p className="section-note" role="status">Finding Terraform configuration?</p> : null}
+          {discovery.data?.incomplete ? (
+            <p className="section-note" role="status">Devpulse could not scan the entire project. Some modules may be missing.</p>
+          ) : null}
+          {discovery.isSuccess && !discovery.data.incomplete && directory === undefined ? (
+            <p className="section-note">No Terraform configuration found.</p>
+          ) : null}
+          <ErrorNotice error={discovery.error} />
+          {topology.isFetching ? <p className="section-note" role="status">Reading configuration?</p> : null}
           <ErrorNotice error={topology.error} />
-          {topology.isSuccess && !topology.isFetching && <TopologyResult data={topology.data} />}
+          {topology.isSuccess && !topology.isFetching ? <TopologyResult key={directory} data={topology.data} /> : null}
         </>
       )}
     </section>

@@ -97,8 +97,12 @@ export const desktop = {
   setStartupEnabled: (enabled: boolean) => unwrap(commands.setStartupEnabled(enabled)),
   listMonitorHistory: (projectId: string) => unwrap(commands.listMonitorHistory(projectId)),
   checkMonitors: (projectId: string) => unwrap(commands.checkMonitors(projectId)),
+  getLocalHealth: (projectId: string) => unwrap(commands.getLocalHealth(projectId)),
+  setLocalHealth: (projectId: string, url: string, expectedUrl: string | null) =>
+    unwrap(commands.setLocalHealth(projectId, url, expectedUrl)),
   listTerraformRuns: (projectId: string) => unwrap(commands.listTerraformRuns(projectId)),
   previewTerraform: (projectId: string) => unwrap(commands.previewTerraform(projectId)),
+  listTerraformModules: (projectId: string) => unwrap(commands.listTerraformModules(projectId)),
   getTerraformTopology: (projectId: string, moduleDir: string | null) =>
     unwrap(commands.getTerraformTopology(projectId, moduleDir)),
   getTerraformCheck: (projectId: string) => unwrap(commands.getTerraformCheck(projectId)),

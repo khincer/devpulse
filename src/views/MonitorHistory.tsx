@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { MonitorRecord, Project } from "../desktop";
@@ -14,7 +14,7 @@ const checkedTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", ti
 const tones = { healthy: "ok", unhealthy: "bad", unavailable: "warn" } satisfies Record<MonitorRecord["status"], string>;
 const exampleManifest = JSON.stringify({
   checks: [
-    { name: "API", kind: "http", url: "http://localhost:3000/health" },
+    { name: "API", kind: "http", url: "http://127.0.0.1:3000/health" },
     { name: "Worker", kind: "process", executable: "worker.exe" },
   ],
 }, null, 2);
@@ -79,11 +79,74 @@ function SetupCard() {
           {copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy example"}
         </button>
       </div>
-      <p className="monitor-config">Edit <code>.devpulse/monitors.json</code> in the project folder.</p>
+      <p className="monitor-config">Add other checks in <code>.devpulse/monitors.json</code> in the project folder.</p>
       <pre className="monitor-example" tabIndex={0} aria-label="Example monitors.json"><code>{exampleManifest}</code></pre>
       <ul className="monitor-rules">
         {setupRules.map((rule) => <li key={rule}>{rule}</li>)}
       </ul>
+    </section>
+  );
+}
+
+function LocalHealthCheck({ project }: { project: Project }) {
+  const id = useId();
+  const client = useQueryClient();
+  const queryKey = ["local-health", project.id, project.root_path] as const;
+  const config = useQuery({
+    queryKey,
+    queryFn: () => desktop.getLocalHealth(project.id),
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const [draft, setDraft] = useState<{ url: string; expectedUrl: string | null }>();
+  const save = useMutation({
+    mutationFn: ({ url, expectedUrl }: { url: string; expectedUrl: string | null }) =>
+      desktop.setLocalHealth(project.id, url, expectedUrl),
+    onMutate: () => client.cancelQueries({ queryKey, exact: true }),
+    onSuccess: (_, { url }) => {
+      client.setQueryData(queryKey, url);
+      setDraft(undefined);
+    },
+  });
+  const reload = () => {
+    setDraft(undefined);
+    save.reset();
+    void config.refetch();
+  };
+  const url = draft?.url ?? config.data ?? "";
+  return (
+    <section className="panel" aria-labelledby={`${id}-heading`}>
+      <div className="panel-heading">
+        <h2 id={`${id}-heading`}>Local health check</h2>
+      </div>
+      <form className="monitor-health-form" onSubmit={(event) => {
+        event.preventDefault();
+        if (draft?.url.trim()) save.mutate({ ...draft, url: draft.url.trim() });
+      }}>
+        <p id={`${id}-hint`}>Enter a plain HTTP loopback URL for your running app. Saving writes this check to <code>.devpulse/monitors.json</code>.</p>
+        {config.isFetching && !config.isSuccess ? <p role="status">Loading health check…</p> : null}
+        <ErrorNotice error={config.error ?? save.error} />
+        {config.isError || save.isError ? (
+          <button className="button secondary" type="button" onClick={reload}>Reload configuration</button>
+        ) : null}
+        {config.isSuccess ? (
+          <>
+            <label htmlFor={id}>Local health URL</label>
+            <input id={id} type="url" required maxLength={2048} autoComplete="off"
+              aria-describedby={`${id}-hint`} placeholder="http://127.0.0.1:3000/health"
+              value={url} disabled={save.isPending}
+              onChange={(event) => {
+                if (save.isSuccess) save.reset();
+                setDraft({ url: event.target.value, expectedUrl: draft ? draft.expectedUrl : config.data });
+              }} />
+            <button className="button secondary" type="submit"
+              disabled={save.isPending || !draft?.url.trim() || draft.url.trim() === draft.expectedUrl}>
+              {save.isPending ? "Saving…" : "Save health check"}
+            </button>
+            {save.isSuccess ? <p role="status">Local health check saved.</p> : null}
+          </>
+        ) : null}
+      </form>
     </section>
   );
 }
@@ -211,6 +274,7 @@ export function MonitorHistory({ project }: { project: Project }) {
             { label: "Failing", value: latest.filter((record) => record.status === "unhealthy").length, tone: "bad" },
             { label: "No result", value: latest.filter((record) => record.status === "unavailable").length, tone: "warn" },
           ]} />
+          {project.trusted ? <LocalHealthCheck key={JSON.stringify([project.id, project.root_path])} project={project} /> : null}
           <SetupCard />
         </div>
       </div>

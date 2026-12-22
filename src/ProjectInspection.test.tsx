@@ -20,6 +20,7 @@ vi.mock("./desktop", () => ({
     getGitChanges: vi.fn(),
     listOpenPullRequests: vi.fn(),
     listTerraformRuns: vi.fn(),
+    listTerraformModules: vi.fn(async () => ({ directories: [""], incomplete: false })),
     getTerraformTopology: vi.fn(),
   },
 }));

@@ -15,7 +15,7 @@ use devpulse_core::{
 };
 use futures_util::future::join_all;
 use reqwest::{Client, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::{task::spawn_blocking, time::timeout};
 use zeroize::Zeroizing;
 
@@ -30,13 +30,15 @@ const INVALID_CONFIG: CoreError = CoreError::InvalidMonitorConfig;
 
 pub struct LocalMonitorProbe;
 
-#[derive(Deserialize)]
+const HEALTH_CHECK_NAME: &str = "Local app health";
+
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     checks: Vec<Check>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Check {
     Http { name: String, url: String },
@@ -46,6 +48,47 @@ enum Check {
 enum Target {
     Http(Url),
     Process(String),
+}
+
+impl LocalMonitorProbe {
+    pub fn local_health_url(root: &Path) -> Result<Option<String>, CoreError> {
+        let bytes = read_manifest(root)?;
+        let manifest = parse_manifest(bytes.as_deref().map(Vec::as_slice))?;
+        Ok(manifest.local_health_url()?.map(str::to_owned))
+    }
+
+    pub fn save_local_health_url(
+        root: &Path,
+        url: &str,
+        expected_url: Option<&str>,
+    ) -> Result<(), CoreError> {
+        loopback_url(url)?;
+        let previous = read_manifest(root)?;
+        let mut manifest = parse_manifest(previous.as_deref().map(Vec::as_slice))?;
+        if manifest.local_health_url()? != expected_url {
+            return Err(INVALID_CONFIG);
+        }
+        if let Some(Check::Http { url: saved, .. }) = manifest
+            .checks
+            .iter_mut()
+            .find(|check| check.name() == HEALTH_CHECK_NAME)
+        {
+            *saved = url.to_owned();
+        } else {
+            manifest.checks.push(Check::Http {
+                name: HEALTH_CHECK_NAME.to_owned(),
+                url: url.to_owned(),
+            });
+        }
+        manifest.validate()?;
+        let mut bytes =
+            Zeroizing::new(serde_json::to_vec_pretty(&manifest).map_err(|_| INVALID_CONFIG)?);
+        bytes.push(b'\n');
+        if bytes.len() as u64 > MANIFEST_LIMIT {
+            return Err(INVALID_CONFIG);
+        }
+        platform::write_manifest(root, &bytes, previous.as_deref().map(Vec::as_slice))
+    }
 }
 
 #[async_trait]
@@ -124,32 +167,65 @@ impl MonitorProbe for LocalMonitorProbe {
 }
 
 fn targets(root: &Path) -> Result<Vec<(String, Target)>, CoreError> {
-    let Some(bytes) = read_manifest(root)? else {
-        return Ok(Vec::new());
-    };
-    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| INVALID_CONFIG)?;
-    if manifest.checks.len() > MONITOR_BATCH_LIMIT {
-        return Err(INVALID_CONFIG);
-    }
-    let checks: Vec<_> = manifest
+    let bytes = read_manifest(root)?;
+    parse_manifest(bytes.as_deref().map(Vec::as_slice))?
         .checks
         .into_iter()
         .map(|check| match check {
             Check::Http { name, url } => Ok((name, Target::Http(loopback_url(&url)?))),
-            Check::Process { name, executable } if valid_executable(&executable) => {
+            Check::Process { name, executable } => {
                 Ok((name, Target::Process(executable.to_ascii_lowercase())))
             }
-            Check::Process { .. } => Err(INVALID_CONFIG),
         })
-        .collect::<Result<_, _>>()?;
-    let mut names = HashSet::new();
-    if checks
-        .iter()
-        .any(|(name, _)| !MonitorRecord::valid_name(name) || !names.insert(name))
-    {
-        return Err(INVALID_CONFIG);
+        .collect()
+}
+
+fn parse_manifest(bytes: Option<&[u8]>) -> Result<Manifest, CoreError> {
+    let Some(bytes) = bytes else {
+        return Ok(Manifest::default());
+    };
+    let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| INVALID_CONFIG)?;
+    manifest.validate()?;
+    Ok(manifest)
+}
+
+impl Check {
+    fn name(&self) -> &str {
+        match self {
+            Self::Http { name, .. } | Self::Process { name, .. } => name,
+        }
     }
-    Ok(checks)
+}
+
+impl Manifest {
+    fn validate(&self) -> Result<(), CoreError> {
+        let mut names = HashSet::new();
+        if self.checks.len() > MONITOR_BATCH_LIMIT
+            || self.checks.iter().any(|check| {
+                !MonitorRecord::valid_name(check.name())
+                    || !names.insert(check.name())
+                    || match check {
+                        Check::Http { url, .. } => loopback_url(url).is_err(),
+                        Check::Process { executable, .. } => !valid_executable(executable),
+                    }
+            })
+        {
+            return Err(INVALID_CONFIG);
+        }
+        Ok(())
+    }
+
+    fn local_health_url(&self) -> Result<Option<&str>, CoreError> {
+        match self
+            .checks
+            .iter()
+            .find(|check| check.name() == HEALTH_CHECK_NAME)
+        {
+            Some(Check::Http { url, .. }) => Ok(Some(url)),
+            Some(Check::Process { .. }) => Err(INVALID_CONFIG),
+            None => Ok(None),
+        }
+    }
 }
 
 fn read_manifest(root: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, CoreError> {

@@ -190,7 +190,8 @@ export function App() {
               </>
             ) : view === "terraform" ? (
               <TerraformHistory project={selected} key={selected.id}>
-                <TerraformTopology key={selected.root_path} project={selected} loadTopology={desktop.getTerraformTopology} />
+                <TerraformTopology key={selected.root_path} project={selected}
+                  discoverModules={desktop.listTerraformModules} loadTopology={desktop.getTerraformTopology} />
               </TerraformHistory>
             ) : <ProjectOverview project={selected} key={selected.id}
               onChangeFolder={() => relocation.mutate(selected)}

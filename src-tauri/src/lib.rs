@@ -8,6 +8,7 @@ pub mod agent_status;
 mod codex_connection;
 mod commands;
 mod git_history;
+mod local_health;
 mod project_notes;
 mod pull_requests;
 mod runtime;
@@ -57,8 +58,11 @@ fn api() -> Builder<Wry> {
             startup::set_startup_enabled,
             list_monitor_history,
             check_monitors,
+            local_health::get_local_health,
+            local_health::set_local_health,
             list_terraform_runs,
             preview_terraform,
+            terraform_topology::list_terraform_modules,
             terraform_topology::get_terraform_topology,
             get_terraform_check,
             codex_connection::get_codex_connection,

@@ -78,7 +78,9 @@ Refreshes fetch recent history, not a complete archive. For CloudFormation, Devp
 
 ## Local monitoring
 
-To opt in, add `.devpulse/monitors.json` to a trusted project:
+In a trusted project, open **Monitoring**, enter the URL of your running app's local health endpoint, and choose **Save health check**. Devpulse creates or updates `.devpulse/monitors.json` without changing other checks. Edit the URL in Monitoring whenever it changes. This checks the local app only; it does not use Terraform configuration or a deployed endpoint.
+
+To configure additional HTTP or process checks, edit `.devpulse/monitors.json` directly:
 
 ```json
 {
@@ -97,7 +99,7 @@ SQLite keeps the latest 500 observations per project: check name, type, status, 
 
 ## Terraform configuration and preview
 
-Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Start at the project root or enter a project-relative module directory. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
+Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Devpulse automatically finds module directories in the trusted project. If it finds more than one, choose a directory to view its graph. The discovery scan skips linked directories and generated folders such as `.terraform` and `node_modules`. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
 
 For trusted projects, **Overview** shows the latest Terraform root check. Devpulse checks when the project becomes trusted and then about every five minutes while the app runs, including in the tray. The check reads root configuration only; it does not scan nested modules, run Terraform, or detect infrastructure drift.
 

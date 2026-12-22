@@ -16,15 +16,6 @@
   padding-block: .6rem;
 }
 
-.terraform-topology-form {
-  display: flex;
-  flex: 1 1 24rem;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .6rem;
-  min-inline-size: 0;
-}
-
 .terraform-topology-field {
   display: flex;
   flex: 1 1 14rem;
@@ -43,13 +34,12 @@
   font-size: .78rem;
   white-space: nowrap;
 }
-.terraform-topology-hint { margin: 0; padding: .35rem 1.1rem; color: var(--muted); font-size: .8rem; border-block-start: 1px solid var(--line); }
 .terraform-topology-empty { display: grid; justify-items: center; gap: .35rem; padding: 1.6rem 1rem; text-align: center; }
 .terraform-topology-empty p { margin: 0; }
 .terraform-ghosts { display: flex; gap: .6rem; margin-block-end: .4rem; }
 .terraform-ghosts i { inline-size: 4.4rem; block-size: 2.1rem; border: 1px dashed var(--control-line); border-radius: .5rem; }
 
-.terraform-topology-field input {
+.terraform-topology-field select {
   inline-size: 100%;
   min-block-size: 2.2rem;
   padding: .35rem .6rem;
@@ -60,7 +50,6 @@
   font: inherit;
 }
 
-.terraform-topology-field input::placeholder,
 .terraform-topology-field p,
 .terraform-topology-note,
 .terraform-topology-list span,

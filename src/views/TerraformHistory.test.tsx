@@ -16,6 +16,7 @@ vi.mock("../desktop", () => ({
     getTerraformCheck: async () => null,
     onTerraformCheckChanged: async () => () => undefined,
     listTerraformRuns: vi.fn(),
+    listTerraformModules: vi.fn(async () => ({ directories: [""], incomplete: false })),
     getTerraformTopology: vi.fn(),
     previewTerraform: vi.fn(),
   },

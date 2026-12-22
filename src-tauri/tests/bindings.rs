@@ -17,7 +17,11 @@ fn rust_command_contract_generates_current_typescript_bindings() {
     for entry in ["listMonitorHistory:", "checkMonitors:", "monitorsChecked:"] {
         assert!(generated.contains(entry), "missing monitoring IPC: {entry}");
     }
-    for entry in ["listTerraformRuns:", "previewTerraform:"] {
+    for entry in [
+        "listTerraformRuns:",
+        "previewTerraform:",
+        "listTerraformModules:",
+    ] {
         assert!(generated.contains(entry), "missing Terraform IPC: {entry}");
     }
     for entry in [
