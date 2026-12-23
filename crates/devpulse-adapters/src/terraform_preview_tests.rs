@@ -178,14 +178,44 @@ fn native_capture_preserves_exit_status_discards_stderr_and_caps_stdout() {
 
 #[cfg(windows)]
 #[test]
-fn native_timeout_terminates_descendants() {
+fn native_deadline_stops_a_running_process() {
     use std::{
-        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::atomic::AtomicBool,
         time::{Duration, Instant},
     };
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let args = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Start-Sleep -Seconds 60",
+    ];
+    let started = Instant::now();
+    let run = windows::capture(
+        &native_fixture(),
+        &root,
+        &args,
+        started + Duration::from_secs(1),
+        &AtomicBool::new(false),
+        4096,
+    );
+    assert_eq!(run.err(), Some(TerraformOutcome::TimedOut));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[cfg(windows)]
+#[test]
+fn native_stop_terminates_descendants() {
+    use std::{
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+        time::{Duration, Instant},
+    };
     use windows_sys::Win32::{
-        Foundation::WAIT_OBJECT_0,
+        Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
     };
 
@@ -196,30 +226,38 @@ fn native_timeout_terminates_descendants() {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath fixture-pid -Value $child.Id -Encoding ascii; Wait-Process -Id $child.Id",
+        "$child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 120' -WindowStyle Hidden -PassThru; Set-Content -LiteralPath fixture-pid -Value $child.Id -Encoding ascii; Wait-Process -Id $child.Id",
     ];
-    let started = Instant::now();
-    let run = windows::capture(
-        &app,
-        &root,
-        &args,
-        started + Duration::from_secs(5),
-        &AtomicBool::new(false),
-        4096,
-    );
+    let cancelled = AtomicBool::new(false);
+    let (run, child) = thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            // Only bounds a broken fixture: the test stops the run once the child is alive.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            windows::capture(&app, &root, &args, deadline, &cancelled, 4096)
+        });
+        // PowerShell can take several seconds to start on a cold CI runner.
+        let mut child = None;
+        while child.is_none() && !worker.is_finished() {
+            thread::sleep(Duration::from_millis(20));
+            // The file can exist before its content does, so only a full line counts.
+            child = std::fs::read_to_string(root.join("fixture-pid"))
+                .ok()
+                .filter(|text| text.ends_with('\n'))
+                .and_then(|text| text.trim().parse().ok())
+                .map(|pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) })
+                .filter(|handle| !handle.is_null())
+                .map(|handle| unsafe { OwnedHandle::from_raw_handle(handle) })
+                .filter(|handle| {
+                    WAIT_TIMEOUT == unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) }
+                });
+        }
+        cancelled.store(true, Ordering::Release);
+        (worker.join().unwrap(), child)
+    });
+    let child = child.expect("the fixture never started its child process");
     assert_eq!(run.err(), Some(TerraformOutcome::TimedOut));
-    assert!(started.elapsed() < Duration::from_secs(10));
-    let pid = std::fs::read_to_string(root.join("fixture-pid"))
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
-    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if !handle.is_null() {
-        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-        assert_eq!(
-            unsafe { WaitForSingleObject(handle.as_raw_handle(), 2_000) },
-            WAIT_OBJECT_0
-        );
-    }
+    assert_eq!(
+        unsafe { WaitForSingleObject(child.as_raw_handle(), 2_000) },
+        WAIT_OBJECT_0
+    );
 }
