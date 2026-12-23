@@ -164,9 +164,10 @@ async fn project_context<'a>(
 }
 
 fn read_manifest(root: &Path) -> Result<ActivityManifest> {
+    // A missing folder is a failed read, not a project without a manifest.
     let root = root
         .canonicalize()
-        .map_err(|_| ProviderError::NotConfigured)?;
+        .map_err(|_| ProviderError::InvalidResponse)?;
     let directory = root.join(".devpulse");
     let metadata = fs::symlink_metadata(&directory).map_err(manifest_error)?;
     if !metadata.is_dir()
@@ -222,7 +223,7 @@ impl ActiveRunFeed for GitHub<'_> {
 impl GitHub<'_> {
     async fn get<T: DeserializeOwned>(&mut self, endpoint: &str) -> Result<T> {
         if !(self.can_read)() {
-            return Err(ProviderError::NotConfigured);
+            return Err(ProviderError::RequestFailed);
         }
         self.calls_left = self
             .calls_left

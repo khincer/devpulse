@@ -77,6 +77,13 @@ function launch(staleTime?: number) {
   );
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+const openProjectSettings = async (user: User) => {
+  await user.click(await screen.findByRole("button", { name: "Project settings" }));
+  return screen.findByRole("heading", { name: "Project settings", level: 1 });
+};
+const backToOverview = (user: User) => user.click(screen.getByRole("button", { name: "Back to Overview" }));
+
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(desktop.listProjects).mockResolvedValue([]);
@@ -145,7 +152,7 @@ describe("Settings", () => {
   });
 });
 
-describe("Agent sharing in Overview", () => {
+describe("Agent sharing in project settings", () => {
   const trusted = { ...project, trusted: true };
   const sharing = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Share status with agents" });
   const ready = () => waitFor(() => expect(sharing().disabled).toBe(false), { timeout: 3_000 });
@@ -159,6 +166,7 @@ describe("Agent sharing in Overview", () => {
     launch();
 
     const user = userEvent.setup();
+    await openProjectSettings(user);
     await ready();
     expect(sharing().checked).toBe(false);
     expect(desktop.setProjectAgentSharing).not.toHaveBeenCalled();
@@ -177,6 +185,7 @@ describe("Agent sharing in Overview", () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([project]);
     launch();
 
+    await openProjectSettings(userEvent.setup());
     const control = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Share status with agents" });
     expect(control.disabled).toBe(true);
     expect(control.checked).toBe(false);
@@ -189,9 +198,11 @@ describe("Agent sharing in Overview", () => {
     vi.mocked(desktop.setProjectAgentSharing).mockRejectedValue(new Error("Unable to update sharing."));
     launch();
 
+    const user = userEvent.setup();
+    await openProjectSettings(user);
     await ready();
     expect(sharing().checked).toBe(previous);
-    await userEvent.setup().click(sharing());
+    await user.click(sharing());
     expect((await screen.findByRole("alert")).textContent).toContain("Unable to update sharing.");
     expect(sharing().checked).toBe(previous);
     expect(sharing().disabled).toBe(false);
@@ -204,6 +215,7 @@ describe("Agent sharing in Overview", () => {
     launch(Infinity);
 
     const user = userEvent.setup();
+    await openProjectSettings(user);
     await waitFor(() => expect(sharing().checked).toBe(true));
     await user.click(screen.getByRole("button", { name: "Revoke trust" }));
     await screen.findByRole("button", { name: "Trust folder" });
@@ -224,6 +236,7 @@ describe("Agent sharing in Overview", () => {
     launch(Infinity);
 
     const user = userEvent.setup();
+    await openProjectSettings(user);
     await waitFor(() => expect(sharing().checked).toBe(true));
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
@@ -310,9 +323,13 @@ describe("Terraform check in Overview", () => {
     launch();
 
     const user = userEvent.setup();
-    const panel = within(await section());
+    let panel = within(await section());
     expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+    await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Revoke trust" }));
+    await screen.findByRole("button", { name: "Trust folder" });
+    await backToOverview(user);
+    panel = within(await section());
     expect(await panel.findByText("Trust this folder to enable background checks.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Trust folder" }));
     expect(await panel.findByText("Waiting for the first check.")).toBeTruthy();
@@ -333,12 +350,15 @@ describe("Terraform check in Overview", () => {
     launch();
 
     const user = userEvent.setup();
-    const panel = within(await section());
+    let panel = within(await section());
     expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+    await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(project.root_path)).toBeTruthy();
+    await backToOverview(user);
+    panel = within(await section());
     await user.click(screen.getByRole("button", { name: "Trust folder" }));
     expect(await panel.findByText("Waiting for the first check.")).toBeTruthy();
     expect(panel.queryByText("Configuration warnings")).toBeNull();
@@ -386,7 +406,9 @@ describe("project workbench", () => {
     vi.mocked(desktop.relocateProject).mockResolvedValue(null);
     launch();
 
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Change folder" }));
+    const user = userEvent.setup();
+    await openProjectSettings(user);
+    await user.click(screen.getByRole("button", { name: "Change folder" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Change folder" }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.getByText(trusted.root_path)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Revoke trust" })).toBeTruthy();
@@ -405,8 +427,11 @@ describe("project workbench", () => {
     launch();
 
     expect(await screen.findByRole("button", { name: /Deploying.*Staging/i })).toBeTruthy();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Change folder" }));
+    const user = userEvent.setup();
+    await openProjectSettings(user);
+    await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
+    await backToOverview(user);
     expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Deploying.*Staging/i })).toBeNull();
     expect(screen.getByText("origin/main")).toBeTruthy();
@@ -479,8 +504,10 @@ describe("project workbench", () => {
     await user.click(await screen.findByRole("button", { name: "Capture snapshot" }));
     expect(desktop.captureSnapshot).toHaveBeenCalledWith(project.id);
     expect(await screen.findByText("origin/main")).toBeTruthy();
+    await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Revoke trust" }));
     await screen.findByRole("button", { name: "Trust folder" });
+    await backToOverview(user);
     expect(screen.queryByRole("button", { name: "Capture snapshot" })).toBeNull();
     expect(screen.getByText("origin/main")).toBeTruthy();
   });
@@ -507,15 +534,15 @@ describe("project workbench", () => {
     const user = userEvent.setup();
     const report = await screen.findByRole("region", { name: "Git snapshot" });
     const track = await within(report).findByRole("group", { name: "Snapshot history, oldest to newest" });
-    expect(within(report).queryByText("Not the latest")).toBeNull();
+    expect(within(report).queryByText("Historical snapshot")).toBeNull();
     const bars = within(track).getAllByRole("button");
     expect(bars).toHaveLength(2);
     await user.click(bars[0]);
-    expect(within(report).getByText("Not the latest")).toBeTruthy();
+    expect(within(report).getByText("Historical snapshot")).toBeTruthy();
     expect(bars[0].getAttribute("aria-pressed")).toBe("true");
     expect((within(report).getByRole("combobox", { name: "Snapshot history" }) as HTMLSelectElement).value).toBe(older.id);
     await user.click(bars[1]);
-    expect(within(report).queryByText("Not the latest")).toBeNull();
+    expect(within(report).queryByText("Historical snapshot")).toBeNull();
   });
 
   it("shows only masked environment key metadata and separates toolchain state", async () => {
@@ -570,5 +597,120 @@ describe("project workbench", () => {
     expect(screen.getAllByText("Unavailable")).toHaveLength(2);
     await userEvent.setup().click(screen.getByRole("button", { name: "Compare with previous" }));
     expect(await screen.findByText("Ahead and behind counts cannot be compared.")).toBeTruthy();
+  });
+});
+
+describe("Overview hierarchy", () => {
+  const trusted = { ...project, trusted: true };
+  const picked = () => document.querySelector(".snapshot-details-picked");
+  const status = () => screen.findByRole("list", { name: "Latest Git status" });
+
+  beforeEach(() => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
+  });
+
+  it("keeps the header on the latest snapshot while an older one is viewed", async () => {
+    launch();
+    const header = await status();
+    expect(header.textContent).toContain("main");
+    for (const text of ["1 staged", "2 unstaged", "3 untracked", "0 conflicts"]) {
+      expect(within(header).getByText(text)).toBeTruthy();
+    }
+    expect(header.querySelector("time")?.dateTime).toBe(latest.captured_at);
+
+    const track = screen.getByRole("group", { name: "Snapshot history, oldest to newest" });
+    await userEvent.setup().click(within(track).getAllByRole("button")[0]);
+    const details = screen.getByRole("group", { name: "Historical snapshot details" });
+    expect(within(details).getByText("dev")).toBeTruthy();
+    expect(within(details).getByText(/not your current working tree/)).toBeTruthy();
+    expect(header.textContent).toContain("main");
+    expect(header.textContent).not.toContain("dev");
+  });
+
+  it("omits staged files when there are none and flags conflicts", async () => {
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([{ ...latest, git: { ...git, staged: 0, conflicted: 2 } }]);
+    launch();
+    const header = await status();
+    expect(header.textContent).not.toMatch(/\d staged/);
+    expect(within(header).getByText("2 conflicts").className).toBe("warning-text");
+  });
+
+  it("fades the details for a clicked bar, not for the picker or a refresh", async () => {
+    launch();
+    const user = userEvent.setup();
+    const track = await screen.findByRole("group", { name: "Snapshot history, oldest to newest" });
+    expect(picked()).toBeNull();
+    const select = screen.getByRole("combobox", { name: "Snapshot history" });
+    await user.selectOptions(select, older.id);
+    expect(picked()).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Snapshot history" })).toBe(select);
+
+    await user.click(within(track).getAllByRole("button")[1]);
+    expect(picked()).toBeTruthy();
+    const newest = { ...latest, id: "newest", captured_at: "2026-11-26T10:00:00Z", git: { ...git, branch: "next" } };
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([newest, latest, older]);
+    const notify = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
+    await act(async () => notify(project.id));
+    await waitFor(() => expect(
+      within(screen.getByRole("group", { name: "Latest snapshot details" })).getByText("next")).toBeTruthy());
+    expect(picked()).toBeNull();
+  });
+
+  it("opens the new-task form from an empty plan, but not on a later visit", async () => {
+    launch();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a task" }));
+    const title = await screen.findByRole("textbox", { name: "Task title" });
+    expect(document.activeElement).toBe(title);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add task" }));
+
+    await user.click(screen.getByRole("button", { name: "Overview" }));
+    await user.click(screen.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByRole("button", { name: "Add task" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Task title" })).toBeNull();
+  });
+
+  it("shows access as short statuses and keeps the controls in project settings", async () => {
+    vi.mocked(desktop.getProjectAgentSharing).mockResolvedValue(true);
+    launch();
+    const user = userEvent.setup();
+    const access = await screen.findByRole("region", { name: "Project access" });
+    expect(within(access).getByText("Trusted")).toBeTruthy();
+    expect(await within(access).findByText("Agent sharing on")).toBeTruthy();
+    for (const name of ["Change folder", "Revoke trust", "Remove project"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+
+    await user.click(within(access).getByRole("button", { name: "Manage access" }));
+    const heading = await screen.findByRole("heading", { name: "Project settings", level: 1 });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByRole("button", { name: "Overview" }).getAttribute("aria-current")).toBe("true");
+    expect(within(screen.getByRole("region", { name: "Remove from Devpulse" }))
+      .getByRole("button", { name: "Remove project" })).toBeTruthy();
+    await backToOverview(user);
+    expect(await status()).toBeTruthy();
+    expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("returns to Overview when another project is picked from project settings", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([trusted, { ...trusted, id: "other", name: "other-project" }]);
+    launch();
+    const user = userEvent.setup();
+    await openProjectSettings(user);
+    await user.click(screen.getByRole("button", { name: "other-project" }));
+    expect(await screen.findByRole("heading", { name: "other-project", level: 1 })).toBeTruthy();
+  });
+
+  it("copies the full path and says so when the clipboard refuses", async () => {
+    launch();
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce().mockRejectedValueOnce(new Error("denied"));
+    await user.click(await screen.findByRole("button", { name: "Copy path" }));
+    expect(write).toHaveBeenCalledWith(project.root_path);
+    expect(await screen.findByText("Copied")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Copy path" }));
+    expect(await screen.findByText(/Couldn't copy/)).toBeTruthy();
   });
 });

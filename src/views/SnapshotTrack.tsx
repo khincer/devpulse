@@ -4,7 +4,7 @@ import type { GitStatusReport, ProjectSnapshot } from "../desktop";
 
 const SLOTS = 36;
 const MIN_HEIGHT = 6;
-const MAX_HEIGHT = 52;
+const MAX_HEIGHT = 40;
 const EDGE = 3;
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });

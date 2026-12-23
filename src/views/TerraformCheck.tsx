@@ -51,7 +51,7 @@ function TrustedCheck({ projectId, rootPath }: { projectId: string; rootPath: st
   });
   const result = check.data;
   return (
-    <p className="section-note" role="status">
+    <p role="status">
       {check.isError ? "Check unavailable" : result ? (
         <>
           <strong>{checkLabels[result.status]}</strong>
@@ -68,9 +68,11 @@ export function TerraformCheck({ project }: { project: Project }) {
   return (
     <section className="panel" aria-labelledby={headingId}>
       <div className="panel-heading"><h2 id={headingId}>Terraform check</h2></div>
-      {project.trusted
-        ? <TrustedCheck key={project.root_path} projectId={project.id} rootPath={project.root_path} />
-        : <p className="section-note">Trust this folder to enable background checks.</p>}
+      <div className="panel-body">
+        {project.trusted
+          ? <TrustedCheck key={project.root_path} projectId={project.id} rootPath={project.root_path} />
+          : <p>Trust this folder to enable background checks.</p>}
+      </div>
     </section>
   );
 }

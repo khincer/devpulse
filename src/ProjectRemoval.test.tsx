@@ -25,9 +25,10 @@ vi.mock("./desktop", () => ({
 const gone = { id: "gone", name: "gone-repo", root_path: "C:\\missing", trusted: false };
 const kept = { id: "kept", name: "kept-repo", root_path: "C:\\kept", trusted: false };
 
-function launch() {
+async function launch() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Project settings" }));
   return client;
 }
 const remove = () => screen.findByRole("button", { name: "Remove project" });
@@ -43,8 +44,8 @@ it("removes the project, its cached data and its sidebar entry", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([kept]);
     return true;
   });
-  const client = launch();
-  await screen.findByRole("heading", { name: "gone-repo" });
+  const client = await launch();
+  expect(screen.getByText("C:\\missing")).toBeTruthy();
   await userEvent.click(await remove());
 
   expect(await screen.findByRole("heading", { name: "kept-repo" })).toBeTruthy();
@@ -57,18 +58,18 @@ it("removes the project, its cached data and its sidebar entry", async () => {
 
 it("keeps the project when the confirmation is cancelled", async () => {
   vi.mocked(desktop.removeProject).mockResolvedValue(false);
-  launch();
+  await launch();
   await userEvent.click(await remove());
 
   await waitFor(async () => expect((await remove() as HTMLButtonElement).disabled).toBe(false));
-  expect(screen.getByRole("heading", { name: "gone-repo" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "gone-repo" }).getAttribute("aria-current")).toBe("true");
 });
 
 it("explains why removal failed and keeps the project", async () => {
   vi.mocked(desktop.removeProject).mockRejectedValue(new Error("Stop this project's active sessions first."));
-  launch();
+  await launch();
   await userEvent.click(await remove());
 
   expect(await screen.findByText("Stop this project's active sessions first.")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "gone-repo" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "gone-repo" }).getAttribute("aria-current")).toBe("true");
 });

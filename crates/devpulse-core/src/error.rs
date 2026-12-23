@@ -33,6 +33,8 @@ pub enum CoreError {
     InvalidMonitorConfig,
     #[error("GitHub Actions activity is unavailable.")]
     ActivityUnavailable,
+    #[error("GitHub Actions activity is not configured for this project.")]
+    ActivityNotConfigured,
     #[error("A Terraform preview is already in progress.")]
     TerraformBusy,
     #[error("The local project database operation failed.")]

@@ -8,6 +8,14 @@ export const agentSharingKey = (projectId: string, rootPath: string) =>
 export const agentSharingMutationKey = (projectId: string) =>
   ["set-project-agent-sharing", projectId] as const;
 
+export function useAgentSharing(project: Project) {
+  return useQuery({
+    queryKey: agentSharingKey(project.id, project.root_path),
+    queryFn: () => desktop.getProjectAgentSharing(project.id),
+    enabled: project.trusted,
+  });
+}
+
 export function ProjectAgentSharing({ project, disabled, saving }: {
   project: Project;
   disabled: boolean;
@@ -17,11 +25,7 @@ export function ProjectAgentSharing({ project, disabled, saving }: {
   const headingId = useId();
   const descriptionId = useId();
   const queryKey = agentSharingKey(project.id, project.root_path);
-  const sharing = useQuery({
-    queryKey,
-    queryFn: () => desktop.getProjectAgentSharing(project.id),
-    enabled: project.trusted,
-  });
+  const sharing = useAgentSharing(project);
   const update = useMutation({
     mutationKey: agentSharingMutationKey(project.id),
     mutationFn: (shared: boolean) => desktop.setProjectAgentSharing(project.id, shared),

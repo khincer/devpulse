@@ -11,8 +11,10 @@ import { GitHistory } from "./views/GitHistory";
 import { MonitorHistory } from "./views/MonitorHistory";
 import { OpenPullRequests } from "./views/OpenPullRequests";
 import { agentSharingKey } from "./views/ProjectAgentSharing";
-import { ProjectOverview, projectsKey, snapshotsKey } from "./views/ProjectOverview";
+import { ProjectOverview, snapshotsKey } from "./views/ProjectOverview";
 import { ProjectPlan, planKey } from "./views/ProjectPlan";
+import { ProjectSettings } from "./views/ProjectSettings";
+import { projectsKey } from "./views/projectAccess";
 import { ReminderInbox, inboxKey } from "./views/ReminderInbox";
 import { terraformCheckKey } from "./views/TerraformCheck";
 import { TerraformHistory } from "./views/TerraformHistory";
@@ -31,7 +33,8 @@ const views = [
   { id: "environment", title: "Environment", icon: "environment" },
 ] as const;
 // Settings is app-wide, so it is reached from the sidebar rather than the project tabs.
-type View = typeof views[number]["id"] | "settings" | "reminders" | "approvals";
+// Project settings belongs to Overview, so it keeps the tabs but has none of its own.
+type View = typeof views[number]["id"] | "project-settings" | "settings" | "reminders" | "approvals";
 
 export function App() {
   const client = useQueryClient();
@@ -39,6 +42,7 @@ export function App() {
   const [selectedId, setSelectedId] = useState("");
   const [selectedSessionId, setSelectedSessionId] = useState<string>();
   const [selectedTaskId, setSelectedTaskId] = useState<string>();
+  const [addingTask, setAddingTask] = useState(false);
   const [runSelection, setRunSelection] = useState<ActionsRunSelection>();
   const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
   const registration = useMutation({
@@ -99,6 +103,7 @@ export function App() {
       void client.invalidateQueries({ queryKey: projectsKey });
       void client.invalidateQueries({ queryKey: inboxKey });
       void client.invalidateQueries({ queryKey: ["session-approvals"] });
+      if (selected?.id === project.id) setView((current) => current === "project-settings" ? "overview" : current);
       document.getElementById("workspace")?.focus();
     },
   });
@@ -156,9 +161,15 @@ export function App() {
     setSelectedSessionId(sessionId);
     setView("sessions");
   }
+  function openPlan(newTask: boolean) {
+    setSelectedTaskId(undefined);
+    setAddingTask(newTask);
+    setView("plan");
+  }
   function openTask(projectId: string, taskId: string) {
     setSelectedId(projectId);
     setSelectedTaskId(taskId);
+    setAddingTask(false);
     setView("plan");
   }
 
@@ -193,7 +204,8 @@ export function App() {
                       setSelectedId(project.id);
                       setSelectedTaskId(undefined);
                       setSelectedSessionId(undefined);
-                      if (view === "settings" || view === "reminders" || view === "approvals") setView("overview");
+                      setAddingTask(false);
+                      if (view === "project-settings" || view === "settings" || view === "reminders" || view === "approvals") setView("overview");
                     }}
                     title={displayPath(project.root_path)}>
                     <Icon name="folder" size={17} />
@@ -227,11 +239,13 @@ export function App() {
             <nav className="view-tabs" aria-label="Workspace sections">
               {views.map((item) => (
                 <button type="button" className="view-tab"
-                  aria-current={view === item.id ? "page" : undefined}
+                  aria-current={view === item.id ? "page"
+                    : view === "project-settings" && item.id === "overview" ? "true" : undefined}
                   key={item.id} onClick={() => {
                     setRunSelection(undefined);
                     setSelectedTaskId(undefined);
                     setSelectedSessionId(undefined);
+                    setAddingTask(false);
                     setView(item.id);
                   }}>
                   <Icon name={item.icon} size={17} />{item.title}
@@ -254,7 +268,7 @@ export function App() {
             ) : selected ? view === "sessions" ? (
               <CodingSessions projectId={selected.id} sessionId={selectedSessionId} />
             ) : view === "plan" ? (
-              <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId}
+              <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId} startWithNewTask={addingTask}
                 onOpenSession={(sessionId) => openSession(selected.id, sessionId)} />
             ) : view === "environment" ? (
               <EnvironmentView project={selected} key={selected.id} />
@@ -281,14 +295,24 @@ export function App() {
                 <TerraformTopology key={selected.root_path} project={selected}
                   discoverModules={desktop.listTerraformModules} loadTopology={desktop.getTerraformTopology} />
               </TerraformHistory>
+            ) : view === "project-settings" ? (
+              <ProjectSettings project={selected} key={selected.id}
+                onBack={() => {
+                  setView("overview");
+                  document.getElementById("workspace")?.focus();
+                }}
+                onChangeFolder={() => relocation.mutate(selected)}
+                isChangingFolder={relocation.isPending}
+                folderChangeError={relocation.variables?.id === selected.id ? relocation.error : null}
+                onRemove={() => removal.mutate(selected)}
+                isRemoving={removal.isPending}
+                removeError={removal.variables?.id === selected.id ? removal.error : null} />
             ) : <ProjectOverview project={selected} key={selected.id}
-              onOpenPlan={() => { setSelectedTaskId(undefined); setView("plan"); }}
-              onChangeFolder={() => relocation.mutate(selected)}
+              onOpenPlan={() => openPlan(false)}
+              onAddTask={() => openPlan(true)}
+              onOpenSettings={() => setView("project-settings")}
               isChangingFolder={relocation.isPending}
-              folderChangeError={relocation.variables?.id === selected.id ? relocation.error : null}
-              onRemove={() => removal.mutate(selected)}
               isRemoving={removal.isPending}
-              removeError={removal.variables?.id === selected.id ? removal.error : null}
               onOpenRun={(selection) => {
                 setSelectedId(selection.projectId);
                 setRunSelection(selection);

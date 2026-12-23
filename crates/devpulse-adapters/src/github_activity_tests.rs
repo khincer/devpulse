@@ -10,7 +10,7 @@ async fn hidden_window_does_not_spend_an_authenticated_request() {
     };
     assert!(matches!(
         api.active_runs("queued").await,
-        Err(ProviderError::NotConfigured)
+        Err(ProviderError::RequestFailed)
     ));
     assert_eq!(api.calls_left, MAX_GETS);
 }
@@ -176,6 +176,15 @@ fn missing_manifest_is_not_an_empty_mapping() {
     assert!(matches!(
         read_manifest(root.path()),
         Err(ProviderError::NotConfigured)
+    ));
+}
+
+#[test]
+fn missing_project_folder_is_not_reported_as_unconfigured() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        read_manifest(&root.path().join("gone")),
+        Err(ProviderError::InvalidResponse)
     ));
 }
 

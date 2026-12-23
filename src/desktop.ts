@@ -50,6 +50,7 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   storage: "Devpulse could not access its local database.",
   invalid_monitor_config: "Devpulse could not read valid checks from .devpulse/monitors.json.",
   activity_unavailable: "GitHub Actions activity is unavailable.",
+  activity_not_configured: "GitHub Actions activity is not set up for this project.",
   project_note_too_long: "Project notes cannot exceed 2,000 characters.",
   startup_unavailable: "Windows startup is available only in the installed app.",
   startup_operation_failed: "Devpulse could not access Windows startup settings.",

@@ -12,18 +12,20 @@ const emptyMilestone: MilestoneInput = { title: "", target_date: null, state: "p
 type ProjectPlanProps = {
   projectId: string;
   selectedTaskId?: string;
+  /** Opens the new-task form on arrival. Later changes are ignored. */
+  startWithNewTask?: boolean;
   onOpenSession?: (sessionId: string) => void;
 };
 export function ProjectPlan(props: ProjectPlanProps) {
   return <PlanEditor key={props.projectId} {...props} />;
 }
-function PlanEditor({ projectId, selectedTaskId, onOpenSession }: ProjectPlanProps) {
+function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession }: ProjectPlanProps) {
   const client = useQueryClient();
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const focusedTask = useRef<string | undefined>(undefined);
   const query = useQuery({ queryKey: planKey(projectId), queryFn: () => desktop.getProjectPlan(projectId) });
   const [tab, setTab] = useState("tasks"), [filter, setFilter] = useState("all");
-  const [task, setTask] = useState<TaskInput | null>(null), [original, setOriginal] = useState<ProjectTask | null>(null);
+  const [task, setTask] = useState<TaskInput | null>(() => startWithNewTask ? { ...emptyTask } : null), [original, setOriginal] = useState<ProjectTask | null>(null);
   const [milestone, setMilestone] = useState<MilestoneInput | null>(null), [originalMilestone, setOriginalMilestone] = useState<ProjectMilestone | null>(null);
   const [local, setLocal] = useState(""), [choice, setChoice] = useState("");
   const [error, setError] = useState<Error | null>(null), [busy, setBusy] = useState(false);
@@ -86,7 +88,10 @@ function PlanEditor({ projectId, selectedTaskId, onOpenSession }: ProjectPlanPro
     }}>Reload plan and discard draft</button> : null}
     {query.data && (tab === "tasks" ? <>
       <div className="planning-toolbar">
-        <button className="button primary" disabled={busy} onClick={event => {
+        <button className="button primary" disabled={busy} ref={button => {
+          // The form can open without a click, so closing it still needs somewhere to return focus.
+          if (startWithNewTask && button) returnFocus.current ??= button;
+        }} onClick={event => {
           returnFocus.current = event.currentTarget;
           edit(null);
         }}>Add task</button>

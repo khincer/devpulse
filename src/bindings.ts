@@ -195,7 +195,7 @@ export type CodingSession_Serialize = {
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "storage";
 
 export type Decision = "once" | "reject";
 

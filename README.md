@@ -13,9 +13,9 @@ pnpm tauri dev
 
 From the window, choose **Add folder** to register a Git worktree. Registration does not run Git. Grant trust only to folders whose code and configuration you trust, then capture a snapshot. Revoke trust to stop later captures without removing history.
 
-If a project moves, use **Change folder** in Overview. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
+If a project moves, open **Project settings** from Overview and use **Change folder**. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
 
-To stop tracking a project, use **Remove project** in Overview. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Stop any active session first.
+To stop tracking a project, open **Project settings** from Overview and use **Remove project**. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Stop any active session first.
 
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
@@ -45,7 +45,7 @@ For a trusted project with a GitHub.com `origin`, the same view lists open PRs, 
 
 ## Live GitHub Actions activity
 
-In a trusted project with a GitHub.com `origin`, add `.devpulse/activity.json` to tell Devpulse which workflows represent pull-request CI and deployment. Devpulse reads GitHub Actions through the `gh` CLI's existing sign-in; it cannot start, retry, or cancel a run. Select an active Overview status to open that run in Deployments.
+In a trusted project with a GitHub.com `origin`, add `.devpulse/activity.json` to tell Devpulse which workflows represent pull-request CI and deployment. Devpulse reads GitHub Actions through the `gh` CLI's existing sign-in; it cannot start, retry, or cancel a run. Select an active Overview status to open that run in Deployments. Overview shows **Not configured** when the file or the GitHub.com `origin` is missing, and **Couldn't load** when a configured check fails.
 
 ```json
 {
@@ -138,7 +138,7 @@ codex mcp add devpulse -- "C:\path\to\devpulse-mcp.exe"
 codex mcp get devpulse
 ```
 
-In the project's **Overview**, turn on **Share status with agents**. Sharing is off by default and requires a trusted folder. The MCP can list shared projects and read their saved Git and monitor summaries and the latest in-memory Terraform check. Git and monitor observations are shared only if they were saved after the current opt-in; older history remains visible in Devpulse. Revoking trust or changing folders clears sharing. Tool calls do not run checks, expose project paths, or change project data. Turning sharing off blocks future reads, but does not retract responses an agent already received.
+In the project's **Overview**, open **Project settings** and turn on **Share status with agents**. Sharing is off by default and requires a trusted folder. The MCP can list shared projects and read their saved Git and monitor summaries and the latest in-memory Terraform check. Git and monitor observations are shared only if they were saved after the current opt-in; older history remains visible in Devpulse. Revoking trust or changing folders clears sharing. Tool calls do not run checks, expose project paths, or change project data. Turning sharing off blocks future reads, but does not retract responses an agent already received.
 
 Use a fresh local Codex task, or ask your Dot to delegate to one on your connected Windows PC. Keep Devpulse and the Windows ChatGPT app running. No tunnel or API key is needed. The MCP is not directly callable from the Dot chat. To remove the user-level registration, run `codex mcp remove devpulse`.
 
