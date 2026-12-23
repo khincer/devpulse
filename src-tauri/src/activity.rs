@@ -62,11 +62,41 @@ async fn finish<T>(
     if !visible_workspace(window) {
         return Err(CoreError::ActivityUnavailable);
     }
-    result.map_err(|_| CoreError::ActivityUnavailable)
+    result.map_err(activity_error)
+}
+
+/// Keeps "nothing to read yet" apart from a read that failed.
+fn activity_error(error: ProviderError) -> CoreError {
+    match error {
+        ProviderError::NotConfigured => CoreError::ActivityNotConfigured,
+        _ => CoreError::ActivityUnavailable,
+    }
 }
 
 fn visible_workspace(window: &WebviewWindow) -> bool {
     window.label() == "main"
         && window.is_visible().unwrap_or(false)
         && !window.is_minimized().unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_missing_configuration_is_reported_as_not_configured() {
+        assert_eq!(
+            activity_error(ProviderError::NotConfigured),
+            CoreError::ActivityNotConfigured
+        );
+        for error in [
+            ProviderError::CliNotFound,
+            ProviderError::AuthRequired,
+            ProviderError::RequestFailed,
+            ProviderError::InvalidResponse,
+            ProviderError::TimedOut,
+        ] {
+            assert_eq!(activity_error(error), CoreError::ActivityUnavailable);
+        }
+    }
 }

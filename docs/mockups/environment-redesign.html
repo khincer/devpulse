@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse — Environment tab redesign mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--text:#f2f2f2;--chrome:#0c0c0c;--workspace:#080808;--surface:#101010;--hi:#1a1a1a;--line:#2a2a2a;--ctl:#686868;--muted:#a3a3a3;--accent:#8fc4ff;--ink:#081321;--ok:#92d7a3;--warn:#ebbc7d;--bad:#f5a0a0;--r:10px;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--workspace);color:var(--text);font-size:14px;line-height:1.5}
+code,.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:.88em}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.switch{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#000;border-bottom:1px solid var(--line)}
+.switch span{color:var(--muted);font-size:12px;margin-right:4px}.switch .sep{margin-left:14px}
+.switch button{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--ctl);border-radius:8px;padding:6px 12px;cursor:pointer}
+.switch button[aria-pressed=true]{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:grid;grid-template-columns:208px 1fr;min-height:calc(100vh - 49px)}
+aside{background:var(--chrome);border-right:1px solid var(--line);padding:16px 12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px}
+.proj{display:block;padding:8px 10px;border-radius:8px;color:var(--muted)}.proj.on{background:var(--hi);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+main{min-width:0;padding:0 28px 48px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px}
+.tab{padding:14px 16px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.head h1{font-size:24px;letter-spacing:-.02em}.sub{color:var(--muted);font-size:12.5px}
+.btn{font:inherit;font-size:13px;font-weight:500;padding:6px 12px;min-height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{color:var(--text);border-color:var(--ctl)}.push{margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);white-space:nowrap;color:var(--muted)}
+.pill.warn{color:var(--warn);border-color:#5c4a2a}.pill.lock{color:var(--ok);border-color:#35563f}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:600}.card h3{font-size:13px;font-weight:600}
+.grid{display:grid;gap:18px;align-items:start}.main-rail{grid-template-columns:minmax(0,1fr) 340px}.stack{display:grid;gap:18px}
+.hidden{display:none!important}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}.tiles.c2{grid-template-columns:1fr 1fr;margin:0}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px}
+.tile dt{font-size:12px;color:var(--muted)}.tile dd{font-size:24px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.tile.warn dd{color:var(--warn)}.tile.z dd{color:#6b6b6b;font-weight:400}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line)}
+.search{position:relative;flex:1 1 220px;max-width:340px}.search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.search input{width:100%;font:inherit;font-size:13px;color:var(--text);background:var(--hi);border:1px solid var(--line);border-radius:8px;padding:5px 10px 5px 32px;min-height:32px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;border-right:1px solid var(--line);color:var(--muted)}.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--hi);color:var(--text)}
+.filehead{display:flex;align-items:center;gap:8px;padding:10px 18px;background:#0c0c0c;border-bottom:1px solid var(--line)}
+.filehead code{font-weight:600}.filehead .sub{margin-left:auto}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:0 18px;padding:6px 18px 12px}
+.key{display:flex;align-items:center;gap:10px;min-width:0;padding:7px 4px;border-bottom:1px solid var(--line)}
+.key code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.key .st{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+.key.set svg{color:var(--ok)}.key.empty svg{color:var(--warn)}.key.empty .st{color:var(--warn)}
+.ring{width:14px;height:14px;border-radius:50%;border:1.65px dashed currentColor;flex:none}
+details.g{border-top:1px solid var(--line)}details.g:first-of-type{border-top:0}
+details.g summary{display:flex;align-items:center;gap:10px;padding:10px 18px;cursor:pointer;list-style:none}details.g summary::-webkit-details-marker{display:none}
+details.g summary::before{content:"▸";color:var(--muted);font-size:11px;transition:transform .15s}details.g[open] summary::before{transform:rotate(90deg)}
+details.g summary b{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px}.g .cnt{margin-left:auto;display:flex;gap:6px}
+.frow{display:flex;align-items:center;gap:10px;padding:10px 18px;border-top:1px solid var(--line);cursor:pointer;background:none;border-left:0;border-right:0;border-bottom:0;color:var(--text);font:inherit;width:100%;text-align:left}
+.frow:first-child{border-top:0}.frow[aria-pressed=true]{background:var(--hi);box-shadow:inset 2px 0 0 var(--accent)}.frow .sub{margin-left:auto}
+.attn{display:flex;align-items:center;gap:10px;padding:8px 18px;border-top:1px solid var(--line)}.attn:first-of-type{border-top:0}.attn code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.privacy{display:flex;gap:10px;padding:12px 18px;color:var(--muted);font-size:12.5px;align-items:flex-start}.privacy svg{color:var(--ok);margin-top:2px}
+.nores{padding:28px 18px;text-align:center;color:var(--muted)}
+.note{margin:0 0 16px;padding:10px 14px;border:1px dashed var(--ctl);border-radius:var(--r);color:var(--muted);font-size:12.5px}
+@media (max-width:1100px){.main-rail{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Paths copied from the app's own icon set (src/ui.tsx), plus a search glyph that does not exist there yet. -->
+  <symbol id="i-environment" viewBox="0 0 24 24"><path d="m8 6-5 6 5 6m8-12 5 6-5 6m-3-14-2 16"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.5 7m1.5-13v6h-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+</svg>
+<div class="switch" role="toolbar" aria-label="Mockup controls">
+  <span>Environment redesign</span>
+  <button type="button" data-v="a" aria-pressed="true">A · Searchable key grid</button>
+  <button type="button" data-v="b" aria-pressed="false">B · Grouped keys + files rail</button>
+  <span class="sep">Files</span>
+  <button type="button" data-f="1" aria-pressed="true">1 file (yours)</button>
+  <button type="button" data-f="2" aria-pressed="false">2 files</button>
+</div>
+<div class="app">
+<aside><div class="eyebrow">Projects (6)</div><a class="proj">devpulse</a><a class="proj">dot-task</a><a class="proj on">sample-monorepo</a><a class="proj">incer-crea</a></aside>
+<main>
+<nav class="tabs"><span class="tab">Overview</span><span class="tab">Git</span><span class="tab">Deployments</span><span class="tab">Monitoring</span><span class="tab">Terraform</span><span class="tab on">Environment</span></nav>
+<div class="head"><h1>Environment</h1><span class="sub">sample-monorepo · configuration keys</span>
+  <span class="pill lock" title="Values are never displayed. Only keys and whether they are set are shown."><svg class="i"><use href="#i-lock"/></svg>Values never shown</span>
+  <button class="btn push" type="button"><svg class="i"><use href="#i-refresh"/></svg>Rescan keys</button></div>
+
+<section id="a">
+  <dl class="tiles" data-tiles></dl>
+  <div class="card">
+    <div class="toolbar">
+      <label class="search"><svg class="i"><use href="#i-search"/></svg><input type="search" placeholder="Search keys" aria-label="Search keys" data-q></label>
+      <span class="seg" role="group" aria-label="Filter by state" data-seg></span>
+    </div>
+    <div data-body="a"></div>
+  </div>
+</section>
+
+<section id="b" class="hidden">
+  <div class="note">Variant B groups keys by prefix (the part before the first underscore) so 60+ keys become a handful of scannable sections. The rail lists your files and surfaces empty keys.</div>
+  <div class="grid main-rail">
+    <div class="card">
+      <div class="toolbar">
+        <label class="search"><svg class="i"><use href="#i-search"/></svg><input type="search" placeholder="Search keys" aria-label="Search keys" data-q></label>
+        <span class="seg" role="group" aria-label="Filter by state" data-seg></span>
+      </div>
+      <div data-body="b"></div>
+    </div>
+    <div class="stack">
+      <dl class="tiles c2" data-tiles></dl>
+      <div class="card"><header><h2>Files</h2></header><div data-files></div></div>
+      <div class="card"><header><h2>Needs attention</h2><span class="pill warn" data-emptycount></span></header><div data-attn></div></div>
+      <div class="card"><div class="privacy"><svg class="i"><use href="#i-lock"/></svg><span>Values are never displayed. Only keys and whether they are set are shown.</span></div></div>
+    </div>
+  </div>
+</section>
+</main></div>
+<script>
+const set=n=>[n,true], emp=n=>[n,false];
+const FILES={'.env':[set('APP_SESSION_SECRET'),emp('FEATURE_ALLOWED_USER_IDS'),emp('FEATURE_ALLOWED_TEAM_IDS'),set('FEATURE_DAILY_LIMIT'),set('FEATURE_ROLLOUT'),set('JOBS_MAX_PER_RUN'),set('JOBS_MODE'),set('JOBS_QUEUE'),set('MAIL_FROM'),set('JOBS_REGION'),set('APP_MODE'),set('OAUTH_AUDIENCE'),set('OAUTH_CLIENT_ID'),set('OAUTH_CLIENT_SECRET'),set('OAUTH_REDIRECT_URI'),set('OAUTH_DOMAIN'),set('OAUTH_SCOPES'),set('AWS_ACCESS_KEY_ID'),set('AWS_REGION'),set('AWS_SECRET_ACCESS_KEY'),set('DATABASE_URL'),set('REDIS_URL'),emp('STRIPE_WEBHOOK_SECRET')],
+ '.env.staging':[set('APP_MODE'),set('DATABASE_URL'),emp('SENTRY_DSN')]};
+let v='a',nf=1,q='',flt='all',file='.env';
+const files=()=>nf===1?['.env']:['.env','.env.staging'];
+const ic=(set)=>set?'<svg class="i"><use href="#i-lock"/></svg>':'<span class="ring" aria-hidden="true"></span>';
+const keyHtml=([n,s])=>`<div class="key ${s?'set':'empty'}">${ic(s)}<code title="${n}">${n}</code><span class="st">${s?'Set':'Empty'}</span></div>`;
+const match=([n,s])=>n.toLowerCase().includes(q.toLowerCase())&&(flt==='all'||(flt==='set')===s);
+const all=()=>files().flatMap(f=>FILES[f]);
+function tiles(){const a=all(),e=a.filter(k=>!k[1]).length;
+ return [['Files',files().length,''],['Keys',a.length,''],['Set',a.length-e,''],['Empty',e,e?'warn':'z']].map(([l,n,c])=>`<div class="tile ${c}"><dt>${l}</dt><dd>${n}</dd></div>`).join('')}
+function seg(){const a=all(),s=a.filter(k=>k[1]).length;
+ return [['all','All',a.length],['set','Set',s],['empty','Empty',a.length-s]].map(([id,l,n])=>`<button class="btn" type="button" aria-pressed="${flt===id}" data-flt="${id}">${l} ${n}</button>`).join('')}
+function bodyA(){return files().map(f=>{const ks=FILES[f].filter(match);return `<div class="filehead"><svg class="i"><use href="#i-environment"/></svg><code>${f}</code><span class="sub">${ks.length} of ${FILES[f].length} keys</span></div>${ks.length?`<div class="keys">${ks.map(keyHtml).join('')}</div>`:'<div class="nores">No keys match.</div>'}`}).join('')}
+function groups(ks){const m={};ks.forEach(k=>{const p=k[0].split('_')[0];(m[p]=m[p]||[]).push(k)});const big={},other=[];Object.entries(m).forEach(([p,a])=>a.length>1?big[p+'_']=a:other.push(...a));if(other.length)big['Other']=other;return big}
+function bodyB(){const ks=FILES[file].filter(match);if(!ks.length)return '<div class="nores">No keys match.</div>';
+ const forceOpen=q||flt!=='all';
+ return Object.entries(groups(ks)).map(([p,a],i)=>`<details class="g" ${(forceOpen||i<2)?'open':''}><summary><b>${p}</b><span class="cnt"><span class="pill">${a.length} keys</span>${a.some(k=>!k[1])?`<span class="pill warn">${a.filter(k=>!k[1]).length} empty</span>`:''}</span></summary><div class="keys">${a.map(keyHtml).join('')}</div></details>`).join('')}
+function render(){
+ if(!files().includes(file))file='.env';
+ ['a','b'].forEach(id=>document.getElementById(id).classList.toggle('hidden',id!==v));
+ document.querySelectorAll('[data-tiles]').forEach(e=>e.innerHTML=tiles());
+ document.querySelectorAll('[data-seg]').forEach(e=>e.innerHTML=seg());
+ document.querySelector('[data-body=a]').innerHTML=bodyA();
+ document.querySelector('[data-body=b]').innerHTML=bodyB();
+ document.querySelector('[data-files]').innerHTML=files().map(f=>`<button class="frow" type="button" aria-pressed="${f===file}" data-file="${f}"><svg class="i"><use href="#i-environment"/></svg><code>${f}</code><span class="sub">${FILES[f].length} keys</span></button>`).join('');
+ const em=files().flatMap(f=>FILES[f].filter(k=>!k[1]).map(k=>[f,k[0]]));
+ document.querySelector('[data-emptycount]').textContent=em.length+' empty';
+ document.querySelector('[data-attn]').innerHTML=em.length?em.map(([f,n])=>`<div class="attn"><span class="ring" style="color:var(--warn)"></span><code title="${n}">${n}</code>${nf>1?`<span class="sub">${f}</span>`:''}</div>`).join(''):'<div class="nores">Every key has a value.</div>';
+ document.querySelectorAll('[data-q]').forEach(i=>{if(i.value!==q)i.value=q});
+ document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
+ document.querySelectorAll('[data-f]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.f===nf));
+}
+document.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;
+ if(t.dataset.v){v=t.dataset.v}else if(t.dataset.f){nf=+t.dataset.f}else if(t.dataset.flt){flt=t.dataset.flt}else if(t.dataset.file){file=t.dataset.file}else return;render()});
+document.addEventListener('input',e=>{if(e.target.matches('[data-q]')){q=e.target.value;const pos=e.target.selectionStart;render();e.target.focus();e.target.setSelectionRange(pos,pos)}});
+render();
+</script>
+</body>
+</html>

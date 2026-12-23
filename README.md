@@ -13,11 +13,29 @@ pnpm tauri dev
 
 From the window, choose **Add folder** to register a Git worktree. Registration does not run Git. Grant trust only to folders whose code and configuration you trust, then capture a snapshot. Revoke trust to stop later captures without removing history.
 
-If a project moves, use **Change folder** in Overview. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
+If a project moves, open **Project settings** from Overview and use **Change folder**. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
+
+To stop tracking a project, open **Project settings** from Overview and use **Remove project**. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Stop any active session first.
 
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
 In the installed Windows app, turn on **Start with Windows** in the sidebar to open Devpulse in the tray when you sign in. The setting is off by default and applies only to your Windows account. Opening Devpulse yourself still shows the window.
+
+## Tasks, reminders, and roadmap
+
+Open a project's **Plan** tab to manage tasks and roadmap milestones. Tasks have a status, optional due date, optional milestone, and an optional reminder. Due dates do not schedule reminders automatically. Milestone progress counts completed linked tasks; milestone completion is manual.
+
+Planning data stays in Devpulse's local database and follows the project when you use **Change folder**. Editing tasks does not require trusting the folder or run any project tools. Planning data is not exposed through MCP.
+
+The global **Reminders** view keeps due reminders until you dismiss or snooze them. Completing or deleting a task cancels its reminder; reopening a completed task does not restore it. Closing the window leaves reminder processing running in the tray. **Quit** stops processing; reminders missed while the app is stopped or the PC is asleep appear after the next launch or resume. This version uses an in-app inbox, not Windows notifications, and does not wake the PC.
+
+## Simulated coding sessions
+
+From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. This mode executes no tools, changes no project files, contacts no AI provider, and consumes no AI credits.
+
+The project **Sessions** tab keeps local activity and separate session state/outcomes. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
+
+Real providers, history migration and standalone Tsukuru retirement remain later gated work.
 
 ## Git history and pull requests
 
@@ -27,7 +45,7 @@ For a trusted project with a GitHub.com `origin`, the same view lists open PRs, 
 
 ## Live GitHub Actions activity
 
-In a trusted project with a GitHub.com `origin`, add `.devpulse/activity.json` to tell Devpulse which workflows represent pull-request CI and deployment. Devpulse reads GitHub Actions through the `gh` CLI's existing sign-in; it cannot start, retry, or cancel a run. Select an active Overview status to open that run in Deployments.
+In a trusted project with a GitHub.com `origin`, add `.devpulse/activity.json` to tell Devpulse which workflows represent pull-request CI and deployment. Devpulse reads GitHub Actions through the `gh` CLI's existing sign-in; it cannot start, retry, or cancel a run. Select an active Overview status to open that run in Deployments. Overview shows **Not configured** when the file or the GitHub.com `origin` is missing, and **Couldn't load** when a configured check fails.
 
 ```json
 {
@@ -78,7 +96,9 @@ Refreshes fetch recent history, not a complete archive. For CloudFormation, Devp
 
 ## Local monitoring
 
-To opt in, add `.devpulse/monitors.json` to a trusted project:
+In a trusted project, open **Monitoring**, enter the URL of your running app's local health endpoint, and choose **Save health check**. Devpulse creates or updates `.devpulse/monitors.json` without changing other checks. Edit the URL in Monitoring whenever it changes. This checks the local app only; it does not use Terraform configuration or a deployed endpoint.
+
+To configure additional HTTP or process checks, edit `.devpulse/monitors.json` directly:
 
 ```json
 {
@@ -97,7 +117,9 @@ SQLite keeps the latest 500 observations per project: check name, type, status, 
 
 ## Terraform configuration and preview
 
-Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Start at the project root or enter a project-relative module directory. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
+Open **Terraform** to see resource, data source, and module declarations and their direct dependencies. Devpulse automatically finds module directories in the trusted project. If it finds more than one, choose a directory to view its graph. The discovery scan skips linked directories and generated folders such as `.terraform` and `node_modules`. The graph reads native `.tf` files without running Terraform or reading state. It does not expand modules, resolve infrastructure instances, or show what is deployed.
+
+For trusted projects, **Overview** shows the latest Terraform root check. Devpulse checks when the project becomes trusted and then about every five minutes while the app runs, including in the tray. The check reads root configuration only; it does not scan nested modules, run Terraform, or detect infrastructure drift.
 
 Install Terraform 1.1 or later, put its native executable on PATH, and initialize the project's Terraform root in your terminal. Register the root module from a local Windows drive. Select a workspace and supply required variables through the normal Terraform configuration before you open **Terraform → Preview changes**.
 
@@ -106,6 +128,21 @@ Devpulse asks for confirmation every time. Planning can run provider and data so
 Devpulse uses the workspace selected on disk and ignores environment overrides for the workspace, data directory, CLI arguments, and diagnostic logging. It never runs init, applies changes, or saves a plan file. A preview is limited to one minute. If a preview times out, check whether the backend still holds a state lock before retrying.
 
 History keeps the latest 100 previews per project: timestamps, outcome, and resource change counts only. Devpulse does not store diagnostics or state. Use your terminal to inspect detailed errors or changes; Terraform output there can contain sensitive information.
+
+## Read project status from Codex or a Dot
+
+Devpulse includes a Windows `devpulse-mcp.exe` helper beside the desktop executable. Register the helper at user scope in local Codex. Substitute the absolute path to your installed helper:
+
+```powershell
+codex mcp add devpulse -- "C:\path\to\devpulse-mcp.exe"
+codex mcp get devpulse
+```
+
+In the project's **Overview**, open **Project settings** and turn on **Share status with agents**. Sharing is off by default and requires a trusted folder. The MCP can list shared projects and read their saved Git and monitor summaries and the latest in-memory Terraform check. Git and monitor observations are shared only if they were saved after the current opt-in; older history remains visible in Devpulse. Revoking trust or changing folders clears sharing. Tool calls do not run checks, expose project paths, or change project data. Turning sharing off blocks future reads, but does not retract responses an agent already received.
+
+Use a fresh local Codex task, or ask your Dot to delegate to one on your connected Windows PC. Keep Devpulse and the Windows ChatGPT app running. No tunnel or API key is needed. The MCP is not directly callable from the Dot chat. To remove the user-level registration, run `codex mcp remove devpulse`.
+
+For a scratch test, set `DEVPULSE_DATA_DIR` and the same random UUID in `DEVPULSE_AGENT_INSTANCE` for both the desktop and helper. Quit the normal desktop first, or use a test build with a different app identifier, so Devpulse's single-instance policy does not route the launch to the normal instance.
 
 ## File tree
 

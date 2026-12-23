@@ -43,6 +43,14 @@ pub use terraform::{
     TerraformRepository, TerraformRun,
 };
 pub use terraform_topology::{
-    TerraformDependency, TerraformNode, TerraformNodeKind, TerraformTopology,
-    TerraformTopologyWarning,
+    TerraformCheckStatus, TerraformCheckSummary, TerraformDependency, TerraformNode,
+    TerraformNodeKind, TerraformTopology, TerraformTopologyWarning,
 };
+
+mod planning;
+pub use planning::*;
+
+mod sessions;
+pub use sessions::*;
+mod session_service;
+pub use session_service::*;

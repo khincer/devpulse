@@ -1,10 +1,23 @@
 mod activity;
+#[cfg(windows)]
+pub mod agent_ipc;
+#[cfg(windows)]
+pub mod agent_mcp;
+#[cfg(windows)]
+pub mod agent_status;
+mod codex_connection;
+mod coding_sessions;
 mod commands;
 mod git_history;
+mod local_health;
 mod project_notes;
+mod project_planning;
 mod pull_requests;
+mod reminder_dispatch;
 mod runtime;
+mod session_runtime;
 mod startup;
+mod terraform_check;
 mod terraform_topology;
 mod tray;
 
@@ -26,7 +39,10 @@ fn api() -> Builder<Wry> {
             list_projects,
             register_project,
             relocate_project,
+            remove_project,
             set_project_trust,
+            get_project_agent_sharing,
+            set_project_agent_sharing,
             capture_snapshot,
             list_snapshots,
             compare_snapshots,
@@ -34,6 +50,25 @@ fn api() -> Builder<Wry> {
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,
+            coding_sessions::get_session_grant,
+            coding_sessions::set_session_enabled,
+            coding_sessions::list_coding_sessions,
+            coding_sessions::link_task_session,
+            coding_sessions::start_simulated_session,
+            coding_sessions::resume_simulated_session,
+            coding_sessions::stop_coding_session,
+            coding_sessions::get_session_snapshot,
+            coding_sessions::get_session_events,
+            coding_sessions::list_session_approvals,
+            coding_sessions::reply_session_approval,
+            project_planning::get_project_plan,
+            project_planning::save_project_task,
+            project_planning::delete_project_task,
+            project_planning::save_project_milestone,
+            project_planning::delete_project_milestone,
+            project_planning::list_reminder_inbox,
+            project_planning::dismiss_reminder,
+            project_planning::snooze_reminder,
             get_project_note,
             save_project_note,
             list_toolchain,
@@ -47,13 +82,23 @@ fn api() -> Builder<Wry> {
             startup::set_startup_enabled,
             list_monitor_history,
             check_monitors,
+            local_health::get_local_health,
+            local_health::set_local_health,
             list_terraform_runs,
             preview_terraform,
+            terraform_topology::list_terraform_modules,
             terraform_topology::get_terraform_topology,
+            get_terraform_check,
+            codex_connection::get_codex_connection,
+            codex_connection::connect_codex,
+            codex_connection::disconnect_codex,
         ])
         .events(collect_events![
+            coding_sessions::SessionsChanged,
+            runtime::PlanningChanged,
             runtime::SnapshotCaptured,
-            runtime::MonitorsChecked
+            runtime::MonitorsChecked,
+            runtime::TerraformCheckChanged
         ])
 }
 
@@ -90,6 +135,8 @@ pub fn run() -> tauri::Result<()> {
                 tray::show_main_window(app.handle());
             }
             runtime::start_scheduler(app.handle().clone());
+            #[cfg(windows)]
+            runtime::start_agent_bridge(app.handle());
             tracing::info!("Devpulse started");
             Ok(())
         })
@@ -104,5 +151,12 @@ pub fn run() -> tauri::Result<()> {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?
+        .run(|_app, _event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::Exit = _event {
+                runtime::stop_agent_bridge(_app);
+            }
+        });
+    Ok(())
 }

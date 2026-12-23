@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApprovalInbox } from "./ApprovalInbox";
+
+const state = vi.hoisted(() => ({
+  pending: true, changed: false, decision: "", keys: [] as string[], failure: null as Error | null,
+}));
+vi.mock("../desktop", () => ({ desktop: {
+  listProjects: async () => [{ id: "p", name: "Staging API", root_path: "D:/api", trusted: true }],
+  listSessionApprovals: async () => state.pending ? [{
+    id: "a", project_id: "p", session_id: "s", run_id: "r", revision: state.changed ? 2 : 1,
+    action: "Example inspection", resources: ["example.txt"], state: "pending",
+  }] : [],
+  replySessionApproval: async (_p: string, _s: string, _a: string, _r: number, key: string, decision: string) => {
+    state.keys.push(key);
+    const failure = state.failure;
+    state.failure = null;
+    if (failure) throw failure;
+    state.decision = decision;
+    state.pending = false;
+  },
+} }));
+beforeEach(() => {
+  Object.assign(state, { pending: true, changed: false, decision: "", keys: [], failure: null });
+});
+afterEach(cleanup);
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ApprovalInbox onOpenSession={() => undefined} /></QueryClientProvider>);
+}
+
+it("requires an explicit once decision and removes the resolved request", async () => {
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+  expect(await screen.findByText("No approvals pending.")).toBeTruthy();
+  expect(state.decision).toBe("once");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Approvals" })));
+});
+
+it("refuses a stale request instead of forwarding its decision", async () => {
+  mount();
+  const button = await screen.findByRole("button", { name: "Deny" });
+  state.changed = true;
+  await userEvent.click(button);
+  expect(await screen.findByText("This approval changed. Review the current request.")).toBeTruthy();
+  expect(state.decision).toBe("");
+});
+
+it("retains the approval operation key after a lost response", async () => {
+  state.failure = new Error("Lost response");
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+  await screen.findByText("Lost response");
+  await userEvent.click(screen.getByRole("button", { name: "Approve once" }));
+  await screen.findByText("No approvals pending.");
+  expect(state.keys).toHaveLength(2);
+  expect(state.keys[0]).toBe(state.keys[1]);
+});
+
+it("does not reuse an approval key for the opposite decision", async () => {
+  state.failure = new Error("Lost response");
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+  await screen.findByText("Lost response");
+  await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await screen.findByText("No approvals pending.");
+  expect(state.keys[0]).not.toBe(state.keys[1]);
+});
+
+it("names the project that owns the request", async () => {
+  mount();
+  expect(await screen.findByText(/Project: Staging API/)).toBeTruthy();
+});

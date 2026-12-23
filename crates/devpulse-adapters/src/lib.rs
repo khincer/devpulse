@@ -10,6 +10,7 @@ mod github_activity;
 mod github_pull_requests;
 mod local_monitors;
 mod sqlite;
+mod terraform_discovery;
 mod terraform_preview;
 mod terraform_topology;
 mod toolchain;
@@ -20,9 +21,15 @@ pub use git::GitInspector;
 pub use github_activity::{get_actions_run_detail, get_project_activity};
 pub use github_pull_requests::{list_open_pull_requests, pull_request_url};
 pub use local_monitors::LocalMonitorProbe;
-pub use sqlite::SqliteProjectRepository;
+pub use sqlite::{SharedAgentProject, SqliteProjectRepository};
+pub use terraform_discovery::{TerraformModules, discover_terraform_modules};
 pub use terraform_preview::LocalTerraformPlanner;
-pub use terraform_topology::inspect_terraform_topology;
+pub use terraform_topology::{
+    TerraformRootStatus, inspect_terraform_root, inspect_terraform_topology,
+};
 
 pub use environment::{EnvEntry, EnvFileSummary, ProjectEnvReport, inspect_project_env};
 pub use toolchain::{CliProbeState, CliToolStatus, inspect_toolchain};
+
+mod fake_sessions;
+pub use fake_sessions::FakeSessionProvider;

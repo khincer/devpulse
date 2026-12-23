@@ -1,14 +1,113 @@
-.environment-disclosure > summary {
+.env-panel { overflow: hidden; }
+
+.env-privacy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .2rem .65rem;
+  border: 1px solid #35563f;
+  border-radius: 999px;
+  color: #92d7a3;
+  font-size: .8rem;
+}
+
+.env-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem .9rem;
+  padding: .7rem 1.1rem;
+  border-block-end: 1px solid var(--line);
+}
+
+.env-search { position: relative; flex: 1 1 14rem; max-inline-size: 22rem; }
+.env-search svg { position: absolute; inset-block-start: 50%; inset-inline-start: .65rem; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+.env-search input {
+  inline-size: 100%;
+  min-block-size: 2.2rem;
+  padding: .3rem .6rem .3rem 2rem;
+  border: 1px solid var(--control-line);
+  border-radius: .3rem;
+  background: var(--surface-low);
+  color: var(--text);
+  font: inherit;
+}
+
+.env-segment { display: inline-flex; gap: .35rem; }
+.env-segment button[aria-pressed="true"] { background: var(--surface-high); color: var(--text); border-color: var(--accent); }
+
+.env-group { border-block-end: 1px solid var(--line); }
+.env-group:last-child { border-block-end: 0; }
+.env-group > summary {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .65rem 1.1rem;
   cursor: pointer;
-  display: list-item;
-  list-style-position: inside;
-  border-radius: inherit;
+  list-style: none;
 }
+.env-group > summary::-webkit-details-marker { display: none; }
+.env-group > summary::before { content: "▸"; color: var(--muted); font-size: .7rem; transition: rotate .15s; }
+.env-group[open] > summary::before { rotate: 90deg; }
+.env-group > summary b { font: 600 .85rem var(--mono); }
+.env-group-counts { display: flex; gap: .35rem; margin-inline-start: auto; }
 
-.environment-disclosure > summary h2 {
-  display: inline;
+.env-pill {
+  padding: .12rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: .76rem;
+  white-space: nowrap;
 }
+.env-pill[data-tone="warn"] { color: var(--warning); border-color: #5c4a2a; }
 
-.environment-disclosure > .environment-description {
-  padding-block-start: 0;
+.env-keys {
+  list-style: none;
+  margin: 0;
+  padding: .1rem 1.1rem .6rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  column-gap: 1.1rem;
 }
+.env-key {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-inline-size: 0;
+  padding: .4rem .2rem;
+  border-block-end: 1px solid var(--line);
+}
+.env-key code { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.env-key > span { color: var(--muted); font-size: .78rem; }
+.env-key[data-state="set"] svg { color: #92d7a3; flex: none; }
+.env-key[data-state="empty"] > span { color: var(--warning); }
+
+.env-ring { flex: none; inline-size: .85rem; block-size: .85rem; border: 1.65px dashed var(--warning); border-radius: 50%; }
+
+.env-files, .env-attention { list-style: none; margin: 0; padding: 0; }
+.env-files li + li, .env-attention li + li { border-block-start: 1px solid var(--line); }
+.env-files button {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  inline-size: 100%;
+  padding: .65rem 1.1rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.env-files button:hover { background: var(--surface-high); }
+.env-files button[aria-pressed="true"] { background: var(--surface-high); box-shadow: inset 2px 0 0 var(--accent); }
+.env-files button svg { color: var(--muted); flex: none; }
+.env-files button span { margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
+
+.env-attention li { display: flex; align-items: center; gap: .6rem; padding: .5rem 1.1rem; }
+.env-attention code { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.env-attention span:last-child:not(.env-ring) { color: var(--muted); font-size: .78rem; }
+
+.env-privacy { display: flex; align-items: flex-start; gap: .6rem; margin: 0; padding: .2rem .3rem; color: var(--muted); font-size: .82rem; }
+.env-privacy svg { flex: none; margin-block-start: .15rem; color: #92d7a3; }

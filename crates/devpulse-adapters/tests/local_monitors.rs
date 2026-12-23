@@ -9,6 +9,68 @@ use tokio::{
 };
 use uuid::Uuid;
 
+#[cfg(windows)]
+#[test]
+fn declares_and_updates_local_health_preserving_other_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = project(root.path()).root_path;
+    let first = "http://127.0.0.1:3000/ready";
+    let second = "http://[::1]:4000/health";
+    assert_eq!(LocalMonitorProbe::local_health_url(&folder).unwrap(), None);
+    LocalMonitorProbe::save_local_health_url(&folder, first, None).unwrap();
+    assert_eq!(
+        LocalMonitorProbe::local_health_url(&folder)
+            .unwrap()
+            .as_deref(),
+        Some(first)
+    );
+    write_manifest(
+        &folder,
+        format!(
+            r#"{{"checks":[{{"name":"Local app health","kind":"http","url":"{first}"}},{{"name":"Worker","kind":"process","executable":"worker.exe"}}]}}"#
+        ),
+    );
+    assert_eq!(
+        LocalMonitorProbe::save_local_health_url(&folder, second, None),
+        Err(CoreError::InvalidMonitorConfig)
+    );
+    LocalMonitorProbe::save_local_health_url(&folder, second, Some(first)).unwrap();
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.join(".devpulse/monitors.json")).unwrap()).unwrap();
+    assert_eq!(saved["checks"][0]["url"], second);
+    assert_eq!(saved["checks"][1]["executable"], "worker.exe");
+}
+
+#[cfg(windows)]
+#[test]
+fn does_not_replace_unsafe_or_invalid_health_configuration() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = project(root.path()).root_path;
+    let valid = "http://127.0.0.1:3000/health";
+    assert_eq!(
+        LocalMonitorProbe::save_local_health_url(&folder, "http://example.com/health", None),
+        Err(CoreError::InvalidMonitorConfig)
+    );
+    assert!(!folder.join(".devpulse").exists());
+    write_manifest(&folder, "not json");
+    assert_eq!(
+        LocalMonitorProbe::save_local_health_url(&folder, valid, None),
+        Err(CoreError::InvalidMonitorConfig)
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join(".devpulse/monitors.json")).unwrap(),
+        "not json"
+    );
+    write_manifest(
+        &folder,
+        r#"{"checks":[{"name":"Local app health","kind":"process","executable":"worker.exe"}]}"#,
+    );
+    assert_eq!(
+        LocalMonitorProbe::save_local_health_url(&folder, valid, None),
+        Err(CoreError::InvalidMonitorConfig)
+    );
+}
+
 fn project(path: &Path) -> Project {
     Project {
         id: Uuid::new_v4(),
@@ -21,6 +83,27 @@ fn project(path: &Path) -> Project {
 fn write_manifest(root: &Path, content: impl AsRef<[u8]>) {
     fs::create_dir_all(root.join(".devpulse")).unwrap();
     fs::write(root.join(".devpulse/monitors.json"), content).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn does_not_write_a_monitor_manifest_through_a_junction() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let folder = project(root.path()).root_path;
+    let junction = root.path().join(".devpulse");
+    let status = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", "New-Item -ErrorAction Stop -ItemType Junction -Path $env:MONITOR_FIXTURE_LINK -Target $env:MONITOR_FIXTURE_TARGET | Out-Null"])
+        .env("MONITOR_FIXTURE_LINK", &junction)
+        .env("MONITOR_FIXTURE_TARGET", outside.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        LocalMonitorProbe::save_local_health_url(&folder, "http://127.0.0.1:3000/health", None),
+        Err(CoreError::InvalidMonitorConfig),
+    );
+    assert!(!outside.path().join("monitors.json").exists());
 }
 
 #[tokio::test]

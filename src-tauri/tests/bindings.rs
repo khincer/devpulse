@@ -14,10 +14,39 @@ fn rust_command_contract_generates_current_typescript_bindings() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let generated = std::fs::read_to_string(generated_path).unwrap();
-    for entry in ["listMonitorHistory:", "checkMonitors:", "monitorsChecked:"] {
+    for entry in [
+        "getProjectPlan:",
+        "saveProjectTask:",
+        "deleteProjectTask:",
+        "saveProjectMilestone:",
+        "deleteProjectMilestone:",
+        "listReminderInbox:",
+        "dismissReminder:",
+        "snoozeReminder:",
+        "planningChanged:",
+        "getSessionGrant:",
+        "setSessionEnabled:",
+        "listCodingSessions:",
+        "linkTaskSession:",
+        "startSimulatedSession:",
+        "resumeSimulatedSession:",
+        "stopCodingSession:",
+        "getSessionSnapshot:",
+        "getSessionEvents:",
+        "listSessionApprovals:",
+        "replySessionApproval:",
+        "sessionsChanged:",
+        "listMonitorHistory:",
+        "checkMonitors:",
+        "monitorsChecked:",
+    ] {
         assert!(generated.contains(entry), "missing monitoring IPC: {entry}");
     }
-    for entry in ["listTerraformRuns:", "previewTerraform:"] {
+    for entry in [
+        "listTerraformRuns:",
+        "previewTerraform:",
+        "listTerraformModules:",
+    ] {
         assert!(generated.contains(entry), "missing Terraform IPC: {entry}");
     }
     for entry in [

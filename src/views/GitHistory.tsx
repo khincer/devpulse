@@ -57,6 +57,43 @@ const laneSpacing = 14;
 const rowHeight = 42;
 const x = (lane: number) => (lane + 1) * laneSpacing;
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const FILE_LIMIT = 15;
+const REF_LIMIT = 2;
+
+const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+
+/** "Today" and "Yesterday" read faster than a date; older days fall back to one. */
+function dayLabel(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Unknown date";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (dayKey(date) === dayKey(now)) return "Today";
+  if (dayKey(date) === dayKey(yesterday)) return "Yesterday";
+  return dayFormat.format(date);
+}
+
+type FileGroup = { title: string; files: GitChanges["files"] };
+
+/** A file with both staged and unstaged changes appears in both groups, matching the counts. */
+function groupFiles(files: GitChanges["files"]): FileGroup[] {
+  const groups: FileGroup[] = [
+    { title: "Conflicts", files: files.filter((file) => file.kind === "conflict") },
+    { title: "Staged", files: files.filter((file) => file.kind === "tracked" && file.index) },
+    { title: "Unstaged", files: files.filter((file) => file.kind === "tracked" && file.worktree) },
+    { title: "Untracked", files: files.filter((file) => file.kind === "untracked") },
+  ];
+  return groups.filter((group) => group.files.length);
+}
+
+function badge(file: GitChanges["files"][number], group: string): { letter: string; label: string } {
+  if (group === "Untracked") return { letter: "?", label: "Untracked" };
+  if (group === "Conflicts") return { letter: "!", label: "Conflict" };
+  const code = (group === "Staged" ? file.index : file.worktree) ?? "";
+  return { letter: code, label: statusNames[code] ?? code };
+}
 
 function GraphRow({ row, width }: { row: GitLaneRow; width: number }) {
   const center = rowHeight / 2;
@@ -78,35 +115,75 @@ function GraphRow({ row, width }: { row: GitLaneRow; width: number }) {
   </svg>;
 }
 
+function BranchStrip({ changes, onReload, reloading }: {
+  changes?: GitChanges; onReload: () => void; reloading: boolean;
+}) {
+  const status = changes?.status;
+  return <div className="git-strip" role="group" aria-label="Branch status">
+    {status && <span className="git-pill git-pill-branch">{status.branch ?? (status.head ? "Detached HEAD" : "No commits yet")}</span>}
+    {status?.upstream && <span className="git-strip-text">tracking <code>{status.upstream}</code></span>}
+    {status?.divergence_known && <>
+      <span className="git-pill" data-tone={status.ahead ? "ok" : undefined}>↑ {status.ahead} ahead</span>
+      <span className="git-pill" data-tone={status.behind ? "warn" : undefined}>↓ {status.behind} behind</span>
+    </>}
+    {status && !status.divergence_known && status.upstream && <span className="git-pill">Divergence unavailable</span>}
+    <button type="button" className="button secondary git-reload" onClick={onReload} disabled={reloading}>Reload Git</button>
+  </div>;
+}
+
 function WorkingTree({ changes, pending, error }: { changes?: GitChanges; pending: boolean; error: Error | null }) {
   const heading = useId();
-  return <section className="panel" aria-labelledby={heading}>
-    <div className="panel-heading"><div>
-      <h2 id={heading}>Uncommitted changes</h2>
-      {changes && <p>{changes.status.branch ?? (changes.status.head ? "Detached HEAD" : "No commits yet")}
-        {changes.status.upstream && ` · Tracking ${changes.status.upstream}`}
-        {changes.status.divergence_known && ` · ${changes.status.ahead} ahead, ${changes.status.behind} behind`}
-        {!changes.status.divergence_known && changes.status.upstream && " · Divergence unavailable"}</p>}
-    </div></div>
+  const [showAll, setShowAll] = useState(false);
+  const groups = changes ? groupFiles(changes.files) : [];
+  const total = groups.reduce((sum, group) => sum + group.files.length, 0);
+  let budget = showAll ? Infinity : FILE_LIMIT;
+  const visible = groups.flatMap((group) => {
+    const files = group.files.slice(0, Math.max(0, budget));
+    budget -= files.length;
+    return files.length ? [{ ...group, shown: files, total: group.files.length }] : [];
+  });
+  const hidden = total - visible.reduce((sum, group) => sum + group.shown.length, 0);
+  return <section className="panel git-tree" aria-labelledby={heading}>
+    <div className="panel-heading">
+      <div>
+        <h2 id={heading}>Working tree</h2>
+        {changes && <p>{changes.files.length === 1 ? "1 changed file" : `${changes.files.length} changed files`}</p>}
+      </div>
+      {changes && <span className="git-pill git-status-totals">
+        {changes.status.staged} staged · {changes.status.unstaged} unstaged · {changes.status.untracked} untracked
+        {changes.status.conflicted > 0 && ` · ${changes.status.conflicted} conflicted`}
+      </span>}
+    </div>
     {pending && <p className="section-note" role="status">Reading the working tree…</p>}
     {error && <ErrorNotice error={error} />}
     {changes && (changes.files.length ? <>
-      <p className="section-note git-status-totals">{changes.status.staged} staged · {changes.status.unstaged} unstaged · {changes.status.untracked} untracked · {changes.status.conflicted} conflicted</p>
-      <ul className="git-change-list">
-        {changes.files.map((file, index) => <li key={index}>
-          <span className="git-file-path">{file.original_path && <><span>{file.original_path}</span>{" → "}</>}{file.path}</span>
-          <span className="git-file-status">
-            {file.kind === "untracked" ? "Untracked" : file.kind === "conflict" ? "Conflict" :
-              [
-                file.index && `Staged: ${statusNames[file.index] ?? file.index}`,
-                file.worktree && `Unstaged: ${statusNames[file.worktree] ?? file.worktree}`,
-              ].filter(Boolean).join(" · ")}
-          </span>
-        </li>)}
-      </ul>
+      {visible.map((group) => <div className="git-file-group" key={group.title}>
+        <h3>{group.title} <span>{group.total}</span></h3>
+        <ul className="git-change-list">
+          {group.shown.map((file, index) => {
+            const { letter, label } = badge(file, group.title);
+            return <li key={`${file.path}:${index}`}>
+              <span className="git-file-badge" data-status={letter} role="img" aria-label={label}>{letter}</span>
+              <span className="git-file-path">{file.original_path && <><span>{file.original_path}</span>{" → "}</>}{file.path}</span>
+            </li>;
+          })}
+        </ul>
+      </div>)}
+      {hidden > 0 && <div className="git-graph-footer">
+        <button type="button" className="button secondary" onClick={() => setShowAll(true)}>Show {hidden} more</button>
+      </div>}
       {changes.truncated && <p className="section-note">Showing the first 200 changed paths. Counts include the full working tree.</p>}
     </> : <p className="section-note">Working tree is clean.</p>)}
   </section>;
+}
+
+function RefPills({ labels }: { labels: { key: string; text: string; kind: "head" | "local" | "remote" }[] }) {
+  const shown = labels.slice(0, REF_LIMIT);
+  const rest = labels.slice(REF_LIMIT);
+  return <span className="git-refs">
+    {shown.map((label) => <span className="git-label" data-kind={label.kind} key={label.key} title={label.text}>{label.text}</span>)}
+    {rest.length > 0 && <span className="git-label" data-kind="more" title={rest.map((label) => label.text).join(", ")}>+{rest.length}</span>}
+  </span>;
 }
 
 export function GitHistory(props: GitHistoryProps) {
@@ -177,58 +254,60 @@ function GitInspection({ project, getHistory, getChanges, children }: GitHistory
   }
 
   return <div className="git-inspection">
+    <BranchStrip changes={changes.data} onReload={reload} reloading={history.isFetching} />
+    {children?.(ids, selectCommit)}
     <WorkingTree changes={changes.data} pending={changes.isPending} error={changes.error} />
-    <section className="panel" aria-labelledby={heading}>
+    <section className="panel git-history" aria-labelledby={heading}>
       <div className="panel-heading">
-        <div><h2 id={heading}>Commit graph</h2><p>Local and last-fetched remote-tracking branches.</p></div>
-        <button type="button" className="button secondary" onClick={reload} disabled={history.isFetching}>Reload Git</button>
+        <div><h2 id={heading}>History</h2><p>Local and last-fetched remote-tracking branches.</p></div>
       </div>
       {history.isPending && <p className="section-note" role="status">Reading commit history…</p>}
       {history.error && <ErrorNotice error={history.error} />}
       {history.isSuccess && !commits.length && <p className="section-note">No commits yet.</p>}
-      {current && <section className="git-commit-detail" aria-labelledby={detail}>
-        <h3 id={detail}>Commit details</h3>
-        <dl>
-          <div><dt>Commit</dt><dd><code>{current.id}</code></dd></div>
-          <div><dt>Author</dt><dd>{current.author} · <time dateTime={current.date}>{dates.format(new Date(current.date))}</time></dd></div>
-          <div><dt>Parents</dt><dd>
-            {current.parents.length
-              ? <ul>{current.parents.map((parent) => <li key={parent}>
-                {ids.has(parent)
-                  ? <button type="button" className="git-parent-button" onClick={() => selectCommit(parent)}><code>{parent}</code></button>
-                  : <code>{parent}</code>}
-              </li>)}</ul>
-              : "None (root commit)"}
-            {current.shallow && <span>Earlier history is not available in this shallow clone.</span>}
-          </dd></div>
-        </dl>
-      </section>}
-      {commits.length > 0 && <div className="git-scroll">
-        <ol aria-label="Commits" className="git-commit-list">
-          {commits.map((commit, index) => <li key={commit.id}>
+      {commits.length > 0 && <ol aria-label="Commits" className="git-commit-list">
+        {commits.map((commit, index) => {
+          const label = dayLabel(commit.date);
+          const newDay = index === 0 || dayKey(new Date(commit.date)) !== dayKey(new Date(commits[index - 1].date));
+          const labels = [
+            ...(first?.head === commit.id ? [{ key: "head", text: "HEAD", kind: "head" as const }] : []),
+            ...(branches.get(commit.id) ?? []).map((branch) => ({
+              key: `${branch.remote}:${branch.name}`, text: branch.name, kind: branch.remote ? "remote" as const : "local" as const,
+            })),
+          ];
+          return <li key={commit.id}>
+            {newDay && <p className="git-day" data-testid="git-day">{label}</p>}
             <button type="button" className="git-commit" aria-pressed={selected === commit.id}
               ref={(button) => { if (button) buttons.current.set(commit.id, button); else buttons.current.delete(commit.id); }}
               onClick={() => setSelected(commit.id)}>
               <GraphRow width={laneWidth} row={rows[index]} />
-              <span className="git-commit-copy">
-                <span>{commit.subject || "(No subject)"}</span>
-                <span className="git-commit-meta">
-                  <code>{short(commit.id)}</code>
-                  <span>{commit.author}</span>
-                  <time dateTime={commit.date}>{dates.format(new Date(commit.date))}</time>
-                  {commit.parents.length > 1 && <span>Merge</span>}
-                  {commit.shallow && <span>Shallow boundary</span>}
-                </span>
-              </span>
-              <span className="git-refs">
-                {first?.head === commit.id && <span className="git-ref git-head">HEAD</span>}
-                {branches.get(commit.id)?.map((branch) => <span
-                  className="git-ref" key={`${branch.remote}:${branch.name}`}>{branch.name}</span>)}
-              </span>
+              <span className="git-subject">{commit.subject || "(No subject)"}</span>
+              <RefPills labels={labels} />
+              <time className="git-time" dateTime={commit.date} title={dates.format(new Date(commit.date))}>
+                {timeFormat.format(new Date(commit.date))}
+              </time>
+              <code className="git-sha">{short(commit.id)}</code>
             </button>
-          </li>)}
-        </ol>
-      </div>}
+            {current?.id === commit.id && <section className="git-commit-detail" aria-labelledby={detail}>
+              <h3 id={detail}>Commit details</h3>
+              <dl>
+                <div><dt>Message</dt><dd>{current.subject || "(No subject)"}</dd></div>
+                <div><dt>Commit</dt><dd><code>{current.id}</code></dd></div>
+                <div><dt>Author</dt><dd>{current.author} · <time dateTime={current.date}>{dates.format(new Date(current.date))}</time></dd></div>
+                <div><dt>Parents</dt><dd>
+                  {current.parents.length
+                    ? <ul>{current.parents.map((parent) => <li key={parent}>
+                      {ids.has(parent)
+                        ? <button type="button" className="git-parent-button" onClick={() => selectCommit(parent)}><code>{parent}</code></button>
+                        : <code>{parent}</code>}
+                    </li>)}</ul>
+                    : "None (root commit)"}
+                  {current.shallow && <span>Earlier history is not available in this shallow clone.</span>}
+                </dd></div>
+              </dl>
+            </section>}
+          </li>;
+        })}
+      </ol>}
       {history.hasNextPage && <div className="git-graph-footer">
         <button type="button" className="button secondary"
           onClick={() => void history.fetchNextPage()}
@@ -237,6 +316,5 @@ function GitInspection({ project, getHistory, getChanges, children }: GitHistory
         </button>
       </div>}
     </section>
-    {children?.(ids, selectCommit)}
   </div>;
 }

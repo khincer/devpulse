@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { TerraformTopology } from "./TerraformTopology";
@@ -18,11 +18,12 @@ const graph = {
 function launch(
   loadTopology: (projectId: string, moduleDir: string | null) => Promise<TerraformTopologyData>,
   selected = project,
+  discoverModules = async () => ({ directories: [""], incomplete: false }),
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <TerraformTopology project={selected} loadTopology={loadTopology} />
+      <TerraformTopology project={selected} loadTopology={loadTopology} discoverModules={discoverModules} />
     </QueryClientProvider>,
   );
 }
@@ -39,15 +40,21 @@ it("shows configured dependencies in a graph and in a keyboard-accessible list",
   expect(screen.getByText("Depends on module.identity")).toBeTruthy();
 });
 
-it("loads the root first, then the chosen relative directory", async () => {
-  const loadTopology = vi.fn(async () => graph);
-  launch(loadTopology);
-  expect(await screen.findByRole("img")).toBeTruthy();
-  expect(loadTopology).toHaveBeenCalledWith(project.id, null);
-  const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Module directory"), "infra/staging");
-  await user.click(screen.getByRole("button", { name: "Read configuration" }));
-  expect(loadTopology).toHaveBeenLastCalledWith(project.id, "infra/staging");
+it("automatically opens the first discovered module and switches to another", async () => {
+  launch(async (_, moduleDir) => ({
+    ...graph,
+    nodes: [{ address: `service.${moduleDir === "infra/prod" ? "prod" : "staging"}`, kind: "resource" }],
+    dependencies: [],
+  }), project, async () => ({ directories: ["infra/prod", "infra/staging"], incomplete: false }));
+  expect((await screen.findAllByText("service.prod")).length).toBeGreaterThan(0);
+  await userEvent.setup().selectOptions(screen.getByLabelText("Module directory"), "infra/staging");
+  expect((await screen.findAllByText("service.staging")).length).toBeGreaterThan(0);
+});
+
+it("reports an incomplete discovery without claiming Terraform is absent", async () => {
+  launch(async () => graph, project, async () => ({ directories: [], incomplete: true }));
+  expect(await screen.findByText(/could not scan the entire project/i)).toBeTruthy();
+  expect(screen.queryByText(/no Terraform configuration found/i)).toBeNull();
 });
 
 it("keeps the dependency list available when the diagram is too large", async () => {
@@ -61,9 +68,41 @@ it("keeps the dependency list available when the diagram is too large", async ()
   expect(screen.getByText("example_service.instance_69")).toBeTruthy();
 });
 
-it("does not call the loader for an untrusted folder", async () => {
+it("does not discover or load Terraform for an untrusted folder", async () => {
   const loadTopology = vi.fn(async () => graph);
-  launch(loadTopology, { ...project, trusted: false });
+  const discover = vi.fn(async () => ({ directories: [""], incomplete: false }));
+  launch(loadTopology, { ...project, trusted: false }, discover);
   expect(await screen.findByText(/Trust this folder to read/)).toBeTruthy();
+  expect(discover).not.toHaveBeenCalled();
   expect(loadTopology).not.toHaveBeenCalled();
+});
+
+it("summarises the declarations it found as count pills", async () => {
+  launch(async () => ({
+    nodes: [
+      { address: "a.one", kind: "resource" }, { address: "a.two", kind: "resource" },
+      { address: "data.b.one", kind: "data_source" }, { address: "module.c", kind: "module" },
+    ],
+    dependencies: [], warnings: [],
+  }));
+  const counts = await screen.findByRole("group", { name: "Declaration counts" });
+  expect(within(counts).getByText("2 resources")).toBeTruthy();
+  expect(within(counts).getByText("1 data source")).toBeTruthy();
+  expect(within(counts).getByText("1 module")).toBeTruthy();
+});
+
+it("shows zero counts and a clear empty state when nothing is declared", async () => {
+  launch(async () => ({ nodes: [], dependencies: [], warnings: [] }));
+  const counts = await screen.findByRole("group", { name: "Declaration counts" });
+  expect(within(counts).getByText("0 resources")).toBeTruthy();
+  expect(within(counts).getByText("0 data sources")).toBeTruthy();
+  expect(within(counts).getByText("0 modules")).toBeTruthy();
+  expect(screen.getByText("No declarations found")).toBeTruthy();
+  expect(screen.getByText("No resources, data sources, or modules were found in this directory.")).toBeTruthy();
+});
+
+it("does not show a directory picker for a single discovered module", async () => {
+  launch(async () => graph);
+  await screen.findByRole("img");
+  expect(screen.queryByLabelText("Module directory")).toBeNull();
 });

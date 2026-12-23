@@ -17,8 +17,9 @@ The supplied Agent usage screenshot is a single 1280 × 733 raster. It shows a n
 - **Surfaces:** near-black workspace `#080808`, panel `#101010`, low surface `#0c0c0c`, selected surface `#242424`. Use fine `#303030` separators; use `#686868` to outline controls. No gradients or elevation effects.
 - **Text:** Segoe UI with system fallback. Use `#f2f2f2` for primary text, `#a3a3a3` for supporting text, and tabular figures for counts. Keep monospace for paths, code, and Git references rather than section labels.
 - **Actions:** blue `#8fc4ff` with dark ink `#081321` and a distinct focus outline. Warnings use `#f5bca6` and clear text. No controls or states rely on color alone.
-- **Rhythm:** compact navigation and section headings; four metric cells on typical Windows widths, two on narrow widths. Keep existing tap targets, responsive stacking, and keyboard behavior. The existing signal history uses neutral bars with blue for the latest entry.
-- **Scope:** apply only the visual language to existing Devpulse data. Do not import the screenshot's numbers, provider names, charts, or controls. No new animation.
+- **Rhythm:** compact navigation and section headings; four metric cells on typical Windows widths, two on narrow widths. Keep existing tap targets, responsive stacking, and keyboard behavior. The snapshot history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.
+- **Scope:** apply only the visual language to existing Devpulse data. Do not import the screenshot's numbers, provider names, charts, or controls.
+- **Motion:** two CSS cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition.
 
 ## Verification
 

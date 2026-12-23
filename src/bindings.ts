@@ -9,7 +9,10 @@ export const commands = {
 	listProjects: (options?: InvokeOptions) => typedError<Project[], CoreError>(__TAURI_INVOKE("list_projects", undefined, options)),
 	registerProject: (options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("register_project", undefined, options)),
 	relocateProject: (projectId: string, options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("relocate_project", { projectId }, options)),
+	removeProject: (projectId: string, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("remove_project", { projectId }, options)),
 	setProjectTrust: (projectId: string, trusted: boolean, options?: InvokeOptions) => typedError<Project, CoreError>(__TAURI_INVOKE("set_project_trust", { projectId, trusted }, options)),
+	getProjectAgentSharing: (projectId: string, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("get_project_agent_sharing", { projectId }, options)),
+	setProjectAgentSharing: (projectId: string, shared: boolean, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("set_project_agent_sharing", { projectId, shared }, options)),
 	captureSnapshot: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize, CoreError>(__TAURI_INVOKE("capture_snapshot", { projectId }, options)),
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
@@ -17,6 +20,25 @@ export const commands = {
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
+	getSessionGrant: (projectId: string, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId }, options)),
+	setSessionEnabled: (projectId: string, enabled: boolean, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, enabled }, options)),
+	listCodingSessions: (projectId: string, taskId: string | null, options?: InvokeOptions) => typedError<CodingSession_Serialize[], SessionError>(__TAURI_INVOKE("list_coding_sessions", { projectId, taskId }, options)),
+	linkTaskSession: (projectId: string, taskId: string, sessionId: string, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("link_task_session", { projectId, taskId, sessionId }, options)),
+	startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("start_simulated_session", { projectId, taskId, key, prompt }, options)),
+	resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("resume_simulated_session", { projectId, sessionId, key, prompt }, options)),
+	stopCodingSession: (projectId: string, sessionId: string, key: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("stop_coding_session", { projectId, sessionId, key }, options)),
+	getSessionSnapshot: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<SessionSnapshot_Serialize, SessionError>(__TAURI_INVOKE("get_session_snapshot", { projectId, sessionId }, options)),
+	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
+	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
+	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
+	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
+	saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput_Deserialize, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("save_project_task", { projectId, id, expectedRevision, input }, options)),
+	deleteProjectTask: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_task", { projectId, id, expectedRevision }, options)),
+	saveProjectMilestone: (projectId: string, id: string | null, expectedRevision: number | null, input: MilestoneInput_Deserialize, options?: InvokeOptions) => typedError<ProjectMilestone_Serialize, PlanningError>(__TAURI_INVOKE("save_project_milestone", { projectId, id, expectedRevision, input }, options)),
+	deleteProjectMilestone: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_milestone", { projectId, id, expectedRevision }, options)),
+	listReminderInbox: (options?: InvokeOptions) => typedError<ReminderOccurrence_Serialize[], PlanningError>(__TAURI_INVOKE("list_reminder_inbox", undefined, options)),
+	dismissReminder: (id: string, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("dismiss_reminder", { id }, options)),
+	snoozeReminder: (id: string, input: ReminderInput, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("snooze_reminder", { id, input }, options)),
 	getProjectNote: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_project_note", { projectId }, options)),
 	saveProjectNote: (projectId: string, text: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("save_project_note", { projectId, text }, options)),
 	listToolchain: (options?: InvokeOptions) => typedError<CliToolStatus_Serialize[], CoreError>(__TAURI_INVOKE("list_toolchain", undefined, options)),
@@ -30,15 +52,25 @@ export const commands = {
 	setStartupEnabled: (enabled: boolean, options?: InvokeOptions) => typedError<StartupState, StartupError>(__TAURI_INVOKE("set_startup_enabled", { enabled }, options)),
 	listMonitorHistory: (projectId: string, options?: InvokeOptions) => typedError<MonitorRecord_Serialize[], CoreError>(__TAURI_INVOKE("list_monitor_history", { projectId }, options)),
 	checkMonitors: (projectId: string, options?: InvokeOptions) => typedError<number, CoreError>(__TAURI_INVOKE("check_monitors", { projectId }, options)),
+	getLocalHealth: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_local_health", { projectId }, options)),
+	setLocalHealth: (projectId: string, url: string, expectedUrl: string | null, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("set_local_health", { projectId, url, expectedUrl }, options)),
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
 	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
+	listTerraformModules: (projectId: string, options?: InvokeOptions) => typedError<TerraformModules, CoreError>(__TAURI_INVOKE("list_terraform_modules", { projectId }, options)),
 	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
+	getTerraformCheck: (projectId: string, options?: InvokeOptions) => typedError<TerraformCheckSummary | null, CoreError>(__TAURI_INVOKE("get_terraform_check", { projectId }, options)),
+	getCodexConnection: (options?: InvokeOptions) => __TAURI_INVOKE<CodexConnection>("get_codex_connection", undefined, options),
+	connectCodex: (options?: InvokeOptions) => typedError<CodexConnection, CodexError>(__TAURI_INVOKE("connect_codex", undefined, options)),
+	disconnectCodex: (options?: InvokeOptions) => typedError<CodexConnection, CodexError>(__TAURI_INVOKE("disconnect_codex", undefined, options)),
 };
 
 /** Events */
 export const events = {
 	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
+	planningChanged: makeEvent<PlanningChanged_Serialize, PlanningChanged_Deserialize>("planning-changed"),
+	sessionsChanged: makeEvent<SessionsChanged_Serialize, SessionsChanged_Deserialize>("sessions-changed"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
+	terraformCheckChanged: makeEvent<TerraformCheckChanged, TerraformCheckChanged>("terraform-check-changed"),
 };
 
 /* Types */
@@ -100,6 +132,8 @@ export type ActivityStatus_Deserialize = { kind: "idle" } | { kind: "pr_ci"; run
 
 export type ActivityStatus_Serialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Serialize } | { kind: "deployment_ci"; run: ActionsRunRef_Serialize } | { kind: "deploying"; run: ActionsRunRef_Serialize; target: string | null; step: string | null } | { kind: "unavailable" };
 
+export type ApprovalState = "pending" | "resolved" | "unavailable";
+
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";
 
 export type CliToolStatus = CliToolStatus_Serialize | CliToolStatus_Deserialize;
@@ -120,7 +154,50 @@ export type CliToolStatus_Serialize = {
 	auth_state: CliProbeState,
 };
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
+/**  How the Devpulse helper relates to the local Codex installation. */
+export type CodexConnection = 
+/**  No `codex` executable was found on PATH. */
+"codex_missing" | 
+/**  Codex exists but the helper next to the app executable does not. */
+"helper_missing" | "not_connected" | 
+/**  Registered, but pointing at a different helper than this install. */
+"stale" | "connected";
+
+export type CodexError = "codex_command_failed";
+
+export type CodingSession = CodingSession_Serialize | CodingSession_Deserialize;
+
+export type CodingSession_Deserialize = {
+	id: string,
+	project_id: string,
+	run_id: string,
+	provider: string,
+	external_id?: string | null,
+	root: string,
+	grant_generation: string,
+	revision: number,
+	state: SessionState,
+	outcome: RunOutcome,
+};
+
+export type CodingSession_Serialize = {
+	id: string,
+	project_id: string,
+	run_id: string,
+	provider: string,
+	external_id: string | null,
+	root: string,
+	grant_generation: string,
+	revision: number,
+	state: SessionState,
+	outcome: RunOutcome,
+};
+
+export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
+
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "storage";
+
+export type Decision = "once" | "reject";
 
 export type DeployProvider = "gh" | "vercel" | "railway" | "aws";
 
@@ -256,6 +333,24 @@ export type GitStatusReport_Serialize = {
 	conflicted: number,
 };
 
+export type MilestoneInput = MilestoneInput_Serialize | MilestoneInput_Deserialize;
+
+export type MilestoneInput_Deserialize = {
+	title: string,
+	target_date?: string | null,
+	state: MilestoneState,
+	position: number,
+};
+
+export type MilestoneInput_Serialize = {
+	title: string,
+	target_date: string | null,
+	state: MilestoneState,
+	position: number,
+};
+
+export type MilestoneState = "planned" | "in_progress" | "done";
+
 export type MonitorKind = "http" | "process";
 
 export type MonitorRecord = MonitorRecord_Serialize | MonitorRecord_Deserialize;
@@ -284,6 +379,18 @@ export type MonitorsChecked = {
 	project_id: string,
 };
 
+export type PlanningChanged = PlanningChanged_Serialize | PlanningChanged_Deserialize;
+
+export type PlanningChanged_Deserialize = {
+	project_id?: string | null,
+};
+
+export type PlanningChanged_Serialize = {
+	project_id: string | null,
+};
+
+export type PlanningError = "project_not_found" | "item_not_found" | "invalid_input" | "conflict" | "storage";
+
 export type Project = {
 	id: string,
 	name: string,
@@ -294,6 +401,34 @@ export type Project = {
 export type ProjectEnvReport = {
 	files: EnvFileSummary[],
 	os_names: string[],
+};
+
+export type ProjectMilestone = ProjectMilestone_Serialize | ProjectMilestone_Deserialize;
+
+export type ProjectMilestone_Deserialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	input: MilestoneInput_Deserialize,
+};
+
+export type ProjectMilestone_Serialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	input: MilestoneInput_Serialize,
+};
+
+export type ProjectPlan = ProjectPlan_Serialize | ProjectPlan_Deserialize;
+
+export type ProjectPlan_Deserialize = {
+	tasks: ProjectTask_Deserialize[],
+	milestones: ProjectMilestone_Deserialize[],
+};
+
+export type ProjectPlan_Serialize = {
+	tasks: ProjectTask_Serialize[],
+	milestones: ProjectMilestone_Serialize[],
 };
 
 export type ProjectSnapshot = ProjectSnapshot_Serialize | ProjectSnapshot_Deserialize;
@@ -310,6 +445,26 @@ export type ProjectSnapshot_Serialize = {
 	project_id: string,
 	captured_at: string,
 	git: GitStatusReport_Serialize,
+};
+
+export type ProjectTask = ProjectTask_Serialize | ProjectTask_Deserialize;
+
+export type ProjectTask_Deserialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	input: TaskInput_Deserialize,
+};
+
+export type ProjectTask_Serialize = {
+	id: string,
+	project_id: string,
+	revision: number,
+	created_at: string,
+	updated_at: string,
+	input: TaskInput_Serialize,
 };
 
 export type ProviderError = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out";
@@ -378,6 +533,138 @@ export type PullRequestSummary_Serialize = {
 
 export type PullRequestUnavailable = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out" | "stale_cursor";
 
+export type ReminderInput = {
+	at: string,
+	zone: string,
+	offset_minutes: number,
+};
+
+export type ReminderOccurrence = ReminderOccurrence_Serialize | ReminderOccurrence_Deserialize;
+
+export type ReminderOccurrence_Deserialize = {
+	id: string,
+	project_id: string,
+	task_id: string,
+	reminder_revision: number,
+	title: string,
+	scheduled_at: string,
+	processed_at: string,
+	acknowledged_at?: string | null,
+	actionable: boolean,
+};
+
+export type ReminderOccurrence_Serialize = {
+	id: string,
+	project_id: string,
+	task_id: string,
+	reminder_revision: number,
+	title: string,
+	scheduled_at: string,
+	processed_at: string,
+	acknowledged_at: string | null,
+	actionable: boolean,
+};
+
+export type RunOutcome = "none" | "succeeded" | "denied" | "cancelled" | "failed" | "unknown";
+
+export type SessionApproval = {
+	id: string,
+	project_id: string,
+	session_id: string,
+	run_id: string,
+	revision: number,
+	provider_request_id: string,
+	action: string,
+	resources: string[],
+	state: ApprovalState,
+};
+
+export type SessionCursor = {
+	log_id: string,
+	session_id: string,
+	schema_version: number,
+	after_seq: string,
+	as_of_seq: string,
+};
+
+export type SessionError = "not_found" | "not_trusted" | "consent_required" | "conflict" | "invalid_input" | "unavailable" | "cursor_reset" | "recovering" | "storage";
+
+export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
+
+export type SessionEventPayload = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string };
+
+export type SessionEvent_Deserialize = {
+	id: string,
+	project_id: string,
+	session_id: string,
+	run_id: string,
+	seq: string,
+	schema_version: number,
+	operation_id?: string | null,
+	causation_id?: string | null,
+	occurred_at: string,
+	payload: SessionEventPayload,
+};
+
+export type SessionEvent_Serialize = {
+	id: string,
+	project_id: string,
+	session_id: string,
+	run_id: string,
+	seq: string,
+	schema_version: number,
+	operation_id: string | null,
+	causation_id: string | null,
+	occurred_at: string,
+	payload: SessionEventPayload,
+};
+
+export type SessionGrant = {
+	project_id: string,
+	generation: string,
+	root: string,
+};
+
+export type SessionPage = SessionPage_Serialize | SessionPage_Deserialize;
+
+export type SessionPage_Deserialize = {
+	events: SessionEvent_Deserialize[],
+	cursor: SessionCursor,
+	has_more: boolean,
+};
+
+export type SessionPage_Serialize = {
+	events: SessionEvent_Serialize[],
+	cursor: SessionCursor,
+	has_more: boolean,
+};
+
+export type SessionSnapshot = SessionSnapshot_Serialize | SessionSnapshot_Deserialize;
+
+export type SessionSnapshot_Deserialize = {
+	session: CodingSession_Deserialize,
+	approvals: SessionApproval[],
+	cursor: SessionCursor,
+};
+
+export type SessionSnapshot_Serialize = {
+	session: CodingSession_Serialize,
+	approvals: SessionApproval[],
+	cursor: SessionCursor,
+};
+
+export type SessionState = "starting" | "running" | "awaiting_approval" | "idle" | "interrupted" | "failed" | "unknown";
+
+export type SessionsChanged = SessionsChanged_Serialize | SessionsChanged_Deserialize;
+
+export type SessionsChanged_Deserialize = {
+	project_id?: string | null,
+};
+
+export type SessionsChanged_Serialize = {
+	project_id: string | null,
+};
+
 export type SnapshotCaptured = {
 	project_id: string,
 };
@@ -403,6 +690,39 @@ export type StartupState = {
 	enabled: boolean,
 };
 
+export type TaskInput = TaskInput_Serialize | TaskInput_Deserialize;
+
+export type TaskInput_Deserialize = {
+	title: string,
+	details: string,
+	status: TaskStatus,
+	due_date?: string | null,
+	milestone_id?: string | null,
+	reminder?: ReminderInput | null,
+};
+
+export type TaskInput_Serialize = {
+	title: string,
+	details: string,
+	status: TaskStatus,
+	due_date: string | null,
+	milestone_id: string | null,
+	reminder: ReminderInput | null,
+};
+
+export type TaskStatus = "todo" | "in_progress" | "blocked" | "done";
+
+export type TerraformCheckChanged = {
+	project_id: string,
+};
+
+export type TerraformCheckStatus = "configuration_read" | "warnings" | "no_root_configuration" | "unavailable";
+
+export type TerraformCheckSummary = {
+	status: TerraformCheckStatus,
+	checked_at: string,
+};
+
 export type TerraformCounts = {
 	add: number,
 	change: number,
@@ -413,6 +733,12 @@ export type TerraformCounts = {
 export type TerraformDependency = {
 	dependent: string,
 	dependency: string,
+};
+
+export type TerraformModules = {
+	/**  Slash-separated project-relative paths. The empty path is the project root. */
+	directories: string[],
+	incomplete: boolean,
 };
 
 export type TerraformNode = {

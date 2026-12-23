@@ -1,0 +1,733 @@
+use super::SqliteProjectRepository;
+use async_trait::async_trait;
+use devpulse_core::*;
+use sqlx::{Row, SqliteConnection};
+use uuid::Uuid;
+fn er(_: sqlx::Error) -> SessionError {
+    SessionError::Storage
+}
+/// A provider reusing an identity is its protocol error, not a storage failure.
+fn duplicate(error: sqlx::Error) -> SessionError {
+    match error.as_database_error() {
+        Some(e) if e.is_unique_violation() => SessionError::Conflict,
+        _ => SessionError::Storage,
+    }
+}
+fn event(s: &CodingSession, payload: SessionEventPayload) -> ProviderEvent {
+    ProviderEvent {
+        id: Uuid::new_v4(),
+        session_id: s.id,
+        run_id: s.run_id,
+        payload,
+    }
+}
+fn state_changed(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
+    SessionEventPayload::StateChanged { state, outcome }
+}
+fn enc<T: serde::Serialize>(v: &T) -> Result<String, SessionError> {
+    serde_json::to_string(v).map_err(|_| SessionError::Storage)
+}
+fn dec<T: serde::de::DeserializeOwned>(s: String) -> Result<T, SessionError> {
+    serde_json::from_str(&s).map_err(|_| SessionError::Storage)
+}
+async fn session(
+    c: &mut SqliteConnection,
+    p: Uuid,
+    id: Uuid,
+) -> Result<CodingSession, SessionError> {
+    dec(
+        sqlx::query_scalar("SELECT payload FROM coding_sessions WHERE project_id=? AND id=?")
+            .bind(p.to_string())
+            .bind(id.to_string())
+            .fetch_optional(c)
+            .await
+            .map_err(er)?
+            .ok_or(SessionError::NotFound)?,
+    )
+}
+async fn grant(c: &mut SqliteConnection, p: Uuid) -> Result<Option<SessionGrant>, SessionError> {
+    let r=sqlx::query("SELECT generation,root FROM session_grants g JOIN projects p ON p.id=g.project_id WHERE project_id=? AND p.trusted=1 AND p.root_path=g.root").bind(p.to_string()).fetch_optional(c).await.map_err(er)?;
+    r.map(|r| {
+        Ok(SessionGrant {
+            project_id: p,
+            generation: r
+                .get::<String, _>(0)
+                .parse()
+                .map_err(|_| SessionError::Storage)?,
+            root: r.get(1),
+        })
+    })
+    .transpose()
+}
+async fn store(c: &mut SqliteConnection, s: &CodingSession) -> Result<(), SessionError> {
+    sqlx::query("UPDATE coding_sessions SET payload=? WHERE id=?")
+        .bind(enc(s)?)
+        .bind(s.id.to_string())
+        .execute(c)
+        .await
+        .map_err(er)?;
+    Ok(())
+}
+async fn operation(c: &mut SqliteConnection, id: Uuid) -> Result<SessionOperation, SessionError> {
+    dec(
+        sqlx::query_scalar("SELECT payload FROM session_commands WHERE id=?")
+            .bind(id.to_string())
+            .fetch_one(c)
+            .await
+            .map_err(er)?,
+    )
+}
+async fn save_op(c: &mut SqliteConnection, o: &SessionOperation) -> Result<(), SessionError> {
+    sqlx::query("UPDATE session_commands SET payload=? WHERE id=?")
+        .bind(enc(o)?)
+        .bind(o.id.to_string())
+        .execute(c)
+        .await
+        .map_err(er)?;
+    Ok(())
+}
+async fn void_pending(c: &mut SqliteConnection, session: Uuid) -> Result<(), SessionError> {
+    sqlx::query("UPDATE session_approvals SET payload=json_set(payload,'$.state','unavailable') WHERE session_id=? AND json_extract(payload,'$.state')='pending'")
+        .bind(session.to_string())
+        .execute(c)
+        .await
+        .map_err(er)?;
+    Ok(())
+}
+/// Records a command's final state. History belongs to the session's current run, so a
+/// superseded command settles silently instead of altering the run that replaced it.
+async fn settle(
+    c: &mut SqliteConnection,
+    o: &mut SessionOperation,
+    s: &mut CodingSession,
+    state: CommandState,
+    now: &str,
+) -> Result<(), SessionError> {
+    if o.state == state {
+        return Ok(());
+    }
+    o.state = state.clone();
+    save_op(c, o).await?;
+    if o.run_id == s.run_id {
+        let changed = SessionEventPayload::CommandChanged {
+            operation_id: o.id,
+            state,
+        };
+        let changed = event(s, changed);
+        append(c, s, changed, Some(o.id), now).await?;
+    }
+    Ok(())
+}
+/// Settles a command that never took effect. Only an unsent launch ends its run; an
+/// unsent stop or reply leaves the run as it was.
+async fn settle_unsent(
+    c: &mut SqliteConnection,
+    o: &mut SessionOperation,
+    state: CommandState,
+    now: &str,
+) -> Result<(), SessionError> {
+    let mut s = session(c, o.project_id, o.session_id).await?;
+    settle(c, o, &mut s, state, now).await?;
+    if o.run_id == s.run_id
+        && matches!(
+            o.kind,
+            CommandKind::Start { .. } | CommandKind::Resume { .. }
+        )
+    {
+        let ended = event(
+            &s,
+            state_changed(SessionState::Interrupted, RunOutcome::Cancelled),
+        );
+        append(c, &mut s, ended, Some(o.id), now).await?;
+    }
+    Ok(())
+}
+/// The state a run's full provider history ends in, if it says anything about state.
+fn projected(events: &[ProviderEvent]) -> Option<(SessionState, RunOutcome)> {
+    let mut last = None;
+    for e in events {
+        match &e.payload {
+            SessionEventPayload::StateChanged { state, outcome } => {
+                last = Some((state.clone(), outcome.clone()));
+            }
+            SessionEventPayload::ApprovalAsked { .. } => {
+                last = Some((SessionState::AwaitingApproval, RunOutcome::None));
+            }
+            _ => {}
+        }
+    }
+    last
+}
+async fn append(
+    c: &mut SqliteConnection,
+    s: &mut CodingSession,
+    e: ProviderEvent,
+    op: Option<Uuid>,
+    now: &str,
+) -> Result<(), SessionError> {
+    e.validate()?;
+    if e.session_id != s.id || e.run_id != s.run_id {
+        return Err(SessionError::Conflict);
+    }
+    if let Some(old) =
+        sqlx::query_scalar::<_, String>("SELECT payload FROM session_events WHERE id=?")
+            .bind(e.id.to_string())
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(er)?
+    {
+        let old: SessionEvent = dec(old)?;
+        if old.payload != e.payload || old.session_id != e.session_id || old.run_id != e.run_id {
+            return Err(SessionError::Conflict);
+        }
+        return Ok(());
+    }
+    match &e.payload {
+        SessionEventPayload::StateChanged { state, outcome } => {
+            s.state = state.clone();
+            s.outcome = outcome.clone();
+            if s.state.is_settled() {
+                void_pending(c, s.id).await?;
+            }
+        }
+        SessionEventPayload::ApprovalAsked { approval: a } => {
+            if a.project_id != s.project_id || a.session_id != s.id || a.run_id != s.run_id {
+                return Err(SessionError::Conflict);
+            }
+            if a.state != ApprovalState::Pending || a.revision != 1 {
+                return Err(SessionError::InvalidInput);
+            }
+            sqlx::query("INSERT INTO session_approvals VALUES(?,?,?)")
+                .bind(a.id.to_string())
+                .bind(s.id.to_string())
+                .bind(enc(a)?)
+                .execute(&mut *c)
+                .await
+                .map_err(duplicate)?;
+            s.state = SessionState::AwaitingApproval;
+        }
+        SessionEventPayload::ApprovalResolved { approval_id, .. } => {
+            let row: Option<String> = sqlx::query_scalar(
+                "SELECT payload FROM session_approvals WHERE id=? AND session_id=?",
+            )
+            .bind(approval_id.to_string())
+            .bind(s.id.to_string())
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(er)?;
+            let mut a: SessionApproval = dec(row.ok_or(SessionError::Conflict)?)?;
+            if a.run_id != s.run_id {
+                return Err(SessionError::Conflict);
+            }
+            if a.state != ApprovalState::Resolved {
+                a.state = ApprovalState::Resolved;
+                a.revision = a.revision.checked_add(1).ok_or(SessionError::Conflict)?;
+            }
+            sqlx::query("UPDATE session_approvals SET payload=? WHERE id=?")
+                .bind(enc(&a)?)
+                .bind(a.id.to_string())
+                .execute(&mut *c)
+                .await
+                .map_err(er)?;
+        }
+        _ => {}
+    }
+    s.revision = s.revision.checked_add(1).ok_or(SessionError::Conflict)?;
+    let mut ev = SessionEvent {
+        id: e.id,
+        project_id: s.project_id,
+        session_id: s.id,
+        run_id: s.run_id,
+        seq: String::new(),
+        schema_version: 1,
+        operation_id: op,
+        causation_id: None,
+        occurred_at: now.into(),
+        payload: e.payload,
+    };
+    let n = sqlx::query("INSERT INTO session_events(id,session_id,payload) VALUES(?,?,?)")
+        .bind(ev.id.to_string())
+        .bind(s.id.to_string())
+        .bind(enc(&ev)?)
+        .execute(&mut *c)
+        .await
+        .map_err(er)?
+        .last_insert_rowid();
+    ev.seq = n.to_string();
+    sqlx::query("UPDATE session_events SET payload=? WHERE seq=?")
+        .bind(enc(&ev)?)
+        .bind(n)
+        .execute(&mut *c)
+        .await
+        .map_err(er)?;
+    store(c, s).await
+}
+#[async_trait]
+impl SessionRepository for SqliteProjectRepository {
+    async fn grant(&self, p: Uuid) -> Result<Option<SessionGrant>, SessionError> {
+        grant(&mut *self.pool.acquire().await.map_err(er)?, p).await
+    }
+    async fn set_grant(
+        &self,
+        p: Uuid,
+        on: bool,
+        root: String,
+    ) -> Result<Option<SessionGrant>, SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let r = sqlx::query("SELECT trusted,root_path FROM projects WHERE id=?")
+            .bind(p.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(er)?
+            .ok_or(SessionError::NotFound)?;
+        if on && (!r.get::<bool, _>(0) || r.get::<String, _>(1) != root) {
+            return Err(SessionError::NotTrusted);
+        }
+        sqlx::query("DELETE FROM session_grants WHERE project_id=?")
+            .bind(p.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(er)?;
+        if on {
+            sqlx::query("INSERT INTO session_grants VALUES(?,?,?)")
+                .bind(p.to_string())
+                .bind(Uuid::new_v4().to_string())
+                .bind(root)
+                .execute(&mut *tx)
+                .await
+                .map_err(er)?;
+        } else {
+            sqlx::query("UPDATE session_approvals SET payload=json_set(payload,'$.state','unavailable') WHERE session_id IN(SELECT id FROM coding_sessions WHERE project_id=?) AND json_extract(payload,'$.state')='pending'").bind(p.to_string()).execute(&mut *tx).await.map_err(er)?;
+        }
+        let g = grant(&mut tx, p).await?;
+        tx.commit().await.map_err(er)?;
+        Ok(g)
+    }
+    async fn list_sessions(
+        &self,
+        p: Uuid,
+        t: Option<Uuid>,
+    ) -> Result<Vec<CodingSession>, SessionError> {
+        let rows=sqlx::query_scalar::<_,String>("SELECT s.payload FROM coding_sessions s WHERE s.project_id=? AND (? IS NULL OR EXISTS(SELECT 1 FROM task_session_links l WHERE l.session_id=s.id AND l.task_id=?)) ORDER BY s.id").bind(p.to_string()).bind(t.map(|t|t.to_string())).bind(t.map(|t|t.to_string())).fetch_all(&self.pool).await.map_err(er)?;
+        rows.into_iter().map(dec).collect()
+    }
+    async fn link_task(&self, p: Uuid, t: Uuid, s: Uuid) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        session(&mut tx, p, s).await?;
+        let task: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM project_tasks WHERE id=? AND project_id=?")
+                .bind(t.to_string())
+                .bind(p.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(er)?;
+        task.ok_or(SessionError::NotFound)?;
+        sqlx::query("INSERT OR IGNORE INTO task_session_links VALUES(?,?,?)")
+            .bind(t.to_string())
+            .bind(s.to_string())
+            .bind(p.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(er)?;
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn prepare(
+        &self,
+        p: Uuid,
+        sid: Option<Uuid>,
+        tid: Option<Uuid>,
+        key: Uuid,
+        g: Uuid,
+        kind: CommandKind,
+        now: String,
+    ) -> Result<SessionOperation, SessionError> {
+        kind.validate()?;
+        chrono::DateTime::parse_from_rfc3339(&now).map_err(|_| SessionError::InvalidInput)?;
+        let stop = matches!(kind, CommandKind::Stop);
+        // Stopping needs no consent, so its retry must survive a consent change.
+        let consent = if stop { Uuid::nil() } else { g };
+        let fingerprint = enc(&(p, sid, tid, consent, &kind))?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        if let Some(r) = sqlx::query("SELECT fingerprint,payload FROM session_commands WHERE key=?")
+            .bind(key.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(er)?
+        {
+            if r.get::<String, _>(0) != fingerprint {
+                return Err(SessionError::Conflict);
+            }
+            return dec(r.get(1));
+        }
+        let gr = grant(&mut tx, p).await?;
+        if !stop && gr.as_ref().is_none_or(|x| x.generation != g) {
+            return Err(SessionError::ConsentRequired);
+        }
+        let mut s = if let CommandKind::Start { .. } = &kind {
+            if sid.is_some() || tid.is_none() {
+                return Err(SessionError::InvalidInput);
+            }
+            let gr = gr.ok_or(SessionError::ConsentRequired)?;
+            CodingSession {
+                id: Uuid::new_v4(),
+                project_id: p,
+                run_id: Uuid::new_v4(),
+                provider: "fake".into(),
+                external_id: None,
+                root: gr.root,
+                grant_generation: g,
+                revision: 1,
+                state: SessionState::Starting,
+                outcome: RunOutcome::None,
+            }
+        } else {
+            let mut s = session(&mut tx, p, sid.ok_or(SessionError::InvalidInput)?).await?;
+            if !stop && s.grant_generation != g {
+                return Err(SessionError::ConsentRequired);
+            }
+            let allowed = match &kind {
+                CommandKind::Resume { .. } => {
+                    matches!(s.state, SessionState::Idle | SessionState::Interrupted)
+                }
+                CommandKind::Reply { .. } => s.state == SessionState::AwaitingApproval,
+                _ => !s.state.is_settled(),
+            };
+            if !allowed {
+                return Err(SessionError::Conflict);
+            }
+            if matches!(kind, CommandKind::Resume { .. }) {
+                s.run_id = Uuid::new_v4();
+            }
+            s
+        };
+        if let CommandKind::Reply {
+            approval_id,
+            expected_revision,
+            ..
+        } = &kind
+        {
+            let a: SessionApproval = dec(sqlx::query_scalar(
+                "SELECT payload FROM session_approvals WHERE id=? AND session_id=?",
+            )
+            .bind(approval_id.to_string())
+            .bind(s.id.to_string())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(er)?
+            .ok_or(SessionError::Conflict)?)?;
+            if a.state != ApprovalState::Pending
+                || a.revision != *expected_revision
+                || a.run_id != s.run_id
+            {
+                return Err(SessionError::Conflict);
+            }
+        }
+        if matches!(kind, CommandKind::Start { .. }) {
+            sqlx::query("INSERT INTO coding_sessions VALUES(?,?,?)")
+                .bind(s.id.to_string())
+                .bind(p.to_string())
+                .bind(enc(&s)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(er)?;
+            let n=sqlx::query("INSERT INTO task_session_links SELECT id,?,project_id FROM project_tasks WHERE id=? AND project_id=?").bind(s.id.to_string()).bind(tid.unwrap().to_string()).bind(p.to_string()).execute(&mut *tx).await.map_err(er)?.rows_affected();
+            if n == 0 {
+                return Err(SessionError::NotFound);
+            }
+        }
+        let o = SessionOperation {
+            id: Uuid::new_v4(),
+            project_id: p,
+            session_id: s.id,
+            run_id: s.run_id,
+            grant_generation: s.grant_generation,
+            key,
+            kind,
+            state: CommandState::Prepared,
+        };
+        sqlx::query(
+            "INSERT INTO session_commands(id,session_id,key,fingerprint,payload) VALUES(?,?,?,?,?)",
+        )
+        .bind(o.id.to_string())
+        .bind(o.session_id.to_string())
+        .bind(key.to_string())
+        .bind(fingerprint)
+        .bind(enc(&o)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(er)?;
+        let opening = match &o.kind {
+            CommandKind::Start { .. } => Some(SessionEventPayload::SessionCreated),
+            CommandKind::Resume { .. } => {
+                Some(state_changed(SessionState::Starting, RunOutcome::None))
+            }
+            _ => None,
+        };
+        let prepared = SessionEventPayload::CommandChanged {
+            operation_id: o.id,
+            state: CommandState::Prepared,
+        };
+        for payload in opening.into_iter().chain([prepared]) {
+            let e = event(&s, payload);
+            append(&mut tx, &mut s, e, Some(o.id), &now).await?;
+        }
+        tx.commit().await.map_err(er)?;
+        Ok(o)
+    }
+    async fn mark_dispatching(&self, id: Uuid) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut o = operation(&mut tx, id).await?;
+        if o.state != CommandState::Prepared {
+            return Err(SessionError::Conflict);
+        }
+        let s = session(&mut tx, o.project_id, o.session_id).await?;
+        if !matches!(o.kind, CommandKind::Stop)
+            && grant(&mut tx, o.project_id)
+                .await?
+                .is_none_or(|g| g.generation != o.grant_generation || g.root != s.root)
+        {
+            return Err(SessionError::ConsentRequired);
+        }
+        if let CommandKind::Reply {
+            approval_id,
+            expected_revision,
+            ..
+        } = &o.kind
+        {
+            let a: SessionApproval = dec(sqlx::query_scalar(
+                "SELECT payload FROM session_approvals WHERE id=?",
+            )
+            .bind(approval_id.to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(er)?)?;
+            if a.state != ApprovalState::Pending
+                || a.revision != *expected_revision
+                || a.run_id != o.run_id
+            {
+                return Err(SessionError::Conflict);
+            }
+            let mut claimed = a;
+            claimed.revision = claimed
+                .revision
+                .checked_add(1)
+                .ok_or(SessionError::Conflict)?;
+            sqlx::query("UPDATE session_approvals SET payload=? WHERE id=?")
+                .bind(enc(&claimed)?)
+                .bind(claimed.id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(er)?;
+        }
+        o.state = CommandState::Dispatching;
+        save_op(&mut tx, &o).await?;
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn apply(
+        &self,
+        id: Uuid,
+        events: Vec<ProviderEvent>,
+        now: String,
+    ) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut o = operation(&mut tx, id).await?;
+        if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
+            return Err(SessionError::Conflict);
+        }
+        let mut s = session(&mut tx, o.project_id, o.session_id).await?;
+        for e in events {
+            append(&mut tx, &mut s, e, Some(id), &now).await?;
+        }
+        settle(&mut tx, &mut o, &mut s, CommandState::Acknowledged, &now).await?;
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn cancel_prepared(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut o = operation(&mut tx, id).await?;
+        if o.state != CommandState::Prepared {
+            return Err(SessionError::Conflict);
+        }
+        settle_unsent(&mut tx, &mut o, CommandState::Cancelled, &now).await?;
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn mark_not_dispatched(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut o = operation(&mut tx, id).await?;
+        if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
+            return Err(SessionError::Conflict);
+        }
+        settle_unsent(&mut tx, &mut o, CommandState::Failed, &now).await?;
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn mark_uncertain(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut o = operation(&mut tx, id).await?;
+        if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
+            return Err(SessionError::Conflict);
+        }
+        let mut s = session(&mut tx, o.project_id, o.session_id).await?;
+        settle(&mut tx, &mut o, &mut s, CommandState::Unknown, &now).await?;
+        if o.run_id == s.run_id && !s.state.is_settled() && s.state != SessionState::Unknown {
+            let e = event(
+                &s,
+                state_changed(SessionState::Unknown, RunOutcome::Unknown),
+            );
+            append(&mut tx, &mut s, e, Some(id), &now).await?;
+        }
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn pending_operations(&self) -> Result<Vec<SessionOperation>, SessionError> {
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT c.payload,s.payload FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE json_extract(c.payload,'$.state') IN('prepared','dispatching','unknown') ORDER BY c.rowid")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(er)?;
+        let mut pending = vec![];
+        for (o, s) in rows {
+            let (o, s): (SessionOperation, CodingSession) = (dec(o)?, dec(s)?);
+            // An unknown command stays unknown in history, but once its run has ended
+            // or been replaced there is nothing left to reconcile.
+            if o.state != CommandState::Unknown || (o.run_id == s.run_id && !s.state.is_settled()) {
+                pending.push(o);
+            }
+        }
+        Ok(pending)
+    }
+    async fn recovery_sessions(&self) -> Result<Vec<CodingSession>, SessionError> {
+        let all: Vec<CodingSession> =
+            sqlx::query_scalar::<_, String>("SELECT payload FROM coding_sessions")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(er)?
+                .into_iter()
+                .map(dec)
+                .collect::<Result<_, _>>()?;
+        Ok(all.into_iter().filter(|s| !s.state.is_settled()).collect())
+    }
+    async fn reconcile_session(
+        &self,
+        id: Uuid,
+        truth: ProviderTruth,
+        now: String,
+    ) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut s: CodingSession = dec(sqlx::query_scalar(
+            "SELECT payload FROM coding_sessions WHERE id=?",
+        )
+        .bind(id.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(er)?)?;
+        let next = match truth.status {
+            TruthStatus::Applied => {
+                let next = projected(&truth.events);
+                for e in truth.events {
+                    append(&mut tx, &mut s, e, None, &now).await?;
+                }
+                next
+            }
+            TruthStatus::PermissionUnavailable => {
+                Some((SessionState::Interrupted, RunOutcome::Unknown))
+            }
+            _ => Some((SessionState::Unknown, RunOutcome::Unknown)),
+        };
+        if let Some((state, outcome)) = next
+            && (state != s.state || outcome != s.outcome)
+        {
+            let e = event(&s, state_changed(state, outcome));
+            append(&mut tx, &mut s, e, None, &now).await?;
+        }
+        tx.commit().await.map_err(er)?;
+        Ok(())
+    }
+    async fn snapshot(&self, p: Uuid, id: Uuid) -> Result<SessionSnapshot, SessionError> {
+        let mut tx = self.pool.begin().await.map_err(er)?;
+        let s = session(&mut tx, p, id).await?;
+        let log: String = sqlx::query_scalar("SELECT id FROM session_log_identity")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(er)?;
+        let n: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(seq),0) FROM session_events")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(er)?;
+        let approvals = sqlx::query_scalar::<_, String>(
+            "SELECT payload FROM session_approvals WHERE session_id=?",
+        )
+        .bind(id.to_string())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(er)?
+        .into_iter()
+        .map(dec)
+        .collect::<Result<_, _>>()?;
+        Ok(SessionSnapshot {
+            session: s,
+            approvals,
+            cursor: SessionCursor {
+                log_id: log.parse().map_err(|_| SessionError::Storage)?,
+                session_id: id,
+                schema_version: 1,
+                after_seq: n.to_string(),
+                as_of_seq: n.to_string(),
+            },
+        })
+    }
+    async fn page(
+        &self,
+        p: Uuid,
+        mut c: SessionCursor,
+        limit: u32,
+    ) -> Result<SessionPage, SessionError> {
+        let snap = self.snapshot(p, c.session_id).await?;
+        let a = c
+            .after_seq
+            .parse::<i64>()
+            .map_err(|_| SessionError::CursorReset)?;
+        let high = c
+            .as_of_seq
+            .parse::<i64>()
+            .map_err(|_| SessionError::CursorReset)?;
+        let latest = snap
+            .cursor
+            .as_of_seq
+            .parse::<i64>()
+            .map_err(|_| SessionError::Storage)?;
+        if c.log_id != snap.cursor.log_id
+            || c.schema_version != 1
+            || a < 0
+            || high < a
+            || high > latest
+        {
+            return Err(SessionError::CursorReset);
+        }
+        if limit == 0 || limit > 100 {
+            return Err(SessionError::InvalidInput);
+        }
+        if a == high {
+            c.as_of_seq = latest.to_string();
+        }
+        let high = c.as_of_seq.parse::<i64>().unwrap();
+        let mut events:Vec<SessionEvent>=sqlx::query_scalar::<_,String>("SELECT payload FROM session_events WHERE session_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?").bind(c.session_id.to_string()).bind(a).bind(high).bind(limit+1).fetch_all(&self.pool).await.map_err(er)?.into_iter().map(dec).collect::<Result<_,_>>()?;
+        let has_more = events.len() > limit as usize;
+        events.truncate(limit as usize);
+        c.after_seq = if has_more {
+            events.last().unwrap().seq.clone()
+        } else {
+            high.to_string()
+        };
+        Ok(SessionPage {
+            events,
+            cursor: c,
+            has_more,
+        })
+    }
+    async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
+        sqlx::query_scalar::<_,String>("SELECT a.payload FROM session_approvals a JOIN coding_sessions s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation')").fetch_all(&self.pool).await.map_err(er)?.into_iter().map(dec).collect()
+    }
+}

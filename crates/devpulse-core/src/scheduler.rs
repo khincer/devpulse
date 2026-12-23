@@ -75,6 +75,15 @@ impl<C: Clock> Scheduler<C> {
 
     /// Only supplied targets remain enabled; new or changed ones wait one interval.
     pub fn sync_targets(&mut self, targets: impl IntoIterator<Item = (Uuid, Duration)>) {
+        self.sync(targets, false);
+    }
+
+    /// New or changed targets become due immediately; existing cadence and backoff are retained.
+    pub fn sync_targets_immediate(&mut self, targets: impl IntoIterator<Item = (Uuid, Duration)>) {
+        self.sync(targets, true);
+    }
+
+    fn sync(&mut self, targets: impl IntoIterator<Item = (Uuid, Duration)>, immediate: bool) {
         let now = self.clock.now();
         let targets = targets.into_iter().collect::<BTreeMap<_, _>>();
 
@@ -88,9 +97,14 @@ impl<C: Clock> Scheduler<C> {
 
         for (id, interval) in targets {
             let interval = interval.max(MIN_INTERVAL);
+            let next_due = if immediate {
+                now
+            } else {
+                now.saturating_add(interval)
+            };
             let state = self.targets.entry(id).or_insert_with(|| Target {
                 interval,
-                next_due: now.saturating_add(interval),
+                next_due,
                 enabled: true,
                 failures: 0,
                 lease: None,
@@ -99,7 +113,7 @@ impl<C: Clock> Scheduler<C> {
             if !state.enabled || state.interval != interval {
                 state.enabled = true;
                 state.interval = interval;
-                state.next_due = now.saturating_add(interval);
+                state.next_due = next_due;
                 state.failures = 0;
                 if let Some(lease) = &mut state.lease {
                     lease.rescheduled = true;

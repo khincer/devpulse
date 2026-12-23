@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse — tab redesign mockups (variant C)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--text:#f2f2f2;--chrome:#0c0c0c;--workspace:#080808;--surface:#101010;--hi:#1a1a1a;--line:#2a2a2a;--ctl:#686868;--muted:#a3a3a3;--accent:#8fc4ff;--ink:#081321;--ok:#92d7a3;--warn:#ebbc7d;--bad:#f5a0a0;--r:10px;
+font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--workspace);color:var(--text);font-size:14px;line-height:1.5}
+.mono,code{font-family:"Cascadia Mono",Consolas,monospace}
+.app{display:grid;grid-template-columns:208px 1fr;min-height:100vh}
+aside{background:var(--chrome);border-right:1px solid var(--line);padding:16px 12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px}
+.proj{display:block;padding:8px 10px;border-radius:8px;color:var(--muted)}
+.proj small{display:block;font-size:11px}
+.proj.on{background:var(--hi);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+main{min-width:0;padding:0 28px 48px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 -28px 22px;padding:0 28px;overflow-x:auto;position:sticky;top:0;background:var(--workspace);z-index:3}
+.tab{font:inherit;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:14px 16px;color:var(--muted);cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--text)}
+.tab[aria-selected=true]{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.tab:focus-visible,.btn:focus-visible,.item:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pane{display:none}.pane.on{display:block}
+.head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+.head h1{font-size:24px;letter-spacing:-.02em;line-height:1.2}
+.sub{color:var(--muted);font-size:12.5px}
+.btn{font:inherit;font-size:13px;font-weight:600;padding:7px 14px;min-height:34px;border-radius:8px;border:1px solid var(--ctl);background:transparent;color:var(--text);cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--ink);border-color:var(--accent)}
+.btn.q{border-color:var(--line);color:var(--muted);font-weight:500}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:600}
+.pad{padding:18px}
+.grid{display:grid;gap:18px;align-items:start}
+.g-main-rail{grid-template-columns:minmax(0,1fr) 380px}
+.g-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stack{display:grid;gap:18px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none;display:inline-block}
+.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}.run{background:var(--accent)}
+.off{background:transparent;border:1.5px solid var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--text);white-space:nowrap}
+.pill.br{border-color:#3d5a78;color:var(--accent)}
+.tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);background:#0c0c0c}
+select,input{font:inherit;font-size:13px;background:var(--hi);color:var(--text);border:1px solid var(--ctl);border-radius:8px;padding:6px 10px;min-height:34px}
+input{min-width:220px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 16px}
+.kpi b{display:block;font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.kpi span{color:var(--muted);font-size:12px}.kpi.z b{color:var(--muted);font-weight:400}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;font-weight:500;color:var(--muted);text-align:left;padding:9px 18px;background:#0c0c0c;border-bottom:1px solid var(--line)}
+td{padding:11px 18px;border-bottom:1px solid var(--line);font-size:13.5px;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--hi)}
+.cell{display:flex;align-items:center;gap:10px}
+.item{display:flex;align-items:center;gap:12px;padding:11px 18px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:last-child{border-bottom:0}.item:hover{background:var(--hi)}
+.item .m{flex:1;min-width:0}.item .m b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item.sel{background:var(--hi);box-shadow:inset 2px 0 0 var(--accent)}
+.time{color:var(--muted);font-size:12px;white-space:nowrap}
+.lane{width:44px;flex:none;position:relative;height:30px;align-self:stretch;margin:-11px 0}
+.lane::before{content:"";position:absolute;left:10px;top:0;bottom:0;width:2px;background:#92d7a3}
+.lane i{position:absolute;left:5px;top:50%;margin-top:-6px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid #92d7a3}
+.lane.l2::after{content:"";position:absolute;left:28px;top:0;bottom:0;width:2px;background:#ebbc7d}
+.lane.l2 i{left:23px;border-color:#ebbc7d}
+dl.kv{display:grid;grid-template-columns:90px 1fr;gap:8px 12px;padding:16px 18px;font-size:13px}
+dl.kv dt{color:var(--muted)}dl.kv dd{min-width:0;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:16px 18px}
+.chip{font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;background:var(--hi);border-radius:6px;padding:4px 9px}
+.mon{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;padding:18px}
+.mc{background:var(--hi);border-radius:8px;padding:14px}
+.mc .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.mc b{font-weight:600}.mc .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.spark{display:flex;align-items:flex-end;gap:2px;height:26px;margin-top:8px}.spark i{flex:1;background:#3a3a3a;border-radius:1px}.spark i.b{background:var(--bad)}.spark i.n{background:var(--accent)}
+.graph{padding:22px;min-height:300px;display:flex;align-items:center;justify-content:center;gap:36px;background:radial-gradient(circle at 1px 1px,#1c1c1c 1px,transparent 0) 0 0/18px 18px}
+.node{border:1px solid var(--ctl);background:var(--surface);border-radius:8px;padding:10px 16px;font-size:12.5px}
+.node.root{border-color:var(--accent);color:var(--accent)}
+.col{display:grid;gap:14px}.arrow{color:var(--muted)}
+.counts{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
+.counts div{padding:14px 16px}.counts div+div{border-left:1px solid var(--line)}
+.counts b{display:block;font-size:24px;font-weight:600}.counts span{font-size:12px;color:var(--muted)}
+.drawer-hint{margin-top:18px;border:1px dashed var(--ctl);border-radius:var(--r);padding:12px 16px;color:var(--muted);font-size:12.5px}
+.pager{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+.tog{width:36px;height:20px;border-radius:999px;background:var(--accent);position:relative;display:inline-block}.tog::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--ink)}
+.tog.o{background:#3a3a3a}.tog.o::after{right:auto;left:3px;background:#bbb}
+.row{display:flex;align-items:center;gap:14px;padding:13px 18px;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}
+.row .m{flex:1}.row .m b{display:block;font-weight:600}.row .m span{color:var(--muted);font-size:12.5px}
+@media (max-width:1100px){.g-main-rail,.g-2{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:760px){.app{grid-template-columns:1fr}aside{display:none}main{padding:0 14px 32px}.tabs{margin:0 -14px 18px;padding:0 14px}}
+@media (prefers-reduced-motion:no-preference){tbody tr,.item,.tab,.btn{transition:background .15s,color .15s}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside aria-label="Projects">
+  <div class="eyebrow">Projects (6)</div>
+  <a class="proj on">devpulse<small>D:\projects</small></a>
+  <a class="proj">dot-task<small>D:\projects</small></a>
+  <a class="proj">sample-monorepo<small>D:\projects\work</small></a>
+  <a class="proj">sample-monorepo<small>D:\archive</small></a>
+  <a class="proj">incer-crea<small>D:\projects</small></a>
+  <a class="proj">portfolio<small>D:\projects</small></a>
+</aside>
+<main>
+<nav class="tabs" role="tablist" aria-label="Workspace sections">
+  <button class="tab" role="tab" data-p="overview">Overview</button>
+  <button class="tab" role="tab" data-p="git">Git</button>
+  <button class="tab" role="tab" data-p="deploy">Deployments</button>
+  <button class="tab" role="tab" data-p="monitor">Monitoring</button>
+  <button class="tab" role="tab" data-p="tf">Terraform</button>
+  <button class="tab" role="tab" data-p="env">Environment</button>
+  <button class="tab" role="tab" data-p="tool">Toolchain</button>
+</nav>
+
+<!-- OVERVIEW (approved C) -->
+<section class="pane" id="overview">
+  <div class="head"><div><div class="sub">PROJECT WORKSPACE</div><h1>devpulse</h1><div class="sub mono">D:\projects\devpulse</div></div>
+  <div style="display:flex;gap:8px"><button class="btn q">Change folder</button><button class="btn primary">Capture snapshot</button></div></div>
+  <div class="grid g-main-rail">
+    <div class="card"><header><div><h2>Git snapshot</h2><div class="sub">Working tree changes</div></div><span class="sub">Dec 15, 2026, 3:38 PM ▾</span></header>
+      <div class="pad"><div class="cell" style="margin-bottom:14px"><b class="mono">feat/background-terraform-check</b><span class="pill mono" style="margin-left:auto">08639f4d93</span></div>
+      <div class="kpis" style="margin:0"><div class="kpi z"><b>0</b><span>Staged</span></div><div class="kpi"><b style="color:var(--warn)">28</b><span>Unstaged</span></div><div class="kpi"><b style="color:var(--warn)">22</b><span>Untracked</span></div><div class="kpi z"><b>0</b><span>Conflicts</span></div></div></div></div>
+    <div class="stack"><div class="card"><header><h2>Checks</h2><span class="sub">2 need attention</span></header>
+      <div class="row"><span class="dot warn"></span><div class="m"><b>Terraform</b><span>No root configuration</span></div></div>
+      <div class="row"><span class="dot off"></span><div class="m"><b>Delivery activity</b><span>Unavailable</span></div></div></div>
+      <div class="card"><header><h2>Access</h2></header><div class="row"><span class="dot ok"></span><div class="m"><b>Trusted folder</b></div><button class="btn q">Revoke</button></div><div class="row"><div class="m"><b>Share with agents</b></div><span class="tog"></span></div></div></div>
+  </div>
+</section>
+
+<!-- GIT -->
+<section class="pane" id="git">
+  <div class="head"><div><div class="sub">DEVPULSE</div><h1>Git</h1></div>
+    <div style="display:flex;gap:8px;align-items:center"><span class="pill br mono">feat/background-terraform-check</span><button class="btn q">Refresh</button></div></div>
+  <div class="card" style="margin-bottom:18px"><header><div class="cell"><span class="dot warn"></span><h2>Uncommitted changes</h2></div><span class="sub">50 files · 28 unstaged · 22 untracked</span></header>
+    <div class="chips" style="padding:12px 18px"><span class="chip">M Cargo.lock</span><span class="chip">M README.md</span><span class="chip">M src/App.tsx</span><span class="chip">?? src-tauri/src/agent_ipc.rs</span><span class="chip">?? docs/mcp/</span><span class="chip" style="color:var(--accent)">+ 45 more</span></div></div>
+  <div class="grid g-main-rail">
+    <div class="card"><header><h2>Commit graph</h2><span class="sub">Showing 30 of 214</span></header>
+      <div class="item sel" tabindex="0"><div class="lane"><i></i></div><div class="m"><b>docs: design background Terraform configuration checks</b><span class="sub">Kirk Incer Gómez</span></div><span class="pill br">HEAD</span><span class="time">2h ago</span></div>
+      <div class="item" tabindex="0"><div class="lane l2"><i></i></div><div class="m"><b>feat: add Git and Terraform inspection views</b><span class="sub">Kirk Incer Gómez</span></div><span class="time">1d ago</span></div>
+      <div class="item" tabindex="0"><div class="lane"><i></i></div><div class="m"><b>feat: relocate project folders safely</b><span class="sub">Kirk Incer Gómez</span></div><span class="pill">PR #41</span><span class="time">2d ago</span></div>
+      <div class="item" tabindex="0"><div class="lane"><i></i></div><div class="m"><b>docs: plan project inspection implementation</b><span class="sub">Kirk Incer Gómez</span></div><span class="time">2d ago</span></div>
+      <div class="item" tabindex="0"><div class="lane"><i></i></div><div class="m"><b>docs: specify Git history and pull request badges</b><span class="sub">Kirk Incer Gómez</span></div><span class="time">3d ago</span></div>
+      <div class="pager"><span>Load older commits</span><button class="btn q">Load more</button></div></div>
+    <div class="stack">
+      <div class="card"><header><h2>Commit</h2><span class="pill mono">08639f4</span></header>
+        <dl class="kv"><dt>Message</dt><dd>docs: design background Terraform configuration checks</dd><dt>Author</dt><dd>Kirk Incer Gómez</dd><dt>Parents</dt><dd class="mono">d578baa</dd></dl>
+        <div style="border-top:1px solid var(--line);padding:12px 18px" class="sub">3 files changed</div></div>
+      <div class="card"><header><h2>Open pull requests</h2><span class="sub">2</span></header>
+        <div class="item"><span class="dot ok"></span><div class="m"><b>#43 Background Terraform check</b><span class="sub">Review required · CI passing</span></div></div>
+        <div class="item"><span class="dot warn"></span><div class="m"><b>#41 Relocate project folders</b><span class="sub">Changes requested</span></div></div></div>
+    </div></div>
+</section>
+
+<!-- DEPLOYMENTS -->
+<section class="pane" id="deploy">
+  <div class="head"><div><div class="sub">DEVPULSE</div><h1>Deployments</h1></div><button class="btn q">Import history</button></div>
+  <div class="kpis"><div class="kpi"><b>18</b><span>Last 7 days</span></div><div class="kpi"><b style="color:var(--ok)">15</b><span>Succeeded</span></div><div class="kpi"><b style="color:var(--bad)">2</b><span>Failed</span></div><div class="kpi"><b style="color:var(--accent)">1</b><span>In progress</span></div></div>
+  <div class="card"><header><h2>Deployment history</h2><span class="sub">18 records</span></header>
+    <div class="tools"><select aria-label="Status"><option>All statuses</option></select><select aria-label="Environment"><option>All environments</option></select><select aria-label="Provider"><option>All providers</option></select><input placeholder="Search title or revision" aria-label="Search"></div>
+    <table><thead><tr><th>Deployment</th><th>Environment</th><th>Status</th><th>Revision</th><th>When</th></tr></thead><tbody>
+      <tr><td><b>Release v0.9.2</b></td><td>production</td><td><span class="cell"><span class="dot run"></span>Deploying</span></td><td class="mono">08639f4</td><td class="time">just now</td></tr>
+      <tr><td><b>Release v0.9.1</b></td><td>production</td><td><span class="cell"><span class="dot ok"></span>Succeeded</span></td><td class="mono">d578baa</td><td class="time">Dec 14, 6:12 PM</td></tr>
+      <tr><td><b>Preview #43</b></td><td>staging</td><td><span class="cell"><span class="dot bad"></span>Failed</span></td><td class="mono">b431c3a</td><td class="time">Dec 14, 1:40 PM</td></tr>
+      <tr><td><b>Preview #41</b></td><td>staging</td><td><span class="cell"><span class="dot ok"></span>Succeeded</span></td><td class="mono">b2e9b50</td><td class="time">Dec 13, 5:02 PM</td></tr></tbody></table>
+    <div class="pager"><span>Day 1 of 4</span><div style="display:flex;gap:8px"><button class="btn q">Older</button><button class="btn q">Newer</button></div></div></div>
+  <div class="drawer-hint">Clicking a row still opens the existing 30rem detail drawer (Status, Occurred, Record ID, Environment, Revision, Provider URL).</div>
+</section>
+
+<!-- MONITORING -->
+<section class="pane" id="monitor">
+  <div class="head"><div><div class="sub">DEVPULSE</div><h1>Monitoring</h1></div><button class="btn q">Run checks now</button></div>
+  <div class="kpis"><div class="kpi"><b>5</b><span>Checks</span></div><div class="kpi"><b style="color:var(--ok)">4</b><span>Healthy</span></div><div class="kpi"><b style="color:var(--bad)">1</b><span>Unhealthy</span></div><div class="kpi z"><b>0</b><span>Unavailable</span></div></div>
+  <div class="card" style="margin-bottom:18px"><header><h2>Latest results</h2><span class="sub">Updated 3:41 PM</span></header>
+    <div class="mon">
+      <div class="mc"><div class="top"><b>API health</b><span class="cell"><span class="dot ok"></span>Healthy</span></div><div class="v">142 ms</div><div class="sub">HTTP 200 · 3:41 PM</div><div class="spark" aria-hidden="true"><i style="height:40%"></i><i style="height:55%"></i><i style="height:45%"></i><i style="height:60%"></i><i style="height:42%"></i><i style="height:50%"></i><i class="n" style="height:48%"></i></div></div>
+      <div class="mc"><div class="top"><b>Web app</b><span class="cell"><span class="dot ok"></span>Healthy</span></div><div class="v">88 ms</div><div class="sub">HTTP 200 · 3:41 PM</div><div class="spark" aria-hidden="true"><i style="height:30%"></i><i style="height:35%"></i><i style="height:32%"></i><i style="height:40%"></i><i style="height:36%"></i><i style="height:33%"></i><i class="n" style="height:34%"></i></div></div>
+      <div class="mc"><div class="top"><b>Worker process</b><span class="cell"><span class="dot bad"></span>Unhealthy</span></div><div class="v" style="color:var(--bad)">Not running</div><div class="sub">Process check · 3:41 PM</div><div class="spark" aria-hidden="true"><i style="height:70%"></i><i style="height:70%"></i><i class="b" style="height:70%"></i><i class="b" style="height:70%"></i><i class="b" style="height:70%"></i><i class="b" style="height:70%"></i><i class="b n" style="height:70%"></i></div></div>
+    </div></div>
+  <div class="card"><header><h2>Check history</h2></header>
+    <table><thead><tr><th>Check</th><th>Outcome</th><th>Detail</th><th>When</th></tr></thead><tbody>
+      <tr><td>Worker process</td><td><span class="cell"><span class="dot bad"></span>Unhealthy</span></td><td class="sub">No matching process</td><td class="time">3:41 PM</td></tr>
+      <tr><td>API health</td><td><span class="cell"><span class="dot ok"></span>Healthy</span></td><td class="sub">200 · 142 ms</td><td class="time">3:41 PM</td></tr>
+      <tr><td>Web app</td><td><span class="cell"><span class="dot ok"></span>Healthy</span></td><td class="sub">200 · 88 ms</td><td class="time">3:41 PM</td></tr></tbody></table>
+    <div class="pager"><span>Page 1</span><button class="btn q">Next</button></div></div>
+</section>
+
+<!-- TERRAFORM -->
+<section class="pane" id="tf">
+  <div class="head"><div><div class="sub">DEVPULSE</div><h1>Terraform</h1></div><div style="display:flex;gap:8px"><button class="btn q">Re-check</button><button class="btn primary">Run preview</button></div></div>
+  <div class="grid g-main-rail">
+    <div class="card"><header><h2>Configuration dependencies</h2><label class="sub" style="display:flex;gap:8px;align-items:center">Module directory <select><option>infra/</option></select></label></header>
+      <div class="graph"><div class="node root">root</div><span class="arrow">→</span><div class="col"><div class="node">module.network</div><div class="node">module.compute</div></div><span class="arrow">→</span><div class="col"><div class="node">aws_vpc.main</div><div class="node">aws_instance.api</div></div></div></div>
+    <div class="stack">
+      <div class="card"><header><h2>Latest preview</h2><span class="sub">3:37 PM</span></header>
+        <div class="counts"><div><b style="color:var(--ok)">3</b><span>Add</span></div><div><b style="color:var(--warn)">1</b><span>Change</span></div><div><b style="color:var(--bad)">0</b><span>Destroy</span></div><div><b style="color:var(--muted);font-weight:400">12</b><span>No-op</span></div></div></div>
+      <div class="card"><header><h2>Preview history</h2></header>
+        <div class="item"><span class="dot ok"></span><div class="m"><b>+3 ~1 −0</b></div><span class="time">3:37 PM</span></div>
+        <div class="item"><span class="dot ok"></span><div class="m"><b>+0 ~2 −0</b></div><span class="time">Dec 14</span></div>
+        <div class="item"><span class="dot bad"></span><div class="m"><b>Preview failed</b></div><span class="time">Dec 13</span></div></div>
+    </div></div>
+</section>
+
+<!-- ENVIRONMENT -->
+<section class="pane" id="env">
+  <div class="head"><div><div class="sub">DEVPULSE</div><h1>Environment</h1><div class="sub">Names only. Values are never read or shown.</div></div><input placeholder="Filter names" aria-label="Filter names"></div>
+  <div class="grid g-2">
+    <div class="card"><header><h2>Project .env files</h2><span class="sub">2 files · 14 names</span></header>
+      <div class="row"><b class="mono">.env</b><span class="sub" style="margin-left:auto">9 names</span></div>
+      <div class="chips"><span class="chip">DATABASE_URL</span><span class="chip">GITHUB_TOKEN</span><span class="chip">RUST_LOG</span><span class="chip">VITE_API_URL</span><span class="chip">PORT</span><span class="chip">NODE_ENV</span></div>
+      <div class="row" style="border-top:1px solid var(--line)"><b class="mono">.env.local</b><span class="sub" style="margin-left:auto">5 names</span></div>
+      <div class="chips"><span class="chip">SENTRY_DSN</span><span class="chip">DEBUG</span><span class="chip">TAURI_PRIVATE_KEY</span></div></div>
+    <div class="card"><header><h2>OS environment names</h2><span class="sub">86 names</span></header>
+      <div class="chips"><span class="chip">APPDATA</span><span class="chip">COMPUTERNAME</span><span class="chip">HOME</span><span class="chip">LOCALAPPDATA</span><span class="chip">PATH</span><span class="chip">TEMP</span><span class="chip">USERPROFILE</span><span class="chip" style="color:var(--accent)">+ 79 more</span></div></div>
+  </div>
+</section>
+
+<!-- TOOLCHAIN -->
+<section class="pane" id="tool">
+  <div class="head"><div><div class="sub">WORKSPACE</div><h1>Toolchain</h1></div><div style="display:flex;gap:8px"><input placeholder="Filter tools" aria-label="Filter tools"><button class="btn q">Rescan</button></div></div>
+  <div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><b>9</b><span>Tools found</span></div><div class="kpi"><b style="color:var(--ok)">6</b><span>Authenticated</span></div><div class="kpi"><b style="color:var(--warn)">1</b><span>Needs sign-in</span></div></div>
+  <div class="card"><header><h2>CLI inventory</h2></header>
+    <table><thead><tr><th>Tool</th><th>Version</th><th>Authentication</th></tr></thead><tbody>
+      <tr><td><b>git</b><div class="sub mono">C:\Program Files\Git\cmd\git.exe</div></td><td class="mono">2.47.1</td><td><span class="cell"><span class="dot off"></span>Not applicable</span></td></tr>
+      <tr><td><b>gh</b><div class="sub mono">C:\Program Files\GitHub CLI\gh.exe</div></td><td class="mono">2.62.0</td><td><span class="cell"><span class="dot ok"></span>Signed in</span></td></tr>
+      <tr><td><b>terraform</b><div class="sub mono">C:\tools\terraform.exe</div></td><td class="mono">1.9.8</td><td><span class="cell"><span class="dot off"></span>Not applicable</span></td></tr>
+      <tr><td><b>aws</b><div class="sub mono">C:\Program Files\Amazon\AWSCLIV2\aws.exe</div></td><td class="mono">2.18.4</td><td><span class="cell"><span class="dot warn"></span>Needs sign-in</span></td></tr></tbody></table></div>
+</section>
+</main>
+</div>
+<script>
+const tabs=[...document.querySelectorAll('.tab')];
+function show(id){tabs.forEach(t=>t.setAttribute('aria-selected',t.dataset.p===id));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===id));history.replaceState(null,'','#'+id)}
+tabs.forEach(t=>t.addEventListener('click',()=>show(t.dataset.p)));
+show(location.hash.slice(1)||'git');
+</script>
+</body>
+</html>

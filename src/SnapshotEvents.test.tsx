@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { desktop } from "./desktop";
@@ -8,8 +8,14 @@ vi.mock("./desktop", () => ({
   desktop: {
     getStartupState: async () => ({ available: false, enabled: false }),
     listProjects: vi.fn(),
+    getProjectAgentSharing: async () => false,
     listSnapshots: vi.fn(),
+    onSessionsChanged: async () => () => undefined,
+    onPlanningChanged: async () => () => undefined,
+    getProjectPlan: async () => ({ tasks: [], milestones: [] }),
     onSnapshotCaptured: vi.fn(),
+    getTerraformCheck: async () => null,
+    onTerraformCheckChanged: async () => () => undefined,
   },
 }));
 
@@ -52,9 +58,13 @@ it("reloads snapshot history when a capture event arrives during the initial rea
   const notify = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
   await act(() => { notify(projectId); });
   await waitFor(() => expect(desktop.listSnapshots).toHaveBeenCalledTimes(2));
-  expect(await screen.findByText("new-branch")).toBeTruthy();
+  const header = await screen.findByRole("list", { name: "Latest Git status" });
+  const details = () => within(screen.getByRole("group", { name: "Latest snapshot details" }));
+  expect(header.textContent).toContain("new-branch");
+  expect(details().getByText("new-branch")).toBeTruthy();
 
   await act(() => { resolveInitial([]); });
-  expect(screen.getByText("new-branch")).toBeTruthy();
+  expect(header.textContent).toContain("new-branch");
+  expect(details().getByText("new-branch")).toBeTruthy();
   expect(screen.queryByText("No snapshots yet")).toBeNull();
 });

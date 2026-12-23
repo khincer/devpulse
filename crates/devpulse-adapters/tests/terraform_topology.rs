@@ -1,11 +1,97 @@
 use std::{fs, path::Path};
 
-use devpulse_adapters::inspect_terraform_topology;
+use devpulse_adapters::{TerraformRootStatus, inspect_terraform_root, inspect_terraform_topology};
 use devpulse_core::{CoreError, TerraformNodeKind, TerraformTopologyWarning};
 use tempfile::TempDir;
 
 fn put(root: &Path, path: &str, contents: &str) {
     fs::write(root.join(path), contents).unwrap();
+}
+
+#[test]
+fn root_check_distinguishes_an_empty_graph_from_absent_configuration() {
+    let temp = TempDir::new().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::NoRootConfiguration)
+    );
+    fs::create_dir(root.join("infra")).unwrap();
+    put(&root, "infra/main.tf", r#"resource "nested" "main" {}"#);
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::NoRootConfiguration)
+    );
+    put(&root, "main.tf", "# Configuration can have no graph nodes.");
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::ConfigurationRead)
+    );
+    put(&root, "main.tf", r#"resource "root" "main" {}"#);
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::ConfigurationRead)
+    );
+}
+
+#[test]
+fn root_check_reports_warnings_and_an_unavailable_root_separately() {
+    let temp = TempDir::new().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    assert_eq!(
+        inspect_terraform_root(&root.join("missing")),
+        Err(CoreError::InvalidProjectFolder)
+    );
+    put(&root, "ignored.tf.json", "{}");
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::Warnings)
+    );
+    fs::remove_file(root.join("ignored.tf.json")).unwrap();
+    put(&root, "broken.tf", "resource {");
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::Warnings)
+    );
+}
+
+#[tokio::test]
+async fn root_check_and_topology_ignore_dotfiles_and_directories_with_terraform_suffixes() {
+    let temp = TempDir::new().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    put(&root, ".scratch.tf", r#"resource "ignored" "main" {}"#);
+    put(&root, ".scratch.tf.json", "{}");
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::NoRootConfiguration)
+    );
+    fs::create_dir(root.join("scratch.tf")).unwrap();
+    fs::create_dir(root.join("scratch.tf.json")).unwrap();
+    put(
+        &root,
+        "scratch.tf/main.tf",
+        r#"resource "nested" "main" {}"#,
+    );
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::NoRootConfiguration)
+    );
+    let topology = inspect_terraform_topology(&root, None).await.unwrap();
+    assert!(topology.nodes.is_empty());
+    assert!(topology.warnings.is_empty());
+}
+
+#[test]
+fn root_check_reports_warnings_when_directory_enumeration_is_bounded() {
+    let temp = TempDir::new().unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    for i in 0..4_097 {
+        put(&root, &format!("{i}.txt"), "");
+    }
+    assert_eq!(
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::Warnings)
+    );
 }
 
 #[tokio::test]
@@ -212,13 +298,13 @@ async fn linked_files_and_directories_cannot_supply_external_declarations() {
     fs::hard_link(outside.join("outside.tf"), root.join("outside.tf")).unwrap();
 
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, root.join("extern-dir")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("extern-dir.tf")).unwrap();
     #[cfg(windows)]
     {
         let script = "New-Item -ItemType Junction -Path $env:DEVPULSE_TEST_LINK -Target $env:DEVPULSE_TEST_TARGET | Out-Null";
         let status = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .env("DEVPULSE_TEST_LINK", project.path().join("extern-dir"))
+            .env("DEVPULSE_TEST_LINK", project.path().join("extern-dir.tf"))
             .env("DEVPULSE_TEST_TARGET", &outside)
             .status()
             .unwrap();
@@ -232,8 +318,14 @@ async fn linked_files_and_directories_cannot_supply_external_declarations() {
             .warnings
             .contains(&TerraformTopologyWarning::UnreadableFile)
     );
+    fs::remove_file(root.join("outside.tf")).unwrap();
     assert_eq!(
-        inspect_terraform_topology(&root, Some("extern-dir"))
+        inspect_terraform_root(&root),
+        Ok(TerraformRootStatus::Warnings),
+        "a linked directory must not be treated as an ordinary ignored directory"
+    );
+    assert_eq!(
+        inspect_terraform_topology(&root, Some("extern-dir.tf"))
             .await
             .unwrap_err(),
         CoreError::InvalidProjectFolder,

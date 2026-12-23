@@ -4,7 +4,7 @@ use devpulse_adapters::{CliDeploymentProvider, LocalTerraformPlanner};
 use devpulse_adapters::{CliToolStatus, ProjectEnvReport, inspect_project_env, inspect_toolchain};
 use devpulse_core::{
     CoreError, DeployProvider, DeploymentRecord, MonitorRecord, Project, ProjectSnapshot,
-    ProviderOutcome, SnapshotDiff, TerraformRun,
+    ProviderOutcome, SnapshotDiff, TerraformCheckSummary, TerraformRun,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -50,11 +50,49 @@ pub(crate) async fn relocate_project(
         return Ok(None);
     };
     let _activity = state.lock_activity(project_id).await;
-    state
-        .projects
-        .relocate_project(project_id, &path)
-        .await
-        .map(Some)
+    let previous = state.project(project_id).await?;
+    let project = state.projects.relocate_project(project_id, &path).await?;
+    if previous.root_path != project.root_path {
+        state.end_session_consent(&app, project_id).await;
+        state.invalidate_terraform_check(&app, project_id).await;
+    }
+    Ok(Some(project))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn remove_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<bool, CoreError> {
+    let approved = {
+        let _dialog = state.dialogs.lock().await;
+        let project = state.project(project_id).await?;
+        let (respond, confirmation) = oneshot::channel();
+        app.dialog()
+            .message(format!(
+                "Remove {} from Devpulse? This permanently deletes its saved history, notes, tasks, reminders and sessions from Devpulse. The folder and its files are not changed.\n\n{}",
+                project.name,
+                project.root_path.display()
+            ))
+            .title("Remove project")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Remove project".to_owned(),
+                "Keep project".to_owned(),
+            ))
+            .show(move |approved| {
+                let _ = respond.send(approved);
+            });
+        confirmation.await.unwrap_or(false)
+    };
+    if !approved {
+        return Ok(false);
+    }
+    let _activity = state.lock_activity(project_id).await;
+    state.projects.remove_project(project_id).await?;
+    Ok(true)
 }
 
 async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {
@@ -87,7 +125,10 @@ pub(crate) async fn set_project_trust(
 ) -> Result<Project, CoreError> {
     if !trusted {
         let _activity = state.lock_activity(project_id).await;
-        return state.projects.set_project_trust(project_id, false).await;
+        let project = state.projects.set_project_trust(project_id, false).await?;
+        state.end_session_consent(&app, project_id).await;
+        state.invalidate_terraform_check(&app, project_id).await;
+        return Ok(project);
     }
 
     let dialog = state.dialogs.lock().await;
@@ -120,6 +161,39 @@ pub(crate) async fn set_project_trust(
         .projects
         .trust_project_folder(project_id, &project.root_path)
         .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn get_project_agent_sharing(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<bool, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
+    state.repository.get_project_agent_sharing(project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn set_project_agent_sharing(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    shared: bool,
+) -> Result<bool, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
+    state
+        .repository
+        .set_project_agent_sharing(project_id, shared)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn get_terraform_check(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Option<TerraformCheckSummary>, CoreError> {
+    state.terraform_check(project_id).await
 }
 
 #[tauri::command]

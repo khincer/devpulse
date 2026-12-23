@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse — Terraform tab redesign mockups</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--text:#f2f2f2;--chrome:#0c0c0c;--workspace:#080808;--surface:#101010;--hi:#1a1a1a;--line:#2a2a2a;--ctl:#686868;--muted:#a3a3a3;--accent:#8fc4ff;--ink:#081321;--ok:#92d7a3;--warn:#ebbc7d;--bad:#f5a0a0;--r:10px;font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box;margin:0}
+body{background:var(--workspace);color:var(--text);font-size:14px;line-height:1.5}
+code,.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:.9em}
+.switch{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#000;border-bottom:1px solid var(--line)}
+.switch span{color:var(--muted);font-size:12px;margin-right:4px}.switch .sep{margin-left:14px}
+.switch button{font:inherit;font-size:13px;color:var(--text);background:transparent;border:1px solid var(--ctl);border-radius:8px;padding:6px 12px;cursor:pointer}
+.switch button[aria-pressed=true]{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.app{display:grid;grid-template-columns:208px 1fr;min-height:calc(100vh - 49px)}
+aside{background:var(--chrome);border-right:1px solid var(--line);padding:16px 12px}
+.eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 10px}
+.proj{display:block;padding:8px 10px;border-radius:8px;color:var(--muted)}.proj.on{background:var(--hi);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+main{min-width:0;padding:0 28px 48px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 -28px 20px;padding:0 28px}
+.tab{padding:14px 16px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.head h1{font-size:24px;letter-spacing:-.02em}.sub{color:var(--muted);font-size:12.5px}
+.btn{font:inherit;font-size:13px;font-weight:500;padding:6px 12px;min-height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.btn:hover{color:var(--text);border-color:var(--ctl)}.btn.pri{background:var(--accent);color:var(--ink);border-color:var(--accent);font-weight:600}
+.push{margin-left:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1;padding:4px 9px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.pill.ok{color:var(--ok);border-color:#35563f}.pill.bad{color:var(--bad);border-color:#5c2f2f}.pill.warn{color:var(--warn);border-color:#5c4a2a}.pill.mut{color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.s-ok{color:var(--ok)}.s-bad{color:var(--bad)}.s-mut{color:#6b6b6b}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.card>header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line)}
+.card h2{font-size:15px;font-weight:600}.card .body{padding:14px 18px}
+.grid{display:grid;gap:18px;align-items:start}.main-rail{grid-template-columns:minmax(0,1fr) 380px}.stack{display:grid;gap:18px}
+.hidden{display:none!important}
+.info{display:flex;align-items:center;gap:10px;margin-bottom:16px;color:var(--muted);font-size:12.5px}
+.info details{flex:1}.info summary{cursor:pointer;list-style:none;display:inline-flex;gap:8px;align-items:center}.info summary::-webkit-details-marker{display:none}
+.info p{margin-top:8px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);max-width:70ch}
+.chip{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--ctl);font-size:11px;color:var(--muted)}
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line)}
+.toolbar label{color:var(--muted);font-size:12.5px}
+.toolbar input{font:inherit;font-size:13px;color:var(--text);background:var(--hi);border:1px solid var(--line);border-radius:8px;padding:5px 10px;min-height:32px;width:min(22rem,100%)}
+.counts{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.empty{display:grid;justify-items:center;gap:6px;padding:44px 18px;text-align:center;color:var(--muted)}
+.empty b{color:var(--text);font-size:15px}.empty .ph{display:flex;gap:10px;margin-bottom:8px}.empty .ph i{width:70px;height:34px;border:1px dashed var(--ctl);border-radius:8px}
+.graph{display:flex;gap:34px;align-items:center;padding:26px 24px;overflow:auto}
+.col{display:grid;gap:12px}.node{border:1px solid var(--line);background:var(--workspace);border-radius:8px;padding:8px 12px;min-width:150px}
+.node small{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.06em}.node.m{border-color:#2f4d6e}.node.d{border-style:dashed}
+.arrow{color:var(--ctl);font-size:18px}
+.hero{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;padding:16px 20px}
+.badge{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font-size:20px;background:#3a2323;color:var(--bad)}.badge.ok{background:#1f3326;color:var(--ok)}
+.hero h2{font-size:17px}.hero p{color:var(--muted);font-size:13px;max-width:70ch}
+.meta{display:flex;gap:14px;color:var(--muted);font-size:12.5px;flex-wrap:wrap}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tile{background:var(--workspace);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.tile dt{font-size:11.5px;color:var(--muted)}.tile dd{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.tile.z dd{color:#6b6b6b;font-weight:400}.tile.a dd{color:var(--ok)}.tile.c dd{color:var(--warn)}.tile.r dd{color:var(--bad)}
+.check{display:grid;gap:6px;margin-top:10px;padding:0;list-style:none}.check li{display:flex;gap:8px;color:var(--muted);font-size:13px}.check li::before{content:"○";color:var(--ctl)}
+.tl{list-style:none;padding:0;position:relative}.tl li{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 18px;border-top:1px solid var(--line)}
+.tl li:first-child{border-top:0}.tl time{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}.tl small{color:var(--muted);margin-left:6px}
+.streak{margin:0 18px 12px;padding:8px 12px;border:1px solid #5c2f2f;border-radius:8px;color:var(--bad);font-size:12.5px;background:#1a1010}
+.note{margin:0 0 16px;padding:10px 14px;border:1px dashed var(--ctl);border-radius:var(--r);color:var(--muted);font-size:12.5px}
+@media (max-width:1100px){.main-rail{grid-template-columns:1fr}.hero{grid-template-columns:auto 1fr}.hero .meta{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<div class="switch" role="toolbar" aria-label="Mockup controls">
+  <span>Terraform redesign</span>
+  <button type="button" data-v="a" aria-pressed="true">A · Status banner on top</button>
+  <button type="button" data-v="b" aria-pressed="false">B · Dependencies + preview rail</button>
+  <span class="sep">Preview</span>
+  <button type="button" data-p="fail" aria-pressed="true">Failed (yours)</button>
+  <button type="button" data-p="ok" aria-pressed="false">Changes proposed</button>
+  <span class="sep">Dependencies</span>
+  <button type="button" data-t="empty" aria-pressed="true">Empty (yours)</button>
+  <button type="button" data-t="graph" aria-pressed="false">With graph</button>
+</div>
+<div class="app">
+<aside><div class="eyebrow">Projects (6)</div><a class="proj">devpulse</a><a class="proj">dot-task</a><a class="proj on">sample-monorepo</a><a class="proj">incer-crea</a></aside>
+<main>
+<nav class="tabs"><span class="tab">Overview</span><span class="tab">Git</span><span class="tab">Deployments</span><span class="tab">Monitoring</span><span class="tab on">Terraform</span><span class="tab">Environment</span></nav>
+<div class="head"><h1>Terraform</h1><span class="sub">Browse declared dependencies and preview proposed changes. Devpulse never applies them.</span><button class="btn pri push" type="button">Preview changes</button></div>
+<div class="info"><span class="chip">i</span><details><summary>How previews work</summary><p>Preview uses the current workspace in this initialized folder. Terraform may contact the configured backend and cloud services and run installed provider code. HCP Terraform remote runs are not supported.</p></details></div>
+
+<!-- shared fragments are filled by script: .F-latest .F-history .F-deps -->
+
+<section id="a">
+  <div class="card" style="margin-bottom:18px"><div class="hero F-hero"></div></div>
+  <div class="grid main-rail">
+    <div class="card F-deps"></div>
+    <div class="card"><header><h2>Preview history</h2><span class="sub F-hcount"></span></header><div class="F-streak"></div><ol class="tl F-tl"></ol></div>
+  </div>
+</section>
+
+<section id="b" class="hidden">
+  <div class="grid main-rail">
+    <div class="card F-deps"></div>
+    <div class="stack">
+      <div class="card"><header><h2>Latest preview</h2><span class="pill F-pill"></span></header><div class="body F-latest"></div></div>
+      <div class="card"><header><h2>Preview history</h2><span class="sub F-hcount"></span></header><div class="F-streak"></div><ol class="tl F-tl"></ol></div>
+    </div>
+  </div>
+</section>
+</main></div>
+<script>
+const P={fail:{label:'Preview failed',bad:true,detail:'Check that this folder is initialized and that Terraform has the required variables, credentials, and backend access.',when:'Dec 10, 11:34 AM',dur:'4 s',counts:null,
+   hist:[['Preview failed','Dec 10, 11:34 AM'],['Preview failed','Dec 10, 11:30 AM'],['Preview failed','Dec 7, 7:30 PM']],streak:'3 failed in a row'},
+ ok:{label:'Changes proposed',bad:false,detail:'Inspect the full plan in your terminal before applying changes.',when:'Dec 10, 11:34 AM',dur:'38 s',counts:[3,1,0,0],
+   hist:[['No changes','Dec 10, 11:30 AM'],['Changes proposed','Dec 7, 7:30 PM'],['Preview failed','Dec 6, 4:02 PM']],streak:''}};
+const depsEmpty=`<div class="empty"><div class="ph"><i></i><i></i><i></i></div><b>No declarations found</b><span>No resources, data sources, or modules were found in this directory.</span><span class="sub">Try another module directory, for example <code>infra/staging</code>.</span></div>`;
+const depsGraph=`<div class="graph"><div class="col"><div class="node d"><small>Data source</small>aws_caller_identity.current</div><div class="node d"><small>Data source</small>aws_vpc.main</div></div><span class="arrow">→</span><div class="col"><div class="node"><small>Resource</small>aws_security_group.api</div><div class="node m"><small>Module</small>module.database</div></div><span class="arrow">→</span><div class="col"><div class="node"><small>Resource</small>aws_ecs_service.api</div></div></div>`;
+let v='a',p='fail',t='empty';
+const pillHtml=x=>`<span class="pill ${x.bad?'bad':'ok'}"><span class="dot"></span>${x.label}</span>`;
+function counts(x,cls){const k=['To add','To change','To remove','To import'],c=['a','c','r',''];return `<dl class="tiles ${cls||''}">${k.map((n,i)=>`<div class="tile ${x.counts?c[i]+(x.counts[i]===0?' z':''):'z'}"><dt>${n}</dt><dd>${x.counts?x.counts[i]:'—'}</dd></div>`).join('')}</dl>`}
+function render(){const x=P[p];
+ ['a','b'].forEach(id=>document.getElementById(id).classList.toggle('hidden',id!==v));
+ document.querySelectorAll('.F-deps').forEach(e=>e.innerHTML=`<header><div><h2>Configuration dependencies</h2><span class="sub">Direct references between declarations. Module contents are not expanded.</span></div></header>
+  <div class="toolbar"><label for="md">Module directory</label><input id="md" placeholder="Project root" aria-describedby="mdh"><button class="btn" type="button">Read configuration</button>
+   <span class="counts">${t==='graph'?'<span class="pill mut">3 resources</span><span class="pill mut">2 data sources</span><span class="pill mut">1 module</span>':'<span class="pill mut">0 resources</span><span class="pill mut">0 data sources</span><span class="pill mut">0 modules</span>'}</span></div>
+  ${t==='graph'?depsGraph:depsEmpty}`);
+ document.querySelectorAll('.F-hero').forEach(e=>e.innerHTML=`<span class="badge ${x.bad?'':'ok'}">${x.bad?'!':'✓'}</span>
+  <div><h2 class="${x.bad?'s-bad':'s-ok'}">${x.label}</h2><p>${x.detail}</p></div>
+  <div class="meta"><span>${x.when}</span><span>Took ${x.dur}</span></div>`);
+ document.querySelectorAll('.F-hero').forEach(e=>{if(x.counts)e.insertAdjacentHTML('afterend',`<div style="padding:0 20px 16px">${counts(x)}</div>`)});
+ document.querySelectorAll('#a .card > div:not(.F-hero):not(.F-streak)').forEach(()=>{});
+ document.querySelectorAll('.F-latest').forEach(e=>e.innerHTML=`<p style="color:var(--muted);font-size:13px">${x.detail}</p>${x.bad?'<ul class="check"><li>Folder is initialized</li><li>Required variables are set</li><li>Credentials and backend are reachable</li></ul>':''}<div class="meta" style="margin:10px 0">${x.when} · Took ${x.dur}</div>${counts(x)}`);
+ document.querySelectorAll('.F-pill').forEach(e=>{e.className='pill F-pill '+(x.bad?'bad':'ok');e.innerHTML=`<span class="dot"></span>${x.label}`});
+ document.querySelectorAll('.F-hcount').forEach(e=>e.textContent=x.hist.length+' earlier previews');
+ document.querySelectorAll('.F-streak').forEach(e=>e.innerHTML=x.streak?`<div class="streak">${x.streak}</div>`:'');
+ document.querySelectorAll('.F-tl').forEach(e=>e.innerHTML=x.hist.map(([l,w])=>`<li><span class="dot ${l==='Preview failed'?'s-bad':l==='No changes'?'s-mut':'s-ok'}"></span><span>${l}</span><time>${w}</time></li>`).join(''));
+ document.querySelectorAll('#a .F-hero').forEach(()=>{});
+ document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
+ document.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));
+ document.querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t));}
+// the hero counts block is injected after the hero; remove stale ones each render
+const origRender=render;render=function(){document.querySelectorAll('.hero + div, .F-hero + div').forEach(n=>{if(n.querySelector('.tiles'))n.remove()});origRender()};
+document.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{v=b.dataset.v;render()}));
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{p=b.dataset.p;render()}));
+document.querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>{t=b.dataset.t;render()}));
+render();
+</script>
+</body>
+</html>

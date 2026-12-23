@@ -20,6 +20,48 @@ const previewKey = ["terraform-preview"] as const;
 const historyKey = (projectId: string) => ["terraform-history", projectId] as const;
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
+type Tone = "ok" | "idle" | "bad";
+const tones: Record<TerraformRun["outcome"], Tone> = {
+  no_changes: "idle",
+  changes: "ok",
+  failed: "bad",
+  timed_out: "bad",
+  cli_unavailable: "bad",
+  invalid_output: "bad",
+  unsupported_backend: "bad",
+};
+const failureChecklist = [
+  "Folder is initialized",
+  "Required variables are set",
+  "Credentials and backend are reachable",
+];
+
+function duration(run: TerraformRun): string | null {
+  const ms = Date.parse(run.finished_at) - Date.parse(run.started_at);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
+/** Consecutive failed or timed-out previews, counted from the newest run. */
+function failureStreak(runs: TerraformRun[]): number {
+  let streak = 0;
+  for (const run of runs) {
+    if (run.outcome !== "failed" && run.outcome !== "timed_out") break;
+    streak += 1;
+  }
+  return streak;
+}
+
+function StatusPill({ run }: { run: TerraformRun }) {
+  return (
+    <span className="status-pill" data-tone={tones[run.outcome]}>
+      <span className="status-dot" aria-hidden="true" />
+      {outcomes[run.outcome].label}
+    </span>
+  );
+}
+
 function RunTime({ value }: { value: string }) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? <span>Time unavailable</span> : <time dateTime={value}>{dateFormat.format(date)}</time>;
@@ -29,9 +71,9 @@ function ChangeCounts({ counts, compact = false }: { counts: NonNullable<Terrafo
   return (
     <dl className={compact ? "terraform-counts-compact" : "terraform-counts"}>
       {countKeys.map((key) => (
-        <div key={key}>
+        <div key={key} data-key={key}>
           <dt>{countLabels[key]}</dt>
-          <dd>{counts[key].toLocaleString()}</dd>
+          <dd data-zero={counts[key] === 0 || undefined}>{counts[key].toLocaleString()}</dd>
         </div>
       ))}
     </dl>
@@ -59,6 +101,8 @@ export function TerraformHistory({ project, children }: { project: Project; chil
   });
   const [latest, ...earlier] = history.data ?? [];
   const outcome = latest ? outcomes[latest.outcome] : undefined;
+  const streak = failureStreak(history.data ?? []);
+  const took = latest ? duration(latest) : null;
 
   return (
     <>
@@ -75,12 +119,16 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </button>
       </header>
 
-      {children}
-
-      <p className="notice terraform-note">
-        Preview uses the current workspace in this initialized folder. Terraform may contact the configured
-        backend and cloud services and run installed provider code. HCP Terraform remote runs are not supported.
-      </p>
+      <div className="terraform-info">
+        <span className="terraform-info-mark" aria-hidden="true">i</span>
+        <details>
+          <summary>How previews work</summary>
+          <p>
+            Preview uses the current workspace in this initialized folder. Terraform may contact the configured
+            backend and cloud services and run installed provider code. HCP Terraform remote runs are not supported.
+          </p>
+        </details>
+      </div>
       {!project.trusted ? (
         <p className="notice"><strong>Folder not trusted.</strong> Grant trust in Overview to run a preview. Saved history remains available.</p>
       ) : null}
@@ -92,12 +140,13 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </p>
       ) : null}
 
+      <div className="split-layout">
+      <div className="split-main">{children}</div>
+      <div className="split-rail">
       <section className="panel" aria-labelledby="terraform-latest">
         <div className="panel-heading">
-          <div>
-            <h2 id="terraform-latest">Latest preview</h2>
-            <p>Only the outcome, change counts, and timing are saved.</p>
-          </div>
+          <h2 id="terraform-latest">Latest preview</h2>
+          {latest ? <StatusPill run={latest} /> : null}
         </div>
         {history.isPending ? <p className="section-note" role="status">Loading saved previews…</p> : null}
         {history.isError ? (
@@ -109,11 +158,16 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         {latest && outcome ? (
           <>
             <div className="terraform-result">
-              <div>
-                <h3 className={outcome.warning ? "warning-text" : undefined}>{outcome.label}</h3>
-                <p>{outcome.detail}</p>
+              <p>{outcome.detail}</p>
+              {latest.outcome === "failed" ? (
+                <ul className="terraform-checklist" aria-label="Things to check">
+                  {failureChecklist.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              ) : null}
+              <div className="terraform-run-meta">
+                <RunTime value={latest.finished_at} />
+                {took ? <span>Took {took}</span> : null}
               </div>
-              <RunTime value={latest.finished_at} />
             </div>
             {latest.counts ? <ChangeCounts counts={latest.counts} /> : null}
           </>
@@ -128,10 +182,12 @@ export function TerraformHistory({ project, children }: { project: Project; chil
             <h2 id="terraform-history">Preview history</h2>
             <span className="snapshot-state">{earlier.length} {earlier.length === 1 ? "earlier preview" : "earlier previews"}</span>
           </div>
+          {streak >= 2 ? <p className="terraform-streak" role="status">{streak} failed in a row</p> : null}
           <ol className="terraform-history">
             {earlier.map((run) => (
-              <li key={run.id}>
-                <strong className={outcomes[run.outcome].warning ? "warning-text" : undefined}>{outcomes[run.outcome].label}</strong>
+              <li key={run.id} data-tone={tones[run.outcome]}>
+                <span className="status-dot" aria-hidden="true" />
+                <strong>{outcomes[run.outcome].label}</strong>
                 {run.counts ? <ChangeCounts compact counts={run.counts} /> : null}
                 <RunTime value={run.finished_at} />
               </li>
@@ -139,6 +195,8 @@ export function TerraformHistory({ project, children }: { project: Project; chil
           </ol>
         </section>
       ) : null}
+      </div>
+      </div>
     </>
   );
 }

@@ -1,21 +1,45 @@
 import { commands, events } from "./bindings";
-import type { CoreError, DeployProvider, GitHistoryCursor, PullRequestCursor, StartupError } from "./bindings";
+import type {
+  Decision, DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
+  ReminderInput, SessionCursor, TaskInput_Serialize as TaskInput,
+} from "./bindings";
+import { DesktopRequestError, type DesktopErrorCode } from "./desktopError";
 
 export type {
+  ProjectPlan_Serialize as ProjectPlan,
+  ProjectTask_Serialize as ProjectTask,
+  ProjectMilestone_Serialize as ProjectMilestone,
+  TaskInput_Serialize as TaskInput,
+  TaskStatus,
+  MilestoneInput_Serialize as MilestoneInput,
+  MilestoneState,
+  ReminderInput,
+  ReminderOccurrence_Serialize as ReminderOccurrence,
+  Decision,
+  SessionCursor,
   CliToolStatus_Serialize as CliToolStatus,
+  CodexConnection,
   DeployProvider,
   GitStatusReport_Serialize as GitStatusReport,
   Project,
   ProviderError,
+  ProjectSnapshot_Serialize as ProjectSnapshot,
   SnapshotDiff,
 } from "./bindings";
 
-type DesktopError = CoreError | StartupError;
-
-const messages: Partial<Record<DesktopError, string>> = {
+const messages: Partial<Record<DesktopErrorCode, string>> = {
+  consent_required: "Enable simulated sessions for this trusted project first.",
+  not_found: "This session or request is no longer available.",
+  unavailable: "Session information is unavailable. Reload before acting.",
+  cursor_reset: "Activity history changed. Reload the session.",
+  recovering: "Session recovery is in progress. Try again shortly.",
+  conflict: "This item changed. Reload and try again.",
+  invalid_input: "Check the text, dates, and times you entered.",
+  item_not_found: "This item is no longer available.",
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
+  project_sessions_active: "Stop this project's active sessions in Sessions before removing it.",
   project_folder_changed: "The project folder changed. Retry the action for the new folder.",
   not_trusted: "Trust this folder before running project commands.",
   cli_not_found: "Git was not found on PATH.",
@@ -26,14 +50,16 @@ const messages: Partial<Record<DesktopError, string>> = {
   storage: "Devpulse could not access its local database.",
   invalid_monitor_config: "Devpulse could not read valid checks from .devpulse/monitors.json.",
   activity_unavailable: "GitHub Actions activity is unavailable.",
+  activity_not_configured: "GitHub Actions activity is not set up for this project.",
   project_note_too_long: "Project notes cannot exceed 2,000 characters.",
   startup_unavailable: "Windows startup is available only in the installed app.",
   startup_operation_failed: "Devpulse could not access Windows startup settings.",
   startup_registration_conflict: "Another Windows startup entry already uses the Devpulse name.",
   terraform_busy: "A Terraform preview is already open or running. Wait for it to finish.",
+  codex_command_failed: "Codex did not accept the change. Run the command shown below yourself.",
 };
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopError };
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopErrorCode };
 
 async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
   let result: Result<T>;
@@ -43,17 +69,60 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
     throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
   }
   if (result.status === "error") {
-    throw new Error(messages[result.error] ?? "Devpulse could not complete this operation.");
+    throw new DesktopRequestError(
+      result.error, messages[result.error] ?? "Devpulse could not complete this operation.",
+    );
   }
   return result.data;
 }
 
 export const desktop = {
+  getSessionGrant: (projectId: string) => unwrap(commands.getSessionGrant(projectId)),
+  setSessionEnabled: (projectId: string, enabled: boolean) => unwrap(commands.setSessionEnabled(projectId, enabled)),
+  listCodingSessions: (projectId: string, taskId: string | null = null) =>
+    unwrap(commands.listCodingSessions(projectId, taskId)),
+  linkTaskSession: (projectId: string, taskId: string, sessionId: string) =>
+    unwrap(commands.linkTaskSession(projectId, taskId, sessionId)),
+  startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string) =>
+    unwrap(commands.startSimulatedSession(projectId, taskId, key, prompt)),
+  resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
+    unwrap(commands.resumeSimulatedSession(projectId, sessionId, key, prompt)),
+  stopCodingSession: (projectId: string, sessionId: string, key: string) =>
+    unwrap(commands.stopCodingSession(projectId, sessionId, key)),
+  getSessionSnapshot: (projectId: string, sessionId: string) =>
+    unwrap(commands.getSessionSnapshot(projectId, sessionId)),
+  getSessionEvents: (projectId: string, cursor: SessionCursor, limit = 100) =>
+    unwrap(commands.getSessionEvents(projectId, cursor, limit)),
+  listSessionApprovals: () => unwrap(commands.listSessionApprovals()),
+  replySessionApproval: (
+    projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision,
+  ) => unwrap(commands.replySessionApproval(projectId, sessionId, approvalId, expectedRevision, key, decision)),
+  onSessionsChanged: (notify: (projectId: string | null) => void) =>
+    events.sessionsChanged.listen(({ payload }) => notify(payload.project_id)),
+  getProjectPlan: (projectId: string) => unwrap(commands.getProjectPlan(projectId)),
+  saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput) =>
+    unwrap(commands.saveProjectTask(projectId, id, expectedRevision, input)),
+  deleteProjectTask: (projectId: string, id: string, expectedRevision: number) =>
+    unwrap(commands.deleteProjectTask(projectId, id, expectedRevision)),
+  saveProjectMilestone: (
+    projectId: string, id: string | null, expectedRevision: number | null, input: MilestoneInput,
+  ) => unwrap(commands.saveProjectMilestone(projectId, id, expectedRevision, input)),
+  deleteProjectMilestone: (projectId: string, id: string, expectedRevision: number) =>
+    unwrap(commands.deleteProjectMilestone(projectId, id, expectedRevision)),
+  listReminderInbox: () => unwrap(commands.listReminderInbox()),
+  dismissReminder: (id: string) => unwrap(commands.dismissReminder(id)),
+  snoozeReminder: (id: string, input: ReminderInput) => unwrap(commands.snoozeReminder(id, input)),
+  onPlanningChanged: (notify: (projectId: string | null) => void) =>
+    events.planningChanged.listen(({ payload }) => notify(payload.project_id)),
   listProjects: () => unwrap(commands.listProjects()),
   registerProject: () => unwrap(commands.registerProject()),
   relocateProject: (projectId: string) => unwrap(commands.relocateProject(projectId)),
+  removeProject: (projectId: string) => unwrap(commands.removeProject(projectId)),
   setProjectTrust: (projectId: string, trusted: boolean) =>
     unwrap(commands.setProjectTrust(projectId, trusted)),
+  getProjectAgentSharing: (projectId: string) => unwrap(commands.getProjectAgentSharing(projectId)),
+  setProjectAgentSharing: (projectId: string, shared: boolean) =>
+    unwrap(commands.setProjectAgentSharing(projectId, shared)),
   captureSnapshot: (projectId: string) => unwrap(commands.captureSnapshot(projectId)),
   listSnapshots: (projectId: string) => unwrap(commands.listSnapshots(projectId)),
   compareSnapshots: (projectId: string, previousId: string, currentId: string) =>
@@ -76,22 +145,45 @@ export const desktop = {
   getProjectActivity: (projectId: string) => unwrap(commands.getProjectActivity(projectId)),
   getActionsRunDetail: (projectId: string, runId: string, attempt: number) =>
     unwrap(commands.getActionsRunDetail(projectId, runId, attempt)),
+  getCodexConnection: async () => {
+    try {
+      return await commands.getCodexConnection();
+    } catch {
+      throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
+    }
+  },
+  connectCodex: () => unwrap(commands.connectCodex()),
+  disconnectCodex: () => unwrap(commands.disconnectCodex()),
   getStartupState: () => unwrap(commands.getStartupState()),
   setStartupEnabled: (enabled: boolean) => unwrap(commands.setStartupEnabled(enabled)),
   listMonitorHistory: (projectId: string) => unwrap(commands.listMonitorHistory(projectId)),
   checkMonitors: (projectId: string) => unwrap(commands.checkMonitors(projectId)),
+  getLocalHealth: (projectId: string) => unwrap(commands.getLocalHealth(projectId)),
+  setLocalHealth: (projectId: string, url: string, expectedUrl: string | null) =>
+    unwrap(commands.setLocalHealth(projectId, url, expectedUrl)),
   listTerraformRuns: (projectId: string) => unwrap(commands.listTerraformRuns(projectId)),
   previewTerraform: (projectId: string) => unwrap(commands.previewTerraform(projectId)),
+  listTerraformModules: (projectId: string) => unwrap(commands.listTerraformModules(projectId)),
   getTerraformTopology: (projectId: string, moduleDir: string | null) =>
     unwrap(commands.getTerraformTopology(projectId, moduleDir)),
+  getTerraformCheck: (projectId: string) => unwrap(commands.getTerraformCheck(projectId)),
   refreshAll: () => unwrap(commands.refreshAll()),
   onSnapshotCaptured: (notify: (projectId: string) => void) =>
     events.snapshotCaptured.listen(({ payload }) => notify(payload.project_id)),
   onMonitorsChecked: (notify: (projectId: string) => void) =>
     events.monitorsChecked.listen(({ payload }) => notify(payload.project_id)),
+  onTerraformCheckChanged: (notify: (projectId: string) => void) =>
+    events.terraformCheckChanged.listen(({ payload }) => notify(payload.project_id)),
 };
 
 export type DeploymentRecord = Awaited<ReturnType<typeof desktop.listDeployments>>[number];
 export type ProviderOutcome = Awaited<ReturnType<typeof desktop.refreshDeployments>>[number];
 export type MonitorRecord = Awaited<ReturnType<typeof desktop.listMonitorHistory>>[number];
 export type TerraformRun = Awaited<ReturnType<typeof desktop.listTerraformRuns>>[number];
+export type TerraformCheckSummary = NonNullable<Awaited<ReturnType<typeof desktop.getTerraformCheck>>>;
+export type CodingSession = Awaited<ReturnType<typeof desktop.startSimulatedSession>>;
+export type SessionSnapshot = Awaited<ReturnType<typeof desktop.getSessionSnapshot>>;
+export type SessionPage = Awaited<ReturnType<typeof desktop.getSessionEvents>>;
+export type SessionEvent = SessionPage["events"][number];
+export type SessionApproval = Awaited<ReturnType<typeof desktop.listSessionApprovals>>[number];
+export type SessionGrant = NonNullable<Awaited<ReturnType<typeof desktop.getSessionGrant>>>;

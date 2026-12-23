@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { desktop } from "../desktop";
+import { DesktopRequestError } from "../desktopError";
 import { DeliveryStatus } from "./DeliveryStatus";
 
 vi.mock("../desktop", () => ({ desktop: { getProjectActivity: vi.fn() } }));
@@ -39,7 +40,7 @@ it.each<{ status: Status; label: RegExp }>([
 
 it("does not call GitHub activity for an untrusted project", () => {
   open(false);
-  expect(screen.getByText("Delivery activity unavailable")).toBeTruthy();
+  expect(screen.getByText("Trust this folder to check delivery activity.")).toBeTruthy();
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -49,7 +50,8 @@ it("does not claim Idle after a failed check and shows the last successful obser
   const client = open();
   expect(await screen.findByText("Idle")).toBeTruthy();
   await act(async () => { await client.invalidateQueries({ queryKey: ["project-activity", project.id] }); });
-  expect(await screen.findByText(/Delivery activity unavailable.*Last successful check/)).toBeTruthy();
+  expect(await screen.findByText("Couldn't load")).toBeTruthy();
+  expect(screen.getByText(/Last successful check/)).toBeTruthy();
   expect(screen.queryByText("Idle")).toBeNull();
   expect(screen.getByRole("status").textContent).toContain("(stale)");
   expect(screen.getByRole("status").querySelector("time")?.dateTime).toBe(checked_at);
@@ -61,7 +63,8 @@ it("keeps the last good check when the provider returns an unavailable observati
   const client = open();
   expect(await screen.findByText("Idle")).toBeTruthy();
   await act(async () => { await client.invalidateQueries({ queryKey: ["project-activity", project.id] }); });
-  expect(await screen.findByText(/Delivery activity unavailable.*Last successful check/)).toBeTruthy();
+  expect(await screen.findByText("Couldn't load")).toBeTruthy();
+  expect(screen.getByText(/Last successful check/)).toBeTruthy();
   expect(screen.getByRole("status").querySelector("time")?.dateTime).toBe(checked_at);
 });
 
@@ -94,4 +97,58 @@ it("pauses activity checks while hidden and refreshes as soon as it is visible",
   expect(read).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("Idle")).toBeNull();
   await act(async () => { resume(); await vi.advanceTimersByTimeAsync(1); });
+});
+
+const card = () => screen.getByRole("region", { name: "Delivery activity" });
+const refresh = (client: QueryClient) =>
+  act(async () => { await client.invalidateQueries({ queryKey: ["project-activity", project.id] }); });
+
+it("says what to add when delivery is not configured", async () => {
+  read.mockRejectedValueOnce(new DesktopRequestError("activity_not_configured", "Not set up."));
+  open();
+  expect(await screen.findByText("Not configured")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain(".devpulse/activity.json");
+  expect(screen.queryByText("Couldn't load")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("explains a failed load and retries it", async () => {
+  read.mockRejectedValueOnce(new DesktopRequestError("activity_unavailable", "GitHub Actions activity is unavailable."));
+  read.mockResolvedValueOnce({ status: { kind: "idle" }, checked_at });
+  open();
+  expect(await screen.findByText("Couldn't load")).toBeTruthy();
+  expect(screen.getByText("GitHub Actions activity is unavailable.")).toBeTruthy();
+  expect(screen.queryByText("Not configured")).toBeNull();
+  await act(async () => { screen.getByRole("button", { name: "Retry delivery check" }).click(); });
+  expect(await screen.findByText("Idle")).toBeTruthy();
+});
+
+it("highlights only when an observed delivery state changes", async () => {
+  const deploying = (step: string): Status => ({ kind: "deploying", run, target: "Staging", step });
+  read.mockResolvedValueOnce({ status: { kind: "idle" }, checked_at });
+  const client = open();
+  expect(await screen.findByText("Idle")).toBeTruthy();
+  const highlighted = () => card().classList.contains("delivery-changed");
+  expect(highlighted()).toBe(false);
+
+  read.mockRejectedValueOnce(new Error("Rate limited"));
+  await refresh(client);
+  expect(highlighted()).toBe(false);
+  read.mockResolvedValueOnce({ status: { kind: "idle" }, checked_at });
+  await refresh(client);
+  expect(await screen.findByText("Idle")).toBeTruthy();
+  expect(highlighted()).toBe(false);
+
+  read.mockResolvedValueOnce({ status: deploying("Build"), checked_at });
+  await refresh(client);
+  expect(await screen.findByRole("button", { name: /Build/ })).toBeTruthy();
+  expect(highlighted()).toBe(true);
+  // jsdom has no CSS animations, so React listens for the prefixed event name here.
+  fireEvent(card(), new Event("webkitAnimationEnd", { bubbles: true }));
+  expect(highlighted()).toBe(false);
+
+  read.mockResolvedValueOnce({ status: deploying("Publish"), checked_at });
+  await refresh(client);
+  expect(await screen.findByRole("button", { name: /Publish/ })).toBeTruthy();
+  expect(highlighted()).toBe(false);
 });
