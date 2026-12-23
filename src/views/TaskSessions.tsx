@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import { asError } from "../desktopError";
@@ -12,13 +12,15 @@ type TaskSessionsProps = {
   projectId: string;
   taskId: string;
   onOpenSession?: (sessionId: string) => void;
+  /** Reports whether an unsent prompt would be lost by closing this view. */
+  onDraftChange?: (hasDraft: boolean) => void;
 };
 
 export function TaskSessions(props: TaskSessionsProps) {
   return <TaskSessionEditor key={`${props.projectId}/${props.taskId}`} {...props} />;
 }
 
-function TaskSessionEditor({ projectId, taskId, onOpenSession }: TaskSessionsProps) {
+function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: TaskSessionsProps) {
   const client = useQueryClient();
   const projects = useQuery({ queryKey: ["projects"], queryFn: desktop.listProjects });
   const project = projects.data?.find((item) => item.id === projectId);
@@ -42,6 +44,8 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession }: TaskSessionsPro
   const returnFocusTo = useFocusReturn(busy, trigger);
   const keys = useRetainedKeys();
   const tooLong = prompt !== null && promptTooLong(prompt);
+  const hasDraft = Boolean(prompt?.trim());
+  useEffect(() => onDraftChange?.(hasDraft), [hasDraft, onDraftChange]);
 
   async function act(action: () => Promise<unknown>, control: HTMLElement | null) {
     returnFocusTo(control);

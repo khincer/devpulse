@@ -1,0 +1,41 @@
+.action-menu { position: relative; }
+
+.action-menu-list {
+  position: absolute;
+  z-index: 3;
+  inset: 100% 0 auto auto;
+  min-inline-size: 10rem;
+  margin: .25rem 0;
+  padding: .3rem;
+  border: 1px solid var(--control-line);
+  border-radius: .4rem;
+  background: var(--surface);
+  color: var(--text);
+}
+.action-menu-list:popover-open {
+  position: fixed;
+  inset: auto;
+  position-area: block-end span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+.action-menu-list > button {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2.25rem;
+  padding: .35rem .7rem .35rem 1.7rem;
+  border: 0;
+  border-radius: .25rem;
+  background: none;
+  color: inherit;
+  font-size: .89rem;
+  text-align: start;
+}
+.action-menu-list > [role="menuitem"] { padding-inline-start: .7rem; }
+.action-menu-list > button:is(:hover, :focus-visible) { background: var(--surface-high); }
+.action-menu-list > button:focus-visible { outline-offset: -2px; }
+.action-menu-list > [aria-checked="true"]::before { content: "✓" / ""; float: inline-start; margin-inline-start: -1.15rem; }
+.action-menu-list > [data-danger] { color: #f5a0a0; }
+
+@media (pointer: coarse) {
+  .action-menu-list > button { min-block-size: 2.94rem; }
+}
