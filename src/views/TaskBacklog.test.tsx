@@ -166,6 +166,30 @@ it("asks before dismissing the panel with unsaved changes", async () => {
   expect(store.saves).toEqual([]);
 });
 
+it("keeps unsaved changes when the browser closes the panel without asking first", async () => {
+  const user = await mount();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await user.click(button("Write docs"));
+  await user.click(button("Edit task"));
+  await user.type(screen.getByLabelText("Task title"), " today");
+  // A repeated Escape skips the cancel event: the dialog is already closed when this fires.
+  const forceClose = () => {
+    const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+    dialog.open = false;
+    button("Write docs").focus();
+    fireEvent(dialog, new Event("close"));
+  };
+  forceClose();
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole<HTMLDialogElement>("dialog").open).toBe(true);
+  expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe("Write docs today");
+  expect(document.activeElement).toBe(screen.getByLabelText("Task title"));
+  confirm.mockReturnValue(true);
+  forceClose();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(store.saves).toEqual([]);
+});
+
 it("returns to the saved details after editing from the panel", async () => {
   const user = await mount();
   await user.click(button("Write docs"));

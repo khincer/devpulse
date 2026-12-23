@@ -47,6 +47,7 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  const lastFocus = useRef<HTMLElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<Draft | null>(() => startEditing ? draftOf(task) : null);
   const [prompting, setPrompting] = useState(false);
@@ -92,11 +93,19 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
   return (
     <dialog ref={dialog} className="task-panel" aria-labelledby={headingId} closedby="any"
       onCancel={(event) => {
-        if (event.target !== event.currentTarget) return;
+        // The browser closes the dialog after an uncancelable cancel, so onClose asks instead.
+        if (event.target !== event.currentTarget || !event.cancelable) return;
         event.preventDefault();
         if (mayDismiss()) onClose();
       }}
-      onClose={onClose}>
+      onFocus={(event) => { lastFocus.current = event.target; }}
+      onClose={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (mayDismiss()) return onClose();
+        const focused = lastFocus.current;
+        event.currentTarget.showModal();
+        focused?.focus();
+      }}>
       <header>
         <h2 id={headingId} ref={heading} tabIndex={-1}>{task?.input.title ?? "New task"}</h2>
         <button type="button" className="icon-button" aria-label="Close details" disabled={busy}
