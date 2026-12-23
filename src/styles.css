@@ -207,6 +207,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .trust-strip > svg { color: var(--muted); }
 .trust-strip p, .panel-heading p:not(.eyebrow) { color: var(--muted); font-size: .89rem; }
 .trust-strip strong { font-size: .89rem; }
+.trust-strip > .notice { grid-column: 1 / -1; }
 
 .panel { overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--surface); }
 .panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem 1rem; padding: .95rem 1.1rem; }

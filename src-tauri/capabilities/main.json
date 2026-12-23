@@ -9,6 +9,7 @@
     "allow-list-projects",
     "allow-register-project",
     "allow-relocate-project",
+    "allow-remove-project",
     "allow-set-project-trust",
     "allow-get-project-agent-sharing",
     "allow-set-project-agent-sharing",

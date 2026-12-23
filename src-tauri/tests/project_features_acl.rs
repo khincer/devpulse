@@ -1,9 +1,10 @@
 #[test]
-fn main_window_can_discover_terraform_modules_and_edit_local_health() {
+fn main_window_can_use_project_feature_commands() {
     let manifest = include_str!("../build.rs");
     let capability = include_str!("../capabilities/main.json");
     for (command, permission) in [
         ("list_terraform_modules", "allow-list-terraform-modules"),
+        ("remove_project", "allow-remove-project"),
         ("get_local_health", "allow-get-local-health"),
         ("set_local_health", "allow-set-local-health"),
     ] {

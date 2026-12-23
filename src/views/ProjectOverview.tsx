@@ -97,13 +97,16 @@ function Comparison({ projectId, previousId, currentId }: {
   );
 }
 
-export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChangingFolder, folderChangeError, onOpenPlan }: {
+export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChangingFolder, folderChangeError, onRemove, isRemoving, removeError, onOpenPlan }: {
   onOpenPlan?: () => void;
   project: Project;
   onOpenRun: (selection: ActionsRunSelection) => void;
   onChangeFolder: () => void;
   isChangingFolder: boolean;
   folderChangeError: Error | null;
+  onRemove: () => void;
+  isRemoving: boolean;
+  removeError: Error | null;
 }) {
   const client = useQueryClient();
   const [snapshotId, setSnapshotId] = useState("");
@@ -149,7 +152,7 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
     : current.git.conflicted > 0 ? "Conflicts present"
     : changedCount(current.git) > 0 ? "Working tree changes"
     : "Clean working tree";
-  const busy = capture.isPending || changingTrust || isChangingFolder || savingSharing;
+  const busy = capture.isPending || changingTrust || isChangingFolder || isRemoving || savingSharing;
 
   return (
     <>
@@ -251,7 +254,18 @@ export function ProjectOverview({ project, onOpenRun, onChangeFolder, isChanging
           </button>
         </div>
         <ProjectAgentSharing key={JSON.stringify([project.root_path, project.trusted])}
-          project={project} disabled={changingTrust || isChangingFolder} saving={savingSharing} />
+          project={project} disabled={changingTrust || isChangingFolder || isRemoving} saving={savingSharing} />
+        <div className="trust-strip">
+          <Icon name="folder" size={18} />
+          <div>
+            <strong>Remove from Devpulse</strong>
+            <p>Deletes this project's saved history, notes and tasks. Your folder is not changed.</p>
+          </div>
+          <button type="button" className="button secondary" disabled={busy} onClick={onRemove}>
+            {isRemoving ? "Waiting…" : "Remove project"}
+          </button>
+          <ErrorNotice error={removeError} />
+        </div>
       </div>
       </div>
     </>

@@ -218,6 +218,12 @@ impl<R: ProjectRepository, V: VcsInspector, F: ProjectRootResolver> ProjectServi
         self.repository.relocate_project(id, &root).await
     }
 
+    pub async fn remove_project(&self, id: Uuid) -> Result<(), CoreError> {
+        // Waits for running project work, so it cannot save results for a removed project.
+        let _project = self.lock_project(id).await;
+        self.repository.remove_project(id).await
+    }
+
     pub async fn trust_project_folder(
         &self,
         id: Uuid,

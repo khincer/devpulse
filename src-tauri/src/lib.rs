@@ -39,6 +39,7 @@ fn api() -> Builder<Wry> {
             list_projects,
             register_project,
             relocate_project,
+            remove_project,
             set_project_trust,
             get_project_agent_sharing,
             set_project_agent_sharing,

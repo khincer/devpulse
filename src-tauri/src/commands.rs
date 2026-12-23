@@ -59,6 +59,42 @@ pub(crate) async fn relocate_project(
     Ok(Some(project))
 }
 
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn remove_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<bool, CoreError> {
+    let approved = {
+        let _dialog = state.dialogs.lock().await;
+        let project = state.project(project_id).await?;
+        let (respond, confirmation) = oneshot::channel();
+        app.dialog()
+            .message(format!(
+                "Remove {} from Devpulse? This permanently deletes its saved history, notes, tasks, reminders and sessions from Devpulse. The folder and its files are not changed.\n\n{}",
+                project.name,
+                project.root_path.display()
+            ))
+            .title("Remove project")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Remove project".to_owned(),
+                "Keep project".to_owned(),
+            ))
+            .show(move |approved| {
+                let _ = respond.send(approved);
+            });
+        confirmation.await.unwrap_or(false)
+    };
+    if !approved {
+        return Ok(false);
+    }
+    let _activity = state.lock_activity(project_id).await;
+    state.projects.remove_project(project_id).await?;
+    Ok(true)
+}
+
 async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {
     let (respond, selection) = oneshot::channel();
     let mut picker = app.dialog().file().set_title(title);

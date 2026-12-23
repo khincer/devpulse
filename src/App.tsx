@@ -83,6 +83,25 @@ export function App() {
       staleQueries.forEach((filters) => client.removeQueries(filters));
     },
   });
+  const removal = useMutation({
+    mutationFn: async (project: Project) => ({ project, removed: await desktop.removeProject(project.id) }),
+    onSuccess: async ({ project, removed }) => {
+      if (!removed) return;
+      // Every project-scoped query keeps the project ID in the second key position.
+      const owned: QueryFilters = { predicate: (query) => query.queryKey[1] === project.id };
+      await Promise.all([
+        client.cancelQueries({ queryKey: projectsKey, exact: true }),
+        client.cancelQueries(owned),
+      ]);
+      setRunSelection((selection) => selection?.projectId === project.id ? undefined : selection);
+      client.setQueryData<Project[]>(projectsKey, (items) => items?.filter((item) => item.id !== project.id));
+      client.removeQueries(owned);
+      void client.invalidateQueries({ queryKey: projectsKey });
+      void client.invalidateQueries({ queryKey: inboxKey });
+      void client.invalidateQueries({ queryKey: ["session-approvals"] });
+      document.getElementById("workspace")?.focus();
+    },
+  });
   const projectList = projects.data ?? [];
   const selected = projectList.find((project) => project.id === selectedId) ?? projectList[0];
 
@@ -267,6 +286,9 @@ export function App() {
               onChangeFolder={() => relocation.mutate(selected)}
               isChangingFolder={relocation.isPending}
               folderChangeError={relocation.variables?.id === selected.id ? relocation.error : null}
+              onRemove={() => removal.mutate(selected)}
+              isRemoving={removal.isPending}
+              removeError={removal.variables?.id === selected.id ? removal.error : null}
               onOpenRun={(selection) => {
                 setSelectedId(selection.projectId);
                 setRunSelection(selection);

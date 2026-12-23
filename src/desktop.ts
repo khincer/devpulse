@@ -39,6 +39,7 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
+  project_sessions_active: "Stop this project's active sessions in Sessions before removing it.",
   project_folder_changed: "The project folder changed. Retry the action for the new folder.",
   not_trusted: "Trust this folder before running project commands.",
   cli_not_found: "Git was not found on PATH.",
@@ -115,6 +116,7 @@ export const desktop = {
   listProjects: () => unwrap(commands.listProjects()),
   registerProject: () => unwrap(commands.registerProject()),
   relocateProject: (projectId: string) => unwrap(commands.relocateProject(projectId)),
+  removeProject: (projectId: string) => unwrap(commands.removeProject(projectId)),
   setProjectTrust: (projectId: string, trusted: boolean) =>
     unwrap(commands.setProjectTrust(projectId, trusted)),
   getProjectAgentSharing: (projectId: string) => unwrap(commands.getProjectAgentSharing(projectId)),

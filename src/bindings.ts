@@ -9,6 +9,7 @@ export const commands = {
 	listProjects: (options?: InvokeOptions) => typedError<Project[], CoreError>(__TAURI_INVOKE("list_projects", undefined, options)),
 	registerProject: (options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("register_project", undefined, options)),
 	relocateProject: (projectId: string, options?: InvokeOptions) => typedError<Project | null, CoreError>(__TAURI_INVOKE("relocate_project", { projectId }, options)),
+	removeProject: (projectId: string, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("remove_project", { projectId }, options)),
 	setProjectTrust: (projectId: string, trusted: boolean, options?: InvokeOptions) => typedError<Project, CoreError>(__TAURI_INVOKE("set_project_trust", { projectId, trusted }, options)),
 	getProjectAgentSharing: (projectId: string, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("get_project_agent_sharing", { projectId }, options)),
 	setProjectAgentSharing: (projectId: string, shared: boolean, options?: InvokeOptions) => typedError<boolean, CoreError>(__TAURI_INVOKE("set_project_agent_sharing", { projectId, shared }, options)),
@@ -194,7 +195,7 @@ export type CodingSession_Serialize = {
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "terraform_busy" | "storage";
 
 export type Decision = "once" | "reject";
 

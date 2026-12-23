@@ -11,6 +11,8 @@ pub enum CoreError {
     AlreadyRegistered,
     #[error("Project not found.")]
     ProjectNotFound,
+    #[error("Stop this project's active sessions before removing it.")]
+    ProjectSessionsActive,
     #[error("The project folder changed. Retry the action for the new folder.")]
     ProjectFolderChanged,
     #[error("Project notes cannot exceed 2,000 characters.")]

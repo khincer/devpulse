@@ -11,6 +11,9 @@ pub trait ProjectRepository: Send + Sync {
     async fn project(&self, id: Uuid) -> Result<Option<Project>, CoreError>;
     async fn list_projects(&self) -> Result<Vec<Project>, CoreError>;
     async fn relocate_project(&self, id: Uuid, root: &Path) -> Result<Project, CoreError>;
+    /// Deletes the project with everything stored for it, never its folder. Fails with
+    /// `ProjectSessionsActive` while any of its sessions is unsettled.
+    async fn remove_project(&self, id: Uuid) -> Result<(), CoreError>;
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError>;
     async fn insert_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), CoreError>;
     async fn list_snapshots(&self, id: Uuid) -> Result<Vec<ProjectSnapshot>, CoreError>;

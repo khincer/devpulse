@@ -50,6 +50,15 @@ impl ProjectRepository for Store {
         Ok(project.clone())
     }
 
+    async fn remove_project(&self, id: Uuid) -> Result<(), CoreError> {
+        self.projects
+            .lock()
+            .unwrap()
+            .remove(&id)
+            .map(|_| ())
+            .ok_or(CoreError::ProjectNotFound)
+    }
+
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
         let mut projects = self.projects.lock().unwrap();
         let project = projects.get_mut(&id).ok_or(CoreError::ProjectNotFound)?;

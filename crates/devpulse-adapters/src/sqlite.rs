@@ -3,9 +3,9 @@ use std::path::Path;
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use devpulse_core::{
-    CoreError, DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentRecord, DeploymentRepository,
-    MONITOR_HISTORY_LIMIT, MonitorRecord, MonitorRepository, Project, ProjectRepository,
-    ProjectSnapshot, TERRAFORM_HISTORY_LIMIT, TerraformCounts, TerraformOutcome,
+    CodingSession, CoreError, DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentRecord,
+    DeploymentRepository, MONITOR_HISTORY_LIMIT, MonitorRecord, MonitorRepository, Project,
+    ProjectRepository, ProjectSnapshot, TERRAFORM_HISTORY_LIMIT, TerraformCounts, TerraformOutcome,
     TerraformRepository, TerraformRun,
 };
 use sqlx::{
@@ -316,6 +316,37 @@ impl ProjectRepository for SqliteProjectRepository {
         })?
         .map(decode_project)
         .ok_or(CoreError::ProjectNotFound)?
+    }
+
+    async fn remove_project(&self, id: Uuid) -> Result<(), CoreError> {
+        // The write lock keeps a session from starting between the check and the delete.
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let sessions: Vec<String> =
+            sqlx::query_scalar("SELECT payload FROM coding_sessions WHERE project_id = ?")
+                .bind(id.to_string())
+                .fetch_all(&mut *transaction)
+                .await
+                .map_err(storage)?;
+        for payload in sessions {
+            let session: CodingSession =
+                serde_json::from_str(&payload).map_err(|_| CoreError::Storage)?;
+            if !session.state.is_settled() {
+                return Err(CoreError::ProjectSessionsActive);
+            }
+        }
+        let removed = sqlx::query("DELETE FROM projects WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&mut *transaction)
+            .await
+            .map_err(storage)?;
+        if removed.rows_affected() == 0 {
+            return Err(CoreError::ProjectNotFound);
+        }
+        transaction.commit().await.map_err(storage)
     }
 
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {

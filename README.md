@@ -15,6 +15,8 @@ From the window, choose **Add folder** to register a Git worktree. Registration 
 
 If a project moves, use **Change folder** in Overview. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
 
+To stop tracking a project, use **Remove project** in Overview. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Stop any active session first.
+
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
 In the installed Windows app, turn on **Start with Windows** in the sidebar to open Devpulse in the tray when you sign in. The setting is off by default and applies only to your Windows account. Opening Devpulse yourself still shows the window.
