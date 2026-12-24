@@ -110,6 +110,24 @@ impl Sim {
             .count()
     }
 
+    async fn activity(&self, session: Uuid) -> Vec<SessionEventPayload> {
+        use SessionEventPayload::*;
+        let history = self.f.history(session).await.into_iter();
+        history
+            .map(|e| e.payload)
+            .filter(|p| {
+                matches!(
+                    p,
+                    OutputAdded { .. }
+                        | ToolStarted { .. }
+                        | ToolFinished { .. }
+                        | UsageReported { .. }
+                        | ErrorReported { .. }
+                )
+            })
+            .collect()
+    }
+
     async fn withdrawn(&self, session: Uuid) -> Option<WithdrawnReason> {
         let history = self.f.history(session).await;
         history.into_iter().find_map(|e| match e.payload {
@@ -196,6 +214,48 @@ async fn approving_once_makes_exactly_the_change_that_was_shown() {
     assert_eq!(sim.file(started.run_id), EDITED);
     sim.assert_project_untouched();
     assert_no_process_left(&sim.folder(started.run_id)).await;
+}
+
+#[tokio::test]
+async fn activity_is_shown_while_the_run_is_still_going() {
+    let sim = Sim::new(Scenario::Normal).await;
+    let started = sim.start().await;
+    let pending = sim.pending().await;
+    let shown = eventually("the tool call", || async {
+        let activity = sim.activity(started.id).await;
+        (activity.len() == 2).then_some(activity)
+    })
+    .await;
+    assert!(matches!(&shown[0], SessionEventPayload::OutputAdded { text } if !text.is_empty()));
+    let call_id = pending.provider_request_id.clone();
+    assert_eq!(
+        shown[1],
+        SessionEventPayload::ToolStarted {
+            call_id: call_id.clone(),
+            tool: "Edit".into(),
+            target: "example.txt".into(),
+        }
+    );
+    assert!(!sim.f.snapshot(started.id).await.session.state.is_settled());
+
+    sim.send(started.id, reply(&pending, Decision::Once))
+        .await
+        .unwrap();
+    sim.settled(started.id).await;
+    assert_eq!(
+        sim.activity(started.id).await[2..],
+        [
+            SessionEventPayload::ToolFinished {
+                call_id,
+                outcome: ToolOutcome::Succeeded,
+            },
+            SessionEventPayload::UsageReported {
+                input_tokens: 0,
+                output_tokens: 0,
+                cost_microusd: Some(0),
+            },
+        ]
+    );
 }
 
 #[tokio::test]
@@ -363,6 +423,10 @@ async fn losing_the_helper_withdraws_the_request_and_changes_nothing() {
     let started = sim.start().await;
     let done = sim.settled(started.id).await;
     assert_eq!(done.state, SessionState::Failed);
+    let reported = SessionEventPayload::ErrorReported {
+        message: "error_during_execution".into(),
+    };
+    assert!(sim.activity(started.id).await.contains(&reported));
     assert_eq!(sim.asked(started.id).await, 1);
     assert_eq!(
         sim.withdrawn(started.id).await,

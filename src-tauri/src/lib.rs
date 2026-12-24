@@ -22,6 +22,8 @@ mod project_notes;
 mod project_planning;
 mod pull_requests;
 mod reminder_dispatch;
+#[cfg(windows)]
+pub mod run_stream;
 mod runtime;
 mod session_runtime;
 #[cfg(windows)]

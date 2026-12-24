@@ -197,6 +197,8 @@ pub struct Script {
     /// Extra payload returned by the next dispatch.
     pub inject: Option<SessionEventPayload>,
     pub effects: Vec<Uuid>,
+    /// The session exactly as each dispatch received it.
+    pub received: Vec<CodingSession>,
     operations: HashMap<Uuid, Vec<ProviderEvent>>,
     runs: HashMap<Uuid, Vec<ProviderEvent>>,
 }
@@ -337,6 +339,7 @@ impl SessionProvider for ScriptedProvider {
             payloads.extend(s.inject.take());
             let events: Vec<_> = payloads.into_iter().map(|p| event(&session, p)).collect();
             s.effects.push(operation.id);
+            s.received.push(session.clone());
             s.operations.insert(operation.id, events.clone());
             s.runs.entry(session.id).or_default().extend(events.clone());
             if s.lose_ack {

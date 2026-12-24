@@ -36,7 +36,7 @@ The global **Reminders** view keeps due reminders until you dismiss or snooze th
 
 From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. A local simulator process then asks to edit an example file in a private folder that belongs to that run, and makes the edit only if you approve it. It changes no project files, contacts no AI provider, and consumes no AI credits. This consent covers the simulator only, never a real provider.
 
-The project **Sessions** tab keeps local activity and separate session state/outcomes. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. A request that nobody answers expires after 25 minutes and is denied. You can stop a session at any time, including while it is still starting. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
+The project **Sessions** tab keeps local activity and separate session state/outcomes. Activity includes what the run says, its tool calls, usage and errors. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. A request that nobody answers expires after 25 minutes and is denied. You can stop a session at any time, including while it is still starting. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
 
 Real providers, history migration and standalone Tsukuru retirement remain later gated work.
 

@@ -300,7 +300,7 @@ async fn append(
         session_id: s.id,
         run_id: s.run_id,
         seq: String::new(),
-        schema_version: 1,
+        schema_version: SESSION_SCHEMA_VERSION,
         operation_id: op,
         causation_id: None,
         occurred_at: now.into(),
@@ -449,7 +449,7 @@ impl SessionRepository for SqliteProjectRepository {
                 project_id: p,
                 run_id: Uuid::new_v4(),
                 provider,
-                external_id: None,
+                external_id: Some(Uuid::new_v4().to_string()),
                 root: gr.root,
                 grant_generation: g,
                 revision: 1,
@@ -655,7 +655,12 @@ impl SessionRepository for SqliteProjectRepository {
                     }
                 }
                 SessionEventPayload::StateChanged { .. }
-                | SessionEventPayload::ApprovalWithdrawn { .. } => {}
+                | SessionEventPayload::ApprovalWithdrawn { .. }
+                | SessionEventPayload::OutputAdded { .. }
+                | SessionEventPayload::ToolStarted { .. }
+                | SessionEventPayload::ToolFinished { .. }
+                | SessionEventPayload::UsageReported { .. }
+                | SessionEventPayload::ErrorReported { .. } => {}
                 // Decisions and command results only come from commands.
                 _ => return Err(SessionError::InvalidInput),
             }
@@ -795,7 +800,7 @@ impl SessionRepository for SqliteProjectRepository {
             cursor: SessionCursor {
                 log_id: log.parse().map_err(|_| SessionError::Storage)?,
                 session_id: id,
-                schema_version: 1,
+                schema_version: SESSION_SCHEMA_VERSION,
                 after_seq: n.to_string(),
                 as_of_seq: n.to_string(),
             },
@@ -822,7 +827,7 @@ impl SessionRepository for SqliteProjectRepository {
             .parse::<i64>()
             .map_err(|_| SessionError::Storage)?;
         if c.log_id != snap.cursor.log_id
-            || c.schema_version != 1
+            || c.schema_version != SESSION_SCHEMA_VERSION
             || a < 0
             || high < a
             || high > latest

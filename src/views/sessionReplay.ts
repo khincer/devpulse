@@ -17,7 +17,7 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
   const { session, cursor } = next;
   for (const event of events) {
     if (event.session_id !== session.id || event.project_id !== session.project_id
-      || event.schema_version !== cursor.schema_version || !/^\d+$/.test(event.seq)) {
+      || event.schema_version > cursor.schema_version || !/^\d+$/.test(event.seq)) {
       throw new Error("Activity identity changed. Reload session.");
     }
     const seq = BigInt(event.seq);

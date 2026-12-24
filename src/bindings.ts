@@ -172,6 +172,7 @@ export type CodingSession_Deserialize = {
 	project_id: string,
 	run_id: string,
 	provider: SessionProviderKind,
+	/**  The provider's conversation, chosen by Devpulse and saved before anything is launched.  */
 	external_id?: string | null,
 	root: string,
 	grant_generation: string,
@@ -185,6 +186,7 @@ export type CodingSession_Serialize = {
 	project_id: string,
 	run_id: string,
 	provider: SessionProviderKind,
+	/**  The provider's conversation, chosen by Devpulse and saved before anything is launched.  */
 	external_id: string | null,
 	root: string,
 	grant_generation: string,
@@ -591,7 +593,11 @@ export type SessionError = "not_found" | "not_trusted" | "consent_required" | "c
 
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
-export type SessionEventPayload = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string };
+export type SessionEventPayload = SessionEventPayload_Serialize | SessionEventPayload_Deserialize;
+
+export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string };
+
+export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string };
 
 export type SessionEvent_Deserialize = {
 	id: string,
@@ -603,7 +609,7 @@ export type SessionEvent_Deserialize = {
 	operation_id?: string | null,
 	causation_id?: string | null,
 	occurred_at: string,
-	payload: SessionEventPayload,
+	payload: SessionEventPayload_Deserialize,
 };
 
 export type SessionEvent_Serialize = {
@@ -616,7 +622,7 @@ export type SessionEvent_Serialize = {
 	operation_id: string | null,
 	causation_id: string | null,
 	occurred_at: string,
-	payload: SessionEventPayload,
+	payload: SessionEventPayload_Serialize,
 };
 
 export type SessionGrant = {
@@ -779,6 +785,9 @@ export type TerraformTopology = {
 };
 
 export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" | "invalid_syntax" | "unsupported_declaration" | "duplicate_declaration" | "input_limit" | "graph_limit";
+
+/**  How a tool call ended, as the provider reported it. */
+export type ToolOutcome = "succeeded" | "failed";
 
 /**  Why a request ended without a user's decision. */
 export type WithdrawnReason = "expired" | "connection_lost";

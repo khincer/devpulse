@@ -85,6 +85,32 @@ it("keeps a pending approval while the outcome is unknown", () => {
   expect(next.approvals.map((item) => item.state)).toEqual(["pending"]);
 });
 
+it("describes activity without changing the run's state or approvals", () => {
+  const activity: [SessionEvent["payload"], string][] = [
+    [{ type: "output_added", text: "Reading\nthe file" }, "Output: Reading\nthe file"],
+    [{ type: "tool_started", call_id: "c", tool: "Edit", target: "a.txt" }, "Tool started: Edit (a.txt)"],
+    [{ type: "tool_started", call_id: "c", tool: "Other", target: "" }, "Tool started: Other"],
+    [{ type: "tool_finished", call_id: "c", outcome: "succeeded" }, "Tool finished"],
+    [{ type: "tool_finished", call_id: "c", outcome: "failed" }, "Tool did not succeed"],
+    [{ type: "usage_reported", input_tokens: 1200, output_tokens: 45, cost_microusd: 12346 },
+      "Usage: 1,200 input and 45 output tokens · Estimated cost: $0.0123"],
+    [{ type: "error_reported", message: "Rate limited" }, "Error: Rate limited"],
+  ];
+  expect(activity.map(([payload]) => describeEvent(payload))).toEqual(activity.map(([, text]) => text));
+  expect(describeEvent({ type: "usage_reported", input_tokens: 1, output_tokens: 2, cost_microusd: null }))
+    .toBe("Usage: 1 input and 2 output tokens");
+  const next = reduceSessionEvents(snapshot([approval]), activity.map(([payload], index) =>
+    event(`900719925474099${index + 3}`, payload)));
+  expect(next.session).toMatchObject({ state: "running", outcome: "none" });
+  expect(next.approvals).toEqual([approval]);
+});
+
+it("reads events that an older version recorded", () => {
+  const current = snapshot();
+  current.cursor.schema_version = 2;
+  expect(reduceSessionEvents(current, [event("9007199254740993", idle)]).session.state).toBe("idle");
+});
+
 it("rejects another session, another version, and rows beyond the high-water mark", () => {
   const seq = "9007199254740993";
   expect(() => reduceSessionEvents(snapshot(), [event(seq, idle, { session_id: "other" })])).toThrow();

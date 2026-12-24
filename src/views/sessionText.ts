@@ -33,6 +33,21 @@ export function describeEvent(payload: SessionEvent["payload"]): string {
         ? "Approval request expired without a decision" : "Approval request withdrawn: connection lost";
     case "command_changed":
       return `Command ${sessionLabel(payload.state)}`;
+    case "output_added":
+      return `Output: ${payload.text}`;
+    case "tool_started":
+      return `Tool started: ${payload.tool}${payload.target ? ` (${payload.target})` : ""}`;
+    case "tool_finished":
+      return payload.outcome === "succeeded" ? "Tool finished" : "Tool did not succeed";
+    case "usage_reported": {
+      const { input_tokens, output_tokens, cost_microusd } = payload;
+      const count = (tokens: number) => tokens.toLocaleString("en-US");
+      const usage = `Usage: ${count(input_tokens)} input and ${count(output_tokens)} output tokens`;
+      return cost_microusd === null ? usage
+        : `${usage} · Estimated cost: $${(cost_microusd / 1_000_000).toFixed(4)}`;
+    }
+    case "error_reported":
+      return `Error: ${payload.message}`;
     case "recovery_blocked":
       return `Recovery blocked: ${sessionLabel(payload.code)}`;
   }

@@ -18,7 +18,7 @@ use devpulse_core::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::windows::named_pipe::NamedPipeServer,
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot, watch},
@@ -31,6 +31,7 @@ use crate::{
     approval_ipc::{Answer, ApprovalEndpoint, answer, receive},
     approval_request::present,
     process_job::ProcessJob,
+    run_stream::activity,
 };
 
 pub const SIMULATED_FILE: &str = "example.txt";
@@ -39,7 +40,7 @@ pub const SIMULATED_CONTENT: &str = "status: draft\n";
 const APPROVAL_DEADLINE: Duration = Duration::from_secs(25 * 60);
 const EXIT_LIMIT: Duration = Duration::from_secs(2);
 const OUTPUT_LIMIT: usize = 256 * 1024;
-/// Between attempts to report how a run ended, while Devpulse cannot save it.
+/// Between attempts to report what a run did or how it ended, while Devpulse cannot save it.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,7 +435,7 @@ impl Supervisor {
         let mut serving = tokio::spawn(self.clone().serve(run.clone(), pipe));
         let (output, status) = tokio::join!(
             async {
-                let output = read_output(output).await;
+                let output = self.follow(&run, output).await;
                 if output.is_none() {
                     run.job.terminate();
                 }
@@ -464,8 +465,35 @@ impl Supervisor {
         // Nothing else reports the end, so an unsaved one would leave the session active. Any
         // other refusal is final: the user has already stopped the run, whose outcome then
         // stands, or Devpulse is closing.
-        let ended = events(run.session_id, run.id, vec![state(ended.0, ended.1)]);
-        while self.send(&run, ended.clone()).await == Err(SessionError::Storage) {
+        self.report_until_saved(&run, vec![state(ended.0, ended.1)])
+            .await;
+    }
+
+    /// Reports activity as it is printed. Returns everything the process printed, or nothing
+    /// if it was too much or could not be read.
+    async fn follow(&self, run: &Run, output: ChildStdout) -> Option<Vec<u8>> {
+        let mut output = BufReader::new(output.take(OUTPUT_LIMIT as u64 + 1));
+        let mut bytes = vec![];
+        loop {
+            let line = bytes.len();
+            if output.read_until(b'\n', &mut bytes).await.ok()? == 0 {
+                return Some(bytes);
+            }
+            if bytes.len() > OUTPUT_LIMIT {
+                return None;
+            }
+            // An unreadable line shows nothing here and makes the outcome unknown at the end.
+            let message = serde_json::from_slice::<Value>(&bytes[line..]);
+            let shown = message.map(|m| activity(&m)).unwrap_or_default();
+            if !shown.is_empty() {
+                self.report_until_saved(run, shown).await;
+            }
+        }
+    }
+
+    async fn report_until_saved(&self, run: &Run, payloads: Vec<SessionEventPayload>) {
+        let events = events(run.session_id, run.id, payloads);
+        while self.send(run, events.clone()).await == Err(SessionError::Storage) {
             sleep(REPORT_RETRY).await;
         }
     }
@@ -619,16 +647,6 @@ fn command(program: &Path, folder: &Path) -> Command {
         command.env("SystemRoot", root);
     }
     command
-}
-
-/// Everything the process printed, or nothing if it was too much or could not be read.
-async fn read_output(output: ChildStdout) -> Option<Vec<u8>> {
-    let mut bytes = vec![];
-    let read = output
-        .take(OUTPUT_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .await;
-    (read.is_ok() && bytes.len() <= OUTPUT_LIMIT).then_some(bytes)
 }
 
 /// How a run ended, from its exit code and stream. Only a complete, successful result counts

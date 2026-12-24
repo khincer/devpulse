@@ -48,7 +48,8 @@ mod simulator {
         println!(
             "{}",
             json!({"type": "result", "subtype": subtype, "is_error": is_error,
-                "terminal_reason": if is_error { "error" } else { "completed" }})
+                "terminal_reason": if is_error { "error" } else { "completed" },
+                "usage": {"input_tokens": 0, "output_tokens": 0}, "total_cost_usd": 0})
         );
     }
 
@@ -61,6 +62,8 @@ mod simulator {
         }
         let mut helper = Helper::start(&launch)?;
         println!("{}", json!({"type": "system", "subtype": "init"}));
+        let text = format!("This is a simulation. It will ask to edit {SIMULATED_FILE}.");
+        say(json!({"type": "text", "text": text}));
         let edit = |new: &str| json!({"file_path": SIMULATED_FILE, "old_string": SIMULATED_CONTENT, "new_string": new});
         let reviewed = edit("status: reviewed\n");
         match launch.scenario {
@@ -98,6 +101,13 @@ mod simulator {
         }
         result("success", false);
         Ok(())
+    }
+
+    fn say(block: Value) {
+        println!(
+            "{}",
+            json!({"type": "assistant", "message": {"content": [block]}})
+        );
     }
 
     fn arguments(tool: &str, input: &Value) -> Value {
@@ -193,8 +203,17 @@ mod simulator {
         }
 
         fn apply(&mut self, tool: &str, input: Value) -> Outcome<()> {
-            let allowed = self.decide(arguments(tool, &input))?;
-            change(allowed, &input)
+            let request = arguments(tool, &input);
+            let id = request["tool_use_id"].clone();
+            say(json!({"type": "tool_use", "id": id, "name": tool, "input": input}));
+            let allowed = self.decide(request)?;
+            change(allowed, &input)?;
+            let result = json!({"type": "tool_result", "tool_use_id": id, "is_error": !allowed});
+            println!(
+                "{}",
+                json!({"type": "user", "message": {"content": [result]}})
+            );
+            Ok(())
         }
     }
 }
