@@ -201,7 +201,7 @@ async fn permission_resolved_elsewhere_is_adopted() {
 }
 
 #[tokio::test]
-async fn controls_stay_blocked_until_recovery_succeeds() {
+async fn everything_but_stop_is_refused_until_recovery_succeeds() {
     let f = Fixture::new().await;
     let provider = ScriptedProvider::durable();
     let session = f.start(&f.service(provider.clone())).await;
@@ -222,8 +222,13 @@ async fn controls_stay_blocked_until_recovery_succeeds() {
         Err(SessionError::Recovering)
     );
     assert_eq!(
-        f.run(&service, session.id, CommandKind::Stop).await,
+        f.run(&service, session.id, resume("Again")).await,
         Err(SessionError::Recovering)
+    );
+    // Stop is attempted, and reports the storage failure itself.
+    assert_eq!(
+        f.run(&service, session.id, CommandKind::Stop).await,
+        Err(SessionError::Storage)
     );
     // Saved activity stays readable while controls are blocked.
     assert_eq!(f.snapshot(session.id).await.session.id, session.id);
@@ -232,6 +237,7 @@ async fn controls_stay_blocked_until_recovery_succeeds() {
         .execute(&pool)
         .await
         .unwrap();
+    service.ensure_recovered(now()).await.unwrap();
     let stopped = f
         .run(&service, session.id, CommandKind::Stop)
         .await
@@ -269,4 +275,124 @@ async fn replayed_history_matches_the_snapshot() {
     assert_eq!(outcome, snapshot.session.outcome);
     assert_eq!(events.last().unwrap().run_id, snapshot.session.run_id);
     assert_eq!(events.len() as i32 + 1, snapshot.session.revision);
+}
+
+/// Leaves a reply that the provider never received, and returns the approval it answered.
+async fn undelivered_reply(f: &Fixture, provider: &ScriptedProvider) -> SessionApproval {
+    let service = f.service(provider.clone());
+    let session = f.start(&service).await;
+    let pending = f.repo.list_approvals().await.unwrap().remove(0);
+    provider.script(|s| s.fail_before = true);
+    let answered = f
+        .run(&service, session.id, reply(&pending, Decision::Once))
+        .await;
+    assert_eq!(answered, Err(SessionError::Unavailable));
+    provider.script(|s| s.fail_before = false);
+    pending
+}
+
+#[tokio::test]
+async fn an_approval_whose_answer_is_uncertain_is_no_longer_pending() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let approval = undelivered_reply(&f, &provider).await;
+    let after = f.snapshot(approval.session_id).await;
+    assert_eq!(after.session.state, SessionState::Unknown);
+    assert_eq!(after.approvals[0].state, ApprovalState::Unavailable);
+}
+
+#[tokio::test]
+async fn an_undelivered_reply_does_not_reopen_an_approval_that_lost_its_consent() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let approval = undelivered_reply(&f, &provider).await;
+    f.repo.set_trust(f.project, false).await.unwrap();
+    f.service(provider.clone()).recover(now()).await.unwrap();
+    let after = f.snapshot(approval.session_id).await;
+    assert_eq!(after.approvals[0].state, ApprovalState::Unavailable);
+}
+
+#[tokio::test]
+async fn an_undelivered_reply_does_not_reopen_a_withdrawn_approval() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let approval = undelivered_reply(&f, &provider).await;
+    let session = f.snapshot(approval.session_id).await.session;
+    let withdrawn = SessionEventPayload::ApprovalWithdrawn {
+        approval_id: approval.id,
+        reason: WithdrawnReason::Expired,
+    };
+    f.repo
+        .ingest(
+            session.id,
+            session.run_id,
+            vec![event(&session, withdrawn)],
+            now(),
+        )
+        .await
+        .unwrap();
+    f.service(provider.clone()).recover(now()).await.unwrap();
+    let after = f.snapshot(session.id).await;
+    assert_eq!(after.approvals[0].state, ApprovalState::Unavailable);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_stop_can_be_followed_by_a_new_one() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    let session = f.start(&service).await;
+    let key = Uuid::new_v4();
+    let stop = |key| {
+        service.execute(
+            f.project,
+            None,
+            Some(session.id),
+            key,
+            CommandKind::Stop,
+            now(),
+        )
+    };
+    provider.script(|s| s.fail_before = true);
+    assert_eq!(stop(key).await, Err(SessionError::Unavailable));
+    provider.script(|s| s.fail_before = false);
+    assert_eq!(stop(key).await, Err(SessionError::Conflict));
+    let stopped = stop(Uuid::new_v4()).await.unwrap();
+    assert_eq!(stopped.outcome, RunOutcome::Cancelled);
+}
+
+#[tokio::test]
+async fn a_report_survives_a_short_storage_failure() {
+    let f = Fixture::new().await;
+    let service = f.service(ScriptedProvider::default());
+    let session = f.start(&service).await;
+    let pool = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(f.dir.path().join("sessions.db")),
+    )
+    .await
+    .unwrap();
+    let rename = async |from: &str, to: &str| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+        sqlx::query(&sql).execute(&pool).await.unwrap();
+    };
+    let ended = event(
+        &session,
+        SessionEventPayload::StateChanged {
+            state: SessionState::Idle,
+            outcome: RunOutcome::Succeeded,
+        },
+    );
+    let report = || service.ingest(session.id, session.run_id, vec![ended.clone()], now());
+
+    rename("session_events", "hidden_events").await;
+    // A lasting failure is reported instead of retried forever.
+    assert_eq!(report().await, Err(SessionError::Storage));
+    let repair = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        rename("hidden_events", "session_events").await;
+    };
+    let (recorded, ()) = tokio::join!(report(), repair);
+    recorded.unwrap();
+    let after = f.snapshot(session.id).await.session;
+    assert_eq!(after.outcome, RunOutcome::Succeeded);
 }

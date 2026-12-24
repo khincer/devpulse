@@ -1,6 +1,13 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+/// The event contract that new events and cursors use. Version 2 added run activity.
+pub const SESSION_SCHEMA_VERSION: u16 = 2;
+/// Limits for one activity event, in characters.
+pub const OUTPUT_TEXT_LIMIT: usize = 8_000;
+pub const TOOL_NAME_LIMIT: usize = 200;
+pub const TOOL_TARGET_LIMIT: usize = 1_024;
+pub const ERROR_TEXT_LIMIT: usize = 2_000;
 macro_rules! models {($($i:item)*)=>{$(#[cfg_attr(feature="specta",derive(specta::Type))] #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)] $i)*}}
 models! {
 #[serde(rename_all="snake_case")] pub enum SessionState {Starting,Running,AwaitingApproval,Idle,Interrupted,Failed,Unknown}
@@ -9,12 +16,16 @@ models! {
 #[serde(rename_all="snake_case")] pub enum Decision {Once,Reject}
 #[serde(rename_all="snake_case")] pub enum CommandState {Prepared,Dispatching,Acknowledged,Failed,Unknown,Cancelled}
 #[serde(rename_all="snake_case")] pub enum SessionError {NotFound,NotTrusted,ConsentRequired,Conflict,InvalidInput,Unavailable,CursorReset,Recovering,Storage}
-pub struct SessionGrant {pub project_id:Uuid,pub generation:Uuid,pub root:String}
-pub struct CodingSession {pub id:Uuid,pub project_id:Uuid,pub run_id:Uuid,pub provider:String,pub external_id:Option<String>,pub root:String,pub grant_generation:Uuid,pub revision:i32,pub state:SessionState,pub outcome:RunOutcome}
+pub struct SessionGrant {pub project_id:Uuid,pub provider:SessionProviderKind,pub generation:Uuid,pub root:String}
+pub struct CodingSession {pub id:Uuid,pub project_id:Uuid,pub run_id:Uuid,pub provider:SessionProviderKind,/** The provider's conversation, chosen by Devpulse and saved before anything is launched. */ pub external_id:Option<String>,pub root:String,pub grant_generation:Uuid,pub revision:i32,pub state:SessionState,pub outcome:RunOutcome}
 pub struct SessionApproval {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub revision:i32,pub provider_request_id:String,pub action:String,pub resources:Vec<String>,pub state:ApprovalState}
 #[serde(tag="kind",rename_all="snake_case")] pub enum CommandKind {Start{prompt:String},Resume{prompt:String},Reply{approval_id:Uuid,expected_revision:i32,decision:Decision},Stop}
 pub struct SessionOperation {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub grant_generation:Uuid,pub key:Uuid,pub kind:CommandKind,pub state:CommandState}
-#[serde(tag="type",rename_all="snake_case")] pub enum SessionEventPayload {SessionCreated,StateChanged{state:SessionState,outcome:RunOutcome},ApprovalAsked{approval:SessionApproval},ApprovalResolved{approval_id:Uuid,decision:Decision},CommandChanged{operation_id:Uuid,state:CommandState},RecoveryBlocked{code:String}}
+/// How a tool call ended, as the provider reported it.
+#[serde(rename_all="snake_case")] pub enum ToolOutcome {Succeeded,Failed}
+/// Why a request ended without a user's decision.
+#[serde(rename_all="snake_case")] pub enum WithdrawnReason {Expired,ConnectionLost}
+#[serde(tag="type",rename_all="snake_case")] pub enum SessionEventPayload {SessionCreated,StateChanged{state:SessionState,outcome:RunOutcome},ApprovalAsked{approval:SessionApproval},ApprovalResolved{approval_id:Uuid,decision:Decision},ApprovalWithdrawn{approval_id:Uuid,reason:WithdrawnReason},CommandChanged{operation_id:Uuid,state:CommandState},RecoveryBlocked{code:String},OutputAdded{text:String},ToolStarted{call_id:String,tool:String,target:String},ToolFinished{call_id:String,outcome:ToolOutcome},UsageReported{input_tokens:u32,output_tokens:u32,cost_microusd:Option<u32>},ErrorReported{message:String}}
 pub struct SessionEvent {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub seq:String,pub schema_version:u16,pub operation_id:Option<Uuid>,pub causation_id:Option<Uuid>,pub occurred_at:String,pub payload:SessionEventPayload}
 pub struct SessionCursor {pub log_id:Uuid,pub session_id:Uuid,pub schema_version:u16,pub after_seq:String,pub as_of_seq:String}
 pub struct SessionSnapshot {pub session:CodingSession,pub approvals:Vec<SessionApproval>,pub cursor:SessionCursor}
@@ -22,6 +33,24 @@ pub struct SessionPage {pub events:Vec<SessionEvent>,pub cursor:SessionCursor,pu
 pub struct ProviderEvent {pub id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub payload:SessionEventPayload}
 #[serde(rename_all="snake_case")] pub enum TruthStatus {NotDispatched,Applied,Unknown,PermissionUnavailable}
 pub struct ProviderTruth {pub status:TruthStatus,pub events:Vec<ProviderEvent>}
+}
+/// Who runs a session. Consent for one provider never covers another.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionProviderKind {
+    #[serde(rename = "fake")]
+    Simulation,
+    Claude,
+}
+impl SessionProviderKind {
+    /// The stored identity, the same one used in session history.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Simulation => "fake",
+            Self::Claude => "claude",
+        }
+    }
 }
 impl SessionState {
     /// A settled run needs no supervision and cannot be stopped or approved.
@@ -47,23 +76,47 @@ impl ProviderEvent {
         if size > 65536 {
             return Err(SessionError::InvalidInput);
         }
-        if let SessionEventPayload::ApprovalAsked { approval } = &self.payload
-            && (approval.action.trim().is_empty()
-                || approval.action.chars().count() > 200
-                || approval.resources.len() > 100
-                || approval.resources.iter().any(|r| r.chars().count() > 1024))
-        {
-            return Err(SessionError::InvalidInput);
+        let up_to = |text: &str, limit| text.chars().count() <= limit;
+        let filled = |text: &str, limit| !text.is_empty() && up_to(text, limit);
+        let valid = match &self.payload {
+            SessionEventPayload::ApprovalAsked { approval } => {
+                !approval.action.trim().is_empty()
+                    && up_to(&approval.action, 200)
+                    && approval.resources.len() <= 100
+                    && approval.resources.iter().all(|r| up_to(r, 1024))
+            }
+            SessionEventPayload::OutputAdded { text } => filled(text, OUTPUT_TEXT_LIMIT),
+            SessionEventPayload::ToolStarted {
+                call_id,
+                tool,
+                target,
+            } => {
+                filled(call_id, TOOL_NAME_LIMIT)
+                    && filled(tool, TOOL_NAME_LIMIT)
+                    && up_to(target, TOOL_TARGET_LIMIT)
+            }
+            SessionEventPayload::ToolFinished { call_id, .. } => filled(call_id, TOOL_NAME_LIMIT),
+            SessionEventPayload::ErrorReported { message } => filled(message, ERROR_TEXT_LIMIT),
+            _ => true,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(SessionError::InvalidInput)
         }
-        Ok(())
     }
 }
 #[async_trait]
 pub trait SessionRepository: Send + Sync {
-    async fn grant(&self, p: Uuid) -> Result<Option<SessionGrant>, SessionError>;
+    async fn grant(
+        &self,
+        p: Uuid,
+        provider: SessionProviderKind,
+    ) -> Result<Option<SessionGrant>, SessionError>;
     async fn set_grant(
         &self,
         p: Uuid,
+        provider: SessionProviderKind,
         enabled: bool,
         root: String,
     ) -> Result<Option<SessionGrant>, SessionError>;
@@ -77,6 +130,7 @@ pub trait SessionRepository: Send + Sync {
     async fn prepare(
         &self,
         p: Uuid,
+        provider: SessionProviderKind,
         s: Option<Uuid>,
         t: Option<Uuid>,
         key: Uuid,
@@ -88,6 +142,15 @@ pub trait SessionRepository: Send + Sync {
     async fn apply(
         &self,
         id: Uuid,
+        events: Vec<ProviderEvent>,
+        now: String,
+    ) -> Result<(), SessionError>;
+    /// Records what a run reported outside any command, all or nothing. Events already
+    /// recorded are skipped; a run that ended or was replaced can add nothing.
+    async fn ingest(
+        &self,
+        session: Uuid,
+        run: Uuid,
         events: Vec<ProviderEvent>,
         now: String,
     ) -> Result<(), SessionError>;
@@ -114,6 +177,7 @@ pub trait SessionRepository: Send + Sync {
 }
 #[async_trait]
 pub trait SessionProvider: Send + Sync {
+    fn kind(&self) -> SessionProviderKind;
     async fn dispatch(
         &self,
         o: SessionOperation,

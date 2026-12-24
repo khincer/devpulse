@@ -14,6 +14,9 @@ impl FakeSessionProvider {
 }
 #[async_trait]
 impl SessionProvider for FakeSessionProvider {
+    fn kind(&self) -> SessionProviderKind {
+        SessionProviderKind::Simulation
+    }
     async fn dispatch(
         &self,
         o: SessionOperation,

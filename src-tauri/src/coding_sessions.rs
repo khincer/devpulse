@@ -22,7 +22,10 @@ pub(crate) async fn get_session_grant(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> Result<Option<SessionGrant>, SessionError> {
-    state.repository.grant(project_id).await
+    state
+        .repository
+        .grant(project_id, SessionProviderKind::Simulation)
+        .await
 }
 #[tauri::command]
 #[specta::specta]
@@ -41,6 +44,7 @@ pub(crate) async fn set_session_enabled(
         .repository
         .set_grant(
             project_id,
+            SessionProviderKind::Simulation,
             enabled,
             project.root_path.to_string_lossy().into_owned(),
         )
@@ -80,6 +84,9 @@ pub(crate) async fn link_task_session(
     changed(&app, project_id);
     Ok(())
 }
+/// Runs without the project activity gate, so neither a stop nor a consent change waits
+/// for a provider call. Consent, folder and session state are checked again in the
+/// transactions that record and claim a command.
 async fn execute(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -89,10 +96,11 @@ async fn execute(
     key: Uuid,
     kind: CommandKind,
 ) -> Result<CodingSession, SessionError> {
-    let _gate = state.lock_activity(project_id).await;
+    // Announced before the provider answers, so a slow start can already be seen and stopped.
+    let recorded = || changed(&app, project_id);
     let result = state
         .sessions
-        .execute(project_id, task, session, key, kind, now())
+        .execute_observed(project_id, task, session, key, kind, now(), recorded)
         .await;
     changed(&app, project_id);
     result

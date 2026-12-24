@@ -1,0 +1,218 @@
+//! Slow or silent providers: every call is bounded, and Stop never waits for one.
+mod support;
+use devpulse_core::*;
+use std::{future::Future, time::Duration};
+use support::*;
+use uuid::Uuid;
+
+type Service = SessionService<devpulse_adapters::SqliteProjectRepository, ScriptedProvider>;
+
+/// Far below the provider timeout, so waiting for a hung call fails the test.
+async fn promptly<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(2), work)
+        .await
+        .expect("waited for a provider call that hangs")
+}
+
+async fn until(ready: impl Fn() -> bool) {
+    promptly(async {
+        while !ready() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+}
+
+async fn launch(f: &Fixture, service: &Service, key: Uuid) -> Result<CodingSession, SessionError> {
+    service
+        .execute(f.project, Some(f.task), None, key, start("Explain"), now())
+        .await
+}
+
+async fn only_session(f: &Fixture) -> CodingSession {
+    let mut sessions = f.repo.list_sessions(f.project, None).await.unwrap();
+    assert_eq!(sessions.len(), 1);
+    sessions.remove(0)
+}
+
+fn assert_cancelled(session: &CodingSession) {
+    assert_eq!(session.state, SessionState::Interrupted);
+    assert_eq!(session.outcome, RunOutcome::Cancelled);
+}
+
+#[tokio::test]
+async fn an_unanswered_start_is_unknown_after_five_seconds_and_is_never_resent() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| (s.hang_dispatch, s.skip_wait) = (true, true));
+    let service = f.service(provider.clone());
+    let key = Uuid::new_v4();
+    let began = tokio::time::Instant::now();
+    assert_eq!(
+        launch(&f, &service, key).await,
+        Err(SessionError::Unavailable)
+    );
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_secs(5) && waited < Duration::from_secs(10));
+    assert_eq!(only_session(&f).await.state, SessionState::Unknown);
+
+    assert_eq!(launch(&f, &service, key).await, Err(SessionError::Conflict));
+    assert_eq!(provider.effects(), 1);
+}
+
+#[tokio::test]
+async fn what_a_timed_out_start_did_is_applied_once() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| (s.hang_dispatch, s.skip_wait) = (true, true));
+    let service = f.service(provider.clone());
+    launch(&f, &service, Uuid::new_v4()).await.unwrap_err();
+
+    service.recover(now()).await.unwrap();
+    let session = only_session(&f).await;
+    assert_eq!(session.state, SessionState::AwaitingApproval);
+    let recovered = f.snapshot(session.id).await;
+    service.recover(now()).await.unwrap();
+    assert_eq!(f.snapshot(session.id).await, recovered);
+    assert_eq!(provider.effects(), 1);
+}
+
+#[tokio::test]
+async fn unanswered_truth_queries_leave_other_sessions_recoverable() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    provider.script(|s| s.lose_ack = true);
+    launch(&f, &service, Uuid::new_v4()).await.unwrap_err();
+    let silent = only_session(&f).await;
+    launch(&f, &service, Uuid::new_v4()).await.unwrap_err();
+    provider.script(|s| {
+        s.hang_sessions = vec![silent.id];
+        s.skip_wait = true;
+    });
+
+    service.recover(now()).await.unwrap();
+    for session in f.repo.list_sessions(f.project, None).await.unwrap() {
+        let expected = if session.id == silent.id {
+            SessionState::Unknown
+        } else {
+            SessionState::AwaitingApproval
+        };
+        assert_eq!(session.state, expected);
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_starts_with_one_key_launch_once() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    let key = Uuid::new_v4();
+    let (a, b) = tokio::join!(launch(&f, &service, key), launch(&f, &service, key));
+    assert_eq!(a.unwrap(), b.unwrap());
+    assert_eq!(provider.effects(), 1);
+}
+
+#[tokio::test]
+async fn stop_does_not_wait_for_another_sessions_start() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    let running = f.start(&service).await;
+    provider.script(|s| s.hang_dispatch = true);
+    tokio::select! {
+        _ = launch(&f, &service, Uuid::new_v4()) => panic!("the start should hang"),
+        stopped = async {
+            until(|| provider.effects() == 2).await;
+            promptly(f.run(&service, running.id, CommandKind::Stop)).await
+        } => assert_cancelled(&stopped.unwrap()),
+    }
+}
+
+#[tokio::test]
+async fn stop_ends_a_session_whose_own_start_hangs() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| s.hang_dispatch = true);
+    let service = f.service(provider.clone());
+    let (started, stopped) = tokio::join!(launch(&f, &service, Uuid::new_v4()), async {
+        until(|| provider.effects() == 1).await;
+        let session = only_session(&f).await;
+        promptly(f.run(&service, session.id, CommandKind::Stop)).await
+    });
+    assert_eq!(started, Err(SessionError::Unavailable));
+    assert_cancelled(&stopped.unwrap());
+    // The start's late result must not bring the stopped run back.
+    assert_cancelled(&only_session(&f).await);
+    service.recover(now()).await.unwrap();
+    assert_cancelled(&only_session(&f).await);
+}
+
+#[tokio::test]
+async fn a_start_stopped_before_launch_never_reaches_the_provider() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    let saved = f.prepare(None, start("Explain")).await;
+    f.run(&service, saved.session_id, CommandKind::Stop)
+        .await
+        .unwrap();
+    assert_eq!(provider.effects(), 1);
+
+    assert_eq!(
+        launch(&f, &service, saved.key).await,
+        Err(SessionError::Conflict)
+    );
+    assert_eq!(provider.effects(), 1, "only the stop was sent");
+    assert_cancelled(&only_session(&f).await);
+}
+
+#[tokio::test]
+async fn recovery_holds_back_launches_but_not_stop() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let first = f.start(&f.service(provider.clone())).await;
+    let second = f.start(&f.service(provider.clone())).await;
+    provider.script(|s| s.hang_sessions = vec![first.id, second.id]);
+    let service = SessionService::awaiting_recovery(f.repo.clone(), provider.clone());
+
+    let (recovered, ()) = tokio::join!(service.recover(now()), async {
+        let start = launch(&f, &service, Uuid::new_v4());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), start)
+                .await
+                .is_err()
+        );
+        for session in [&first, &second] {
+            let stopped = promptly(f.run(&service, session.id, CommandKind::Stop)).await;
+            assert_cancelled(&stopped.unwrap());
+        }
+    });
+    recovered.unwrap();
+    assert_eq!(provider.effects(), 4, "two starts and two stops");
+    for session in f.repo.list_sessions(f.project, None).await.unwrap() {
+        assert_cancelled(&session);
+    }
+}
+
+#[tokio::test]
+async fn recovery_does_not_revive_a_run_stopped_before_it() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let lost = f.prepare(None, start("Explain")).await;
+    f.repo.mark_dispatching(lost.id).await.unwrap();
+    let session = f.snapshot(lost.session_id).await.session;
+    provider.dispatch(lost, session.clone()).await.unwrap();
+
+    let service = SessionService::awaiting_recovery(f.repo.clone(), provider.clone());
+    let stopped = f.run(&service, session.id, CommandKind::Stop).await;
+    assert_cancelled(&stopped.unwrap());
+    service.recover(now()).await.unwrap();
+    assert_cancelled(&only_session(&f).await);
+    let asked = f
+        .history(session.id)
+        .await
+        .into_iter()
+        .any(|event| matches!(event.payload, SessionEventPayload::ApprovalAsked { .. }));
+    assert!(!asked, "a stopped run must not ask for approval");
+}

@@ -8,8 +8,11 @@ Use Windows with MSVC C++ Build Tools and WebView2, stable Rust, Node.js 24, pnp
 
 ```powershell
 pnpm install --frozen-lockfile
+cargo build --locked -p devpulse-desktop --bin devpulse-approvals --bin devpulse-simulated-provider
 pnpm tauri dev
 ```
+
+`pnpm tauri dev` builds only the desktop program. The `cargo build` line adds the two helper programs that simulated sessions need; run it again after changing them. Without them a simulated session fails to start, and the log names the missing program.
 
 From the window, choose **Add folder** to register a Git worktree. Registration does not run Git. Grant trust only to folders whose code and configuration you trust, then capture a snapshot. Revoke trust to stop later captures without removing history.
 
@@ -31,9 +34,9 @@ The global **Reminders** view keeps due reminders until you dismiss or snooze th
 
 ## Simulated coding sessions
 
-From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. This mode executes no tools, changes no project files, contacts no AI provider, and consumes no AI credits.
+From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. A local simulator process then asks to edit an example file in a private folder that belongs to that run, and makes the edit only if you approve it. It changes no project files, contacts no AI provider, and consumes no AI credits. This consent covers the simulator only, never a real provider.
 
-The project **Sessions** tab keeps local activity and separate session state/outcomes. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
+The project **Sessions** tab keeps local activity and separate session state/outcomes. Activity includes what the run says, its tool calls, usage and errors. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. A request that nobody answers expires after 25 minutes and is denied. You can stop a session at any time, including while it is still starting. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
 
 Real providers, history migration and standalone Tsukuru retirement remain later gated work.
 
@@ -183,6 +186,8 @@ pnpm tauri build --debug --no-bundle
 ```
 
 The debug desktop build produces `target/debug/devpulse-desktop.exe`. Regenerate `src/bindings.ts` after changing Rust IPC with `cargo run -p devpulse-desktop -- --export-bindings`. A Rust test checks that the repository bindings match the native command definitions.
+
+To check a slow or failing simulated session by hand, start a debug build with an isolated `DEVPULSE_DATA_DIR` and set `DEVPULSE_SIMULATION_SCENARIO` to `hang_start`, `hang_launch`, `stall`, `duplicate_request`, `unconfirmed_answer`, `serving_lost`, `crash_while_waiting`, `helper_lost`, `malformed_request`, `oversized_request`, `shell_tool` or `talkative`.
 
 ## Build the Windows installer
 

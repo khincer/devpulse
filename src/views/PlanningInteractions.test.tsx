@@ -61,10 +61,16 @@ function mount(element: React.ReactNode) {
   return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+async function editTask(user: User, title: string) {
+  await user.click(await screen.findByRole("button", {name: `More actions for ${title}`}));
+  await user.click(screen.getByRole("menuitem", {name: "Edit task"}));
+}
+
 it("retains a failed task edit and permits retry without losing the draft", async () => {
   const user = userEvent.setup();
   mount(<ProjectPlan projectId="p" />);
-  await user.click(await screen.findByRole("button", {name: "Edit Prepare staging"}));
+  await editTask(user, "Prepare staging");
   await user.clear(screen.getByLabelText("Task title"));
   await user.type(screen.getByLabelText("Task title"), "Retry staging setup");
   store.failure = "A newer revision exists. Reload before saving.";
@@ -73,19 +79,19 @@ it("retains a failed task edit and permits retry without losing the draft", asyn
   expect((screen.getByLabelText("Task title") as HTMLInputElement).value).toBe("Retry staging setup");
   store.failure = null;
   await user.click(screen.getByRole("button", {name: "Save task"}));
-  expect(await screen.findByRole("button", {name: "Edit Retry staging setup"})).toBeTruthy();
+  expect(await screen.findByRole("button", {name: "Retry staging setup"})).toBeTruthy();
 });
 
 it("restores keyboard focus to the task action after saving or cancelling", async () => {
   const user = userEvent.setup();
   mount(<ProjectPlan projectId="p" />);
-  await user.click(await screen.findByRole("button", {name: "Edit Prepare staging"}));
+  await editTask(user, "Prepare staging");
   await user.click(screen.getByRole("button", {name: "Cancel"}));
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", {name: "Edit Prepare staging"})));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", {name: "More actions for Prepare staging"})));
   await user.click(screen.getByRole("button", {name: "Add task"}));
   await user.type(screen.getByLabelText("Task title"), "New keyboard task");
   await user.click(screen.getByRole("button", {name: "Save task"}));
-  await screen.findByRole("button", {name: "Edit New keyboard task"});
+  await screen.findByRole("button", {name: "New keyboard task"});
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", {name: "Add task"})));
 });
 
@@ -95,8 +101,8 @@ it("filters statuses and resets unsaved task drafts when switching projects", as
   const view = (id: string) => <QueryClientProvider client={client}><ProjectPlan projectId={id} /></QueryClientProvider>;
   const rendered = render(view("p"));
   await screen.findByText("Prepare staging");
-  await user.selectOptions(screen.getByLabelText("Status filter"), "blocked");
-  expect(screen.queryByRole("button", {name: "Edit Prepare staging"})).toBeNull();
+  await user.click(screen.getByRole("button", {name: "Blocked 0"}));
+  expect(screen.queryByRole("button", {name: "Prepare staging"})).toBeNull();
   await user.click(screen.getByRole("button", {name: "Add task"}));
   await user.type(screen.getByLabelText("Task title"), "Private draft");
   rendered.rerender(view("q"));
@@ -104,35 +110,40 @@ it("filters statuses and resets unsaved task drafts when switching projects", as
   expect(screen.queryByDisplayValue("Private draft")).toBeNull();
 });
 
-it("focuses the task opened from a reminder", async () => {
+it("opens the details of a task reached from a reminder and returns focus to its row", async () => {
+  const user = userEvent.setup();
   mount(<ProjectPlan projectId="p" selectedTaskId="Prepare staging" />);
-  const edit = await screen.findByRole("button", {name: "Edit Prepare staging"});
-  await waitFor(() => expect(document.activeElement).toBe(edit));
+  const panel = await screen.findByRole("dialog", {name: "Prepare staging"});
+  await user.click(within(panel).getByRole("button", {name: "Close details"}));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("button", {name: "Prepare staging"}));
 });
 
-it("does not pull focus back to the opened task when the plan refreshes", async () => {
+it("does not reopen the reminder's task or move focus when the plan refreshes", async () => {
+  const user = userEvent.setup();
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   render(<QueryClientProvider client={client}><ProjectPlan projectId="p" selectedTaskId="Prepare staging" /></QueryClientProvider>);
-  const edit = await screen.findByRole("button", {name: "Edit Prepare staging"});
-  await waitFor(() => expect(document.activeElement).toBe(edit));
-  screen.getByLabelText("Status filter").focus();
+  await user.click(await screen.findByRole("button", {name: "Close details"}));
+  const filter = screen.getByRole("button", {name: "All 2"});
+  filter.focus();
   store.plans.p.tasks[1].input.title = "Refreshed elsewhere";
   await client.invalidateQueries({queryKey: ["project-plan", "p"]});
-  await screen.findByRole("button", {name: "Edit Refreshed elsewhere"});
-  expect(document.activeElement).toBe(screen.getByLabelText("Status filter"));
+  await screen.findByRole("button", {name: "Refreshed elsewhere"});
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(filter);
 });
 
 it("reloads newer task data after a conflict without silently overwriting it", async () => {
   const user = userEvent.setup();
   mount(<ProjectPlan projectId="p" />);
-  await user.click(await screen.findByRole("button", {name: "Edit Prepare staging"}));
+  await editTask(user, "Prepare staging");
   store.plans.p.tasks[0].revision = 2;
   store.plans.p.tasks[0].input.title = "Updated elsewhere";
   store.failure = "A newer revision exists. Reload before saving.";
   await user.click(screen.getByRole("button", {name: "Save task"}));
   await screen.findByText(store.failure);
   await user.click(screen.getByRole("button", {name: /Reload plan/}));
-  await screen.findByRole("button", {name: "Edit Updated elsewhere"});
+  await screen.findByRole("button", {name: "Updated elsewhere"});
   expect(screen.queryByLabelText("Task title")).toBeNull();
 });
 
@@ -146,11 +157,11 @@ it("keeps roadmap completion manual and preserves tasks when deleting a mileston
   mount(<ProjectPlan projectId="p" />);
   await screen.findByText("Validate release");
   await user.click(screen.getByRole("button", {name: "Roadmap"}));
-  expect(screen.getByText(/planned.*1\/1 tasks done/)).toBeTruthy();
+  expect(screen.getByText(/Planned.*1\/1 tasks done/)).toBeTruthy();
   await user.click(screen.getByRole("button", {name: "Delete milestone"}));
   await screen.findByText("No milestones yet.");
   await user.click(screen.getByRole("button", {name: "Tasks"}));
-  expect(screen.getByRole("button", {name: "Edit Validate release"})).toBeTruthy();
+  expect(screen.getByRole("button", {name: "Validate release"})).toBeTruthy();
 });
 
 it("saves a due date and milestone without inventing a reminder", async () => {
@@ -158,13 +169,14 @@ it("saves a due date and milestone without inventing a reminder", async () => {
   store.plans.p.milestones = [{id: "m", project_id: "p", revision: 1,
     input: {title: "Release", target_date: null, state: "planned", position: 0}}];
   mount(<ProjectPlan projectId="p" />);
-  await user.click(await screen.findByRole("button", {name: "Edit Prepare staging"}));
+  await editTask(user, "Prepare staging");
   fireEvent.change(screen.getByLabelText("Due date"), {target: {value: "2026-12-30"}});
   await user.selectOptions(screen.getByLabelText("Milestone"), "m");
   await user.click(screen.getByRole("button", {name: "Save task"}));
   expect(await screen.findByText(/Due 2026-12-30/)).toBeTruthy();
-  const row = screen.getByRole("button", {name: "Edit Prepare staging"}).closest("li")!;
-  expect(within(row).queryByText(/Reminder:/)).toBeNull();
+  const row = screen.getByRole("button", {name: "Prepare staging"}).closest("li")!;
+  expect(within(row).getByText("Release")).toBeTruthy();
+  expect(store.plans.p.tasks.find(t => t.id === "Prepare staging")!.input.reminder).toBeNull();
   await user.click(screen.getByRole("button", {name: "Roadmap"}));
   expect(screen.getByText(/0\/1 tasks done/)).toBeTruthy();
 });

@@ -6,7 +6,8 @@ import { asError, errorCode } from "../desktopError";
 import { ErrorNotice } from "../ui";
 import { useFocusReturn } from "./focusReturn";
 import { useRetainedKeys } from "./retainedKeys";
-import { isNewerSequence, reduceSessionEvents } from "./sessionReplay";
+import { isNewerSequence, isSettled, reduceSessionEvents } from "./sessionReplay";
+import { useSessionStops } from "./sessionStops";
 import { describeEvent, promptLimitMessage, promptTooLong, sessionLabel, sessionStatus } from "./sessionText";
 import "./CodingSessions.css";
 
@@ -28,7 +29,10 @@ function SessionBrowser({ projectId, sessionId }: { projectId: string; sessionId
   return (
     <section className="panel">
       <h1>Sessions · simulation</h1>
-      <p>Local activity only. No tools execute. Session outcomes do not update project health or task completion.</p>
+      <p>
+        Local activity only. The simulator edits only a private temporary file, and only after you approve it. Session
+        outcomes do not update project health or task completion.
+      </p>
       <ErrorNotice error={sessions.error} />
       {sessions.isPending ? <p role="status">Loading sessions…</p> : null}
       <button type="button" onClick={() => void sessions.refetch()}>Reload sessions</button>
@@ -73,9 +77,11 @@ function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId:
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [stopped, setStopped] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocusTo = useFocusReturn(busy, heading);
   const keys = useRetainedKeys();
+  const stops = useSessionStops(projectId, heading);
   const current = useMemo(() => snapshot.data ? project(snapshot.data, activity) : null, [snapshot.data, activity]);
 
   async function load(from: SessionSnapshot, control: HTMLElement) {
@@ -104,20 +110,33 @@ function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId:
     }
   }
 
-  async function act(request: string, send: (key: string) => Promise<unknown>, control: HTMLElement) {
+  /** A failed action may still have changed the session, so its state is always read again. */
+  async function refresh() {
+    await snapshot.refetch();
+    void client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
+  }
+
+  async function resume(runId: string, control: HTMLElement) {
+    const request = `resume/${runId}/${prompt}`;
     returnFocusTo(control);
     setBusy(true);
     setError(null);
+    setStopped(false);
+    stops.beginStart();
     try {
-      await send(keys.keyFor(request));
+      await desktop.resumeSimulatedSession(projectId, sessionId, keys.keyFor(request), prompt);
       keys.succeeded(request);
+      setPrompt("");
     } catch (reason) {
-      keys.failed(request, reason);
-      setError(asError(reason, "Session action failed."));
+      if (await stops.stoppedSince(new Set([runId]))) {
+        keys.succeeded(request);
+        setStopped(true);
+      } else {
+        keys.failed(request, reason);
+        setError(asError(reason, "Session action failed."));
+      }
     }
-    // A failed action may still have changed the session, so its state is always read again.
-    await snapshot.refetch();
-    void client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
+    await refresh();
     setBusy(false);
   }
 
@@ -135,7 +154,6 @@ function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId:
   const data = snapshot.data;
   const { session } = current;
   const settled = session.state === "idle" || session.state === "interrupted";
-  const active = !settled && session.state !== "failed";
   const tooLong = promptTooLong(prompt);
   const canLoad = !activity.cursor || activity.hasMore
     || isNewerSequence(data.cursor.after_seq, activity.cursor.after_seq);
@@ -143,6 +161,8 @@ function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId:
     <section className="session-controls">
       <h2 ref={heading} tabIndex={-1}>Session activity</h2>
       <ErrorNotice error={error ?? snapshot.error ?? current.error} />
+      <ErrorNotice error={stops.error} />
+      {stopped ? <p role="status">You stopped this run before it finished starting.</p> : null}
       <p>Folder: {session.root}</p>
       <p>{sessionStatus(session)}</p>
       <label>Resume prompt
@@ -150,13 +170,9 @@ function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId:
       </label>
       {tooLong ? <p role="alert">{promptLimitMessage}</p> : null}
       <button type="button" disabled={busy || !grant.data || !settled || !prompt.trim() || tooLong}
-        onClick={(event) => void act(`resume/${session.run_id}/${prompt}`, async (key) => {
-          await desktop.resumeSimulatedSession(projectId, sessionId, key, prompt);
-          setPrompt("");
-        }, event.currentTarget)}>Resume simulated session</button>
-      <button type="button" disabled={busy || !active}
-        onClick={(event) => void act(`stop/${session.run_id}`,
-          (key) => desktop.stopCodingSession(projectId, sessionId, key), event.currentTarget)}>Stop session</button>
+        onClick={(event) => void resume(session.run_id, event.currentTarget)}>Resume simulated session</button>
+      <button type="button" disabled={isSettled(session.state) || stops.isStopping(session)}
+        onClick={(event) => void stops.stop(session, event.currentTarget, refresh)}>Stop session</button>
       <button type="button" disabled={busy || !canLoad}
         onClick={(event) => void load(data, event.currentTarget)}>
         {activity.cursor ? "Load newer activity" : "Load activity"}

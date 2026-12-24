@@ -7,11 +7,11 @@ use std::{
 };
 
 use devpulse_adapters::{
-    FakeSessionProvider, GitInspector, LocalMonitorProbe, LocalProjectRoot,
-    SqliteProjectRepository, inspect_terraform_root,
+    GitInspector, LocalMonitorProbe, LocalProjectRoot, SqliteProjectRepository,
+    inspect_terraform_root,
 };
 use devpulse_core::{
-    CoreError, Project, ProjectRepository, ProjectService, ProjectSnapshot, Scheduler,
+    CoreError, Project, ProjectRepository, ProjectService, ProjectSnapshot, RunReport, Scheduler,
     SessionService, TerraformCheckSummary,
 };
 use serde::Serialize;
@@ -19,7 +19,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::{
-    sync::{Mutex, OwnedMutexGuard},
+    sync::{Mutex, OwnedMutexGuard, mpsc},
     time::{MissedTickBehavior, interval},
 };
 use tracing_appender::non_blocking::WorkerGuard;
@@ -31,6 +31,15 @@ use crate::{
     agent_ipc::{AgentEndpoint, AgentPipeServer, AgentReply, AgentRequest},
     agent_status,
 };
+
+#[cfg(windows)]
+use crate::simulated_provider::{SimulatedProvider as DesktopSessionProvider, SimulationConfig};
+#[cfg(not(windows))]
+use devpulse_adapters::FakeSessionProvider as DesktopSessionProvider;
+
+pub(crate) type DesktopSessions = SessionService<SqliteProjectRepository, DesktopSessionProvider>;
+/// Closed at once on systems without the simulator.
+pub(crate) type SessionReports = mpsc::Receiver<RunReport>;
 
 pub(crate) type DesktopProjectService =
     ProjectService<SqliteProjectRepository, GitInspector, LocalProjectRoot>;
@@ -77,7 +86,7 @@ const TERRAFORM_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
-    pub(crate) sessions: SessionService<SqliteProjectRepository, FakeSessionProvider>,
+    pub(crate) sessions: Arc<DesktopSessions>,
     pub(crate) repository: SqliteProjectRepository,
     pub dialogs: Mutex<()>,
     pub terraform_preview: Mutex<()>,
@@ -88,7 +97,9 @@ pub(crate) struct AppState {
 }
 
 impl AppState {
-    pub(crate) async fn new(data_dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) async fn new(
+        data_dir: &Path,
+    ) -> Result<(Self, SessionReports), Box<dyn std::error::Error>> {
         let appender = tracing_appender::rolling::Builder::new()
             .rotation(tracing_appender::rolling::Rotation::DAILY)
             .filename_prefix("devpulse")
@@ -108,8 +119,11 @@ impl AppState {
             GitInspector::discover(),
             LocalProjectRoot,
         );
-        let sessions =
-            SessionService::awaiting_recovery(repository.clone(), FakeSessionProvider::default());
+        let (provider, reports) = session_provider(data_dir)?;
+        let sessions = Arc::new(SessionService::awaiting_recovery(
+            repository.clone(),
+            provider,
+        ));
         // Sessions are optional: a failed pass keeps their controls blocked and is retried
         // on the next session request, but must not stop the rest of the app opening.
         if sessions
@@ -119,7 +133,7 @@ impl AppState {
         {
             tracing::warn!("Simulated session recovery failed; session controls stay blocked");
         }
-        Ok(Self {
+        let state = Self {
             sessions,
             projects,
             repository,
@@ -129,7 +143,8 @@ impl AppState {
             terraform_checks: Mutex::default(),
             refresh: Mutex::new(()),
             _logs: guard,
-        })
+        };
+        Ok((state, reports))
     }
 
     /// Stops a project's sessions after its folder consent was withdrawn. Call with the
@@ -284,6 +299,33 @@ impl AppState {
         }
         Ok(())
     }
+}
+
+/// Private run folders are only useful while their run lives, so none outlive a restart.
+#[cfg(windows)]
+fn session_provider(data_dir: &Path) -> io::Result<(DesktopSessionProvider, SessionReports)> {
+    let work = data_dir.join("simulated-runs");
+    if work.exists() && std::fs::remove_dir_all(&work).is_err() {
+        tracing::warn!("Old simulated run folders could not be removed");
+    }
+    Ok(DesktopSessionProvider::new(SimulationConfig::installed(
+        work,
+    )?))
+}
+
+#[cfg(not(windows))]
+fn session_provider(_: &Path) -> io::Result<(DesktopSessionProvider, SessionReports)> {
+    Ok((DesktopSessionProvider::default(), mpsc::channel(1).1))
+}
+
+pub(crate) fn start_session_reports(app: &AppHandle, reports: SessionReports) {
+    let sessions = Arc::downgrade(&app.state::<AppState>().sessions);
+    let app = app.clone();
+    tauri::async_runtime::spawn(crate::session_runtime::record_reports(
+        sessions,
+        reports,
+        move |project_id| crate::coding_sessions::changed(&app, project_id),
+    ));
 }
 
 #[derive(Clone, Serialize, Type, Event)]

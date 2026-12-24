@@ -1,7 +1,9 @@
+#[path = "support/legacy.rs"]
+mod legacy;
 mod support;
 use devpulse_adapters::{FakeSessionProvider, SqliteProjectRepository};
 use devpulse_core::*;
-use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
+use legacy::database_before;
 use support::*;
 use uuid::Uuid;
 
@@ -143,7 +145,13 @@ async fn revoking_consent_voids_pending_but_keeps_resolved_history() {
 
     // Trust revocation goes through the migration trigger, not a desktop handler.
     f.repo.set_trust(f.project, false).await.unwrap();
-    assert_eq!(f.repo.grant(f.project).await.unwrap(), None);
+    assert_eq!(
+        f.repo
+            .grant(f.project, SessionProviderKind::Simulation)
+            .await
+            .unwrap(),
+        None
+    );
     assert_eq!(
         f.snapshot(done.id).await.approvals[0].state,
         ApprovalState::Resolved
@@ -153,7 +161,12 @@ async fn revoking_consent_voids_pending_but_keeps_resolved_history() {
         ApprovalState::Unavailable
     );
     f.repo
-        .set_grant(f.project, false, f.grant.root.clone())
+        .set_grant(
+            f.project,
+            SessionProviderKind::Simulation,
+            false,
+            f.grant.root.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -184,27 +197,8 @@ async fn linking_is_idempotent_and_project_scoped() {
 #[tokio::test]
 async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts() {
     let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("migrations");
-    std::fs::create_dir(&old).unwrap();
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-    for entry in std::fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name().to_string_lossy().as_ref() < "0009" {
-            std::fs::copy(entry.path(), old.join(entry.file_name())).unwrap();
-        }
-    }
     let path = dir.path().join("legacy.db");
-    let options = SqliteConnectOptions::new()
-        .filename(&path)
-        .create_if_missing(true)
-        .foreign_keys(true);
-    let pool = SqlitePool::connect_with(options).await.unwrap();
-    sqlx::migrate::Migrator::new(old.as_path())
-        .await
-        .unwrap()
-        .run(&pool)
-        .await
-        .unwrap();
+    let pool = database_before("0009", dir.path(), &path).await;
     let (project, task) = (Uuid::new_v4(), Uuid::new_v4());
     let saved = ProjectTask {
         id: task,
@@ -243,11 +237,21 @@ async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts(
     assert_eq!(repo.get_project_plan(project).await.unwrap().tasks, [saved]);
     assert_eq!(repo.process_due_reminders(now()).await.unwrap(), 1);
     assert_eq!(repo.list_reminder_inbox().await.unwrap().len(), 1);
-    assert_eq!(repo.grant(project).await.unwrap(), None);
+    assert_eq!(
+        repo.grant(project, SessionProviderKind::Simulation)
+            .await
+            .unwrap(),
+        None
+    );
 
-    repo.set_grant(project, true, "D:/old".into())
-        .await
-        .unwrap();
+    repo.set_grant(
+        project,
+        SessionProviderKind::Simulation,
+        true,
+        "D:/old".into(),
+    )
+    .await
+    .unwrap();
     SessionService::new(repo.clone(), FakeSessionProvider::default())
         .execute(
             project,

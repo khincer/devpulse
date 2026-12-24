@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { SessionApproval, SessionEvent, SessionSnapshot } from "../desktop";
 import { reduceSessionEvents } from "./sessionReplay";
+import { describeEvent } from "./sessionText";
 
 const approval: SessionApproval = {
   id: "a", project_id: "p", session_id: "s", run_id: "r", revision: 1,
@@ -62,6 +63,14 @@ it("waits for a requested approval and keeps its row once resolved", () => {
   expect(resolved.approvals.map((item) => item.state)).toEqual(["resolved"]);
 });
 
+it("makes a withdrawn approval unavailable without treating it as a decision", () => {
+  const payload = { type: "approval_withdrawn", approval_id: "a", reason: "expired" } as const;
+  const next = reduceSessionEvents(snapshot([approval]), [event("9007199254740993", payload)]);
+  expect(next.approvals.map((item) => item.state)).toEqual(["unavailable"]);
+  expect(describeEvent(payload)).toBe("Approval request expired without a decision");
+  expect(describeEvent({ ...payload, reason: "connection_lost" })).toBe("Approval request withdrawn: connection lost");
+});
+
 it.each(["idle", "interrupted", "failed"] as const)("makes pending approvals unavailable when a run is %s", (state) => {
   const next = reduceSessionEvents(snapshot([approval]), [
     event("9007199254740993", { type: "state_changed", state, outcome: "cancelled" }),
@@ -74,6 +83,32 @@ it("keeps a pending approval while the outcome is unknown", () => {
     event("9007199254740993", { type: "state_changed", state: "unknown", outcome: "unknown" }),
   ]);
   expect(next.approvals.map((item) => item.state)).toEqual(["pending"]);
+});
+
+it("describes activity without changing the run's state or approvals", () => {
+  const activity: [SessionEvent["payload"], string][] = [
+    [{ type: "output_added", text: "Reading\nthe file" }, "Output: Reading\nthe file"],
+    [{ type: "tool_started", call_id: "c", tool: "Edit", target: "a.txt" }, "Tool started: Edit (a.txt)"],
+    [{ type: "tool_started", call_id: "c", tool: "Other", target: "" }, "Tool started: Other"],
+    [{ type: "tool_finished", call_id: "c", outcome: "succeeded" }, "Tool finished"],
+    [{ type: "tool_finished", call_id: "c", outcome: "failed" }, "Tool did not succeed"],
+    [{ type: "usage_reported", input_tokens: 1200, output_tokens: 45, cost_microusd: 12346 },
+      "Usage: 1,200 input and 45 output tokens · Estimated cost: $0.0123"],
+    [{ type: "error_reported", message: "Rate limited" }, "Error: Rate limited"],
+  ];
+  expect(activity.map(([payload]) => describeEvent(payload))).toEqual(activity.map(([, text]) => text));
+  expect(describeEvent({ type: "usage_reported", input_tokens: 1, output_tokens: 2, cost_microusd: null }))
+    .toBe("Usage: 1 input and 2 output tokens");
+  const next = reduceSessionEvents(snapshot([approval]), activity.map(([payload], index) =>
+    event(`900719925474099${index + 3}`, payload)));
+  expect(next.session).toMatchObject({ state: "running", outcome: "none" });
+  expect(next.approvals).toEqual([approval]);
+});
+
+it("reads events that an older version recorded", () => {
+  const current = snapshot();
+  current.cursor.schema_version = 2;
+  expect(reduceSessionEvents(current, [event("9007199254740993", idle)]).session.state).toBe("idle");
 });
 
 it("rejects another session, another version, and rows beyond the high-water mark", () => {

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -73,4 +74,19 @@ it("does not reuse an approval key for the opposite decision", async () => {
 it("names the project that owns the request", async () => {
   mount();
   expect(await screen.findByText(/Project: Staging API/)).toBeTruthy();
+});
+
+it("shows spaces in a request exactly as they would be applied", async () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/views/CodingSessions.css", "utf8");
+  document.head.append(style);
+  try {
+    mount();
+    const line = await screen.findByText("example.txt");
+    expect(line.className).toBe("approval-resource");
+    expect(getComputedStyle(line).whiteSpace).toBe("pre-wrap");
+    expect(getComputedStyle(line).overflowWrap).toBe("anywhere");
+  } finally {
+    style.remove();
+  }
 });
