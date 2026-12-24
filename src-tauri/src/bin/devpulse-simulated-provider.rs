@@ -22,7 +22,9 @@ fn main() -> std::process::ExitCode {
 mod simulator {
     use devpulse_desktop::{
         approval_mcp::{PIPE_VARIABLE, RUN_VARIABLE},
-        simulated_provider::{Launch, SIMULATED_CONTENT, SIMULATED_FILE, Scenario},
+        simulated_provider::{
+            Launch, SIMULATED_CONTENT, SIMULATED_FILE, Scenario, TALKATIVE_LINES,
+        },
     };
     use serde_json::{Value, json};
     use std::{
@@ -94,6 +96,12 @@ mod simulator {
             Scenario::ServingLost => {
                 helper.apply("Edit", reviewed)?;
                 sleep(WAITING);
+            }
+            Scenario::Talkative => {
+                for line in 0..TALKATIVE_LINES {
+                    let text = format!("{line} {}", "x".repeat(1000));
+                    say(json!({"type": "text", "text": text}));
+                }
             }
             Scenario::Stall | Scenario::HangStart | Scenario::HangLaunch => loop {
                 sleep(Duration::from_secs(60));

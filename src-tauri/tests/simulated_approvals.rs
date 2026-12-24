@@ -9,12 +9,17 @@ mod support;
 
 use devpulse_adapters::SqliteProjectRepository;
 use devpulse_core::*;
-use devpulse_desktop::simulated_provider::{Scenario, SimulatedProvider, SimulationConfig};
+use devpulse_desktop::simulated_provider::{
+    Scenario, SimulatedProvider, SimulationConfig, TALKATIVE_LINES,
+};
 use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use support::*;
@@ -661,6 +666,61 @@ async fn the_end_of_a_run_is_reported_until_it_is_saved() {
     assert_eq!(ids.len(), 3);
     // One event, so a save whose confirmation was lost cannot be recorded twice.
     assert!(ids.iter().all(|id| *id == ids[0]));
+}
+
+#[tokio::test]
+async fn a_run_can_finish_while_its_activity_cannot_be_saved() {
+    let f = Fixture::new().await;
+    let work = f.dir.path().join("simulation");
+    let (provider, mut reports) = SimulatedProvider::new(config(&work, Scenario::Talkative, LONG));
+    let service = Arc::new(SessionService::new(f.repo.clone(), provider));
+    let broken = Arc::new(AtomicBool::new(true));
+    let saved = Arc::new(Mutex::new(vec![]));
+    let printing = Arc::new(tokio::sync::Notify::new());
+    let (saving, failing, kept) = (service.clone(), broken.clone(), saved.clone());
+    let refused = printing.clone();
+    tokio::spawn(async move {
+        while let Some(report) = reports.recv().await {
+            let result = if failing.load(Ordering::Acquire) {
+                refused.notify_one();
+                Err(SessionError::Storage)
+            } else {
+                let payloads = report.events.iter().map(|e| e.payload.clone());
+                kept.lock().unwrap().extend(payloads);
+                saving
+                    .ingest(report.session_id, report.run_id, report.events, now())
+                    .await
+            };
+            let _ = report.recorded.send(result);
+        }
+    });
+    let sim = Sim { f, work, service };
+    let started = sim.start().await;
+    // Before the process runs, its folder looks as unused as after it has ended.
+    tokio::time::timeout(LONG, printing.notified())
+        .await
+        .unwrap();
+    assert_no_process_left(&sim.folder(started.run_id)).await;
+    assert!(!sim.f.snapshot(started.id).await.session.state.is_settled());
+
+    broken.store(false, Ordering::Release);
+    assert_eq!(sim.settled(started.id).await.outcome, RunOutcome::Succeeded);
+    let saved = saved.lock().unwrap();
+    let lines: Vec<usize> = saved
+        .iter()
+        .filter_map(|payload| match payload {
+            SessionEventPayload::OutputAdded { text } => text.split_once(' ')?.0.parse().ok(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lines, (0..TALKATIVE_LINES).collect::<Vec<_>>());
+    assert!(matches!(
+        saved[saved.len() - 2..],
+        [
+            SessionEventPayload::UsageReported { .. },
+            SessionEventPayload::StateChanged { .. }
+        ]
+    ));
 }
 
 /// Not a test of its own: the process that the next test kills.

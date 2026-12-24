@@ -36,6 +36,7 @@ use crate::{
 
 pub const SIMULATED_FILE: &str = "example.txt";
 pub const SIMULATED_CONTENT: &str = "status: draft\n";
+pub const TALKATIVE_LINES: usize = 200;
 /// Below the 30 minutes after which Claude's documentation says an idle tool call ends.
 const APPROVAL_DEADLINE: Duration = Duration::from_secs(25 * 60);
 const EXIT_LIMIT: Duration = Duration::from_secs(2);
@@ -61,6 +62,8 @@ pub enum Scenario {
     UnconfirmedAnswer,
     /// Devpulse stops serving approvals after the first answer.
     ServingLost,
+    /// Prints more than a pipe holds, then ends without asking.
+    Talkative,
     /// The provider call waits before anything is launched.
     HangStart,
     /// The provider call waits after the process exists, before it is told what to do.
@@ -359,6 +362,32 @@ fn events(
         .collect()
 }
 
+type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
+type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
+
+/// Queues activity as it is printed. Never waits for it to be saved, because a process whose
+/// output is not read stops. Returns everything the process printed, or nothing if it was too
+/// much or could not be read.
+async fn follow(output: ChildStdout, unsaved: &Unsaved) -> Option<Vec<u8>> {
+    let mut output = BufReader::new(output.take(OUTPUT_LIMIT as u64 + 1));
+    let mut bytes = vec![];
+    loop {
+        let line = bytes.len();
+        if output.read_until(b'\n', &mut bytes).await.ok()? == 0 {
+            return Some(bytes);
+        }
+        if bytes.len() > OUTPUT_LIMIT {
+            return None;
+        }
+        // An unreadable line shows nothing here and makes the outcome unknown at the end.
+        let message = serde_json::from_slice::<Value>(&bytes[line..]);
+        let shown = message.map(|m| activity(&m)).unwrap_or_default();
+        if !shown.is_empty() {
+            let _ = unsaved.send(shown);
+        }
+    }
+}
+
 impl Run {
     fn take_pending(&self, approval_id: Uuid) -> Option<Pending> {
         lock(&self.pending).take_if(|pending| pending.approval_id == approval_id)
@@ -433,9 +462,12 @@ impl Supervisor {
         pipe: NamedPipeServer,
     ) {
         let mut serving = tokio::spawn(self.clone().serve(run.clone(), pipe));
+        // Everything the run reports is saved in order. What waits is limited by OUTPUT_LIMIT.
+        let (unsaved, waiting) = mpsc::unbounded_channel();
+        tokio::spawn(self.clone().save(run.clone(), waiting));
         let (output, status) = tokio::join!(
             async {
-                let output = self.follow(&run, output).await;
+                let output = follow(output, &unsaved).await;
                 if output.is_none() {
                     run.job.terminate();
                 }
@@ -465,36 +497,16 @@ impl Supervisor {
         // Nothing else reports the end, so an unsaved one would leave the session active. Any
         // other refusal is final: the user has already stopped the run, whose outcome then
         // stands, or Devpulse is closing.
-        self.report_until_saved(&run, vec![state(ended.0, ended.1)])
-            .await;
+        let _ = unsaved.send(vec![state(ended.0, ended.1)]);
     }
 
-    /// Reports activity as it is printed. Returns everything the process printed, or nothing
-    /// if it was too much or could not be read.
-    async fn follow(&self, run: &Run, output: ChildStdout) -> Option<Vec<u8>> {
-        let mut output = BufReader::new(output.take(OUTPUT_LIMIT as u64 + 1));
-        let mut bytes = vec![];
-        loop {
-            let line = bytes.len();
-            if output.read_until(b'\n', &mut bytes).await.ok()? == 0 {
-                return Some(bytes);
+    /// Saves what a run reports, in order, until its end is saved or refused.
+    async fn save(self: Arc<Self>, run: Arc<Run>, mut waiting: Waiting) {
+        while let Some(payloads) = waiting.recv().await {
+            let events = events(run.session_id, run.id, payloads);
+            while self.send(&run, events.clone()).await == Err(SessionError::Storage) {
+                sleep(REPORT_RETRY).await;
             }
-            if bytes.len() > OUTPUT_LIMIT {
-                return None;
-            }
-            // An unreadable line shows nothing here and makes the outcome unknown at the end.
-            let message = serde_json::from_slice::<Value>(&bytes[line..]);
-            let shown = message.map(|m| activity(&m)).unwrap_or_default();
-            if !shown.is_empty() {
-                self.report_until_saved(run, shown).await;
-            }
-        }
-    }
-
-    async fn report_until_saved(&self, run: &Run, payloads: Vec<SessionEventPayload>) {
-        let events = events(run.session_id, run.id, payloads);
-        while self.send(run, events.clone()).await == Err(SessionError::Storage) {
-            sleep(REPORT_RETRY).await;
         }
     }
 

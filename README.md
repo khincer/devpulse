@@ -187,7 +187,7 @@ pnpm tauri build --debug --no-bundle
 
 The debug desktop build produces `target/debug/devpulse-desktop.exe`. Regenerate `src/bindings.ts` after changing Rust IPC with `cargo run -p devpulse-desktop -- --export-bindings`. A Rust test checks that the repository bindings match the native command definitions.
 
-To check a slow or failing simulated session by hand, start a debug build with an isolated `DEVPULSE_DATA_DIR` and set `DEVPULSE_SIMULATION_SCENARIO` to `hang_start`, `hang_launch`, `stall`, `duplicate_request`, `unconfirmed_answer`, `serving_lost`, `crash_while_waiting`, `helper_lost`, `malformed_request`, `oversized_request` or `shell_tool`.
+To check a slow or failing simulated session by hand, start a debug build with an isolated `DEVPULSE_DATA_DIR` and set `DEVPULSE_SIMULATION_SCENARIO` to `hang_start`, `hang_launch`, `stall`, `duplicate_request`, `unconfirmed_answer`, `serving_lost`, `crash_while_waiting`, `helper_lost`, `malformed_request`, `oversized_request`, `shell_tool` or `talkative`.
 
 ## Build the Windows installer
 
