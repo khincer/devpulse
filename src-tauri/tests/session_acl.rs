@@ -29,8 +29,19 @@ fn session_api_is_local_and_does_not_export_internal_dispatch() {
             "missing capability {name}"
         );
     }
-    for internal in ["prepare", "apply", "mark_dispatching", "reconcile_session"] {
+    for internal in [
+        "prepare",
+        "apply",
+        "mark_dispatching",
+        "reconcile_session",
+        "ingest",
+    ] {
         assert!(!build.contains(&format!("\"{internal}\"")), "{internal}");
     }
     assert!(!include_str!("../src/agent_mcp.rs").contains("coding_sessions"));
+    let commands = include_str!("../src/coding_sessions.rs");
+    assert!(
+        !commands.contains("SessionProviderKind::Claude"),
+        "the desktop can only consent to the simulation"
+    );
 }

@@ -54,7 +54,7 @@ export function ApprovalInbox({ onOpenSession }: {
   return (
     <section className="panel">
       <h1 ref={heading} tabIndex={-1}>Approvals</h1>
-      <p>SIMULATION — no command will execute. Every action needs your explicit decision.</p>
+      <p>SIMULATION — approving edits only a private temporary file. Every action needs your explicit decision.</p>
       <ErrorNotice error={error ?? approvals.error} />
       {approvals.isPending ? <p role="status">Loading approvals…</p> : null}
       <button type="button" disabled={busy} onClick={() => void approvals.refetch()}>Refresh approvals</button>
@@ -66,7 +66,7 @@ export function ApprovalInbox({ onOpenSession }: {
             <li key={item.id}>
               <h2>{item.action}</h2>
               <p>Project: {projectName(item.project_id)} · Session: {item.session_id} · Run: {item.run_id}</p>
-              <ul>{item.resources.map((resource, index) => <li key={index}>{resource}</li>)}</ul>
+              <ul>{item.resources.map((resource, index) => <li key={index} className="approval-resource">{resource}</li>)}</ul>
               <button type="button" onClick={() => onOpenSession(item.project_id, item.session_id)}>Open session</button>
               <button type="button" disabled={disabled}
                 onClick={(event) => void reply(item, "once", event.currentTarget)}>Approve once</button>

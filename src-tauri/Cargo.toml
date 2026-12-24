@@ -18,6 +18,16 @@ name = "devpulse-mcp"
 path = "src/bin/devpulse-mcp.rs"
 test = false
 
+[[bin]]
+name = "devpulse-approvals"
+path = "src/bin/devpulse-approvals.rs"
+test = false
+
+[[bin]]
+name = "devpulse-simulated-provider"
+path = "src/bin/devpulse-simulated-provider.rs"
+test = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -41,6 +51,7 @@ uuid.workspace = true
 tauri-plugin-opener = "2.7.3"
 
 [target.'cfg(windows)'.dependencies]
+async-trait.workspace = true
 rmcp = { version = "=3.14.0", default-features = false, features = ["macros", "server", "transport-io"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
@@ -50,6 +61,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
 

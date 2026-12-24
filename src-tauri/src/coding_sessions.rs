@@ -22,7 +22,10 @@ pub(crate) async fn get_session_grant(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> Result<Option<SessionGrant>, SessionError> {
-    state.repository.grant(project_id).await
+    state
+        .repository
+        .grant(project_id, SessionProviderKind::Simulation)
+        .await
 }
 #[tauri::command]
 #[specta::specta]
@@ -41,6 +44,7 @@ pub(crate) async fn set_session_enabled(
         .repository
         .set_grant(
             project_id,
+            SessionProviderKind::Simulation,
             enabled,
             project.root_path.to_string_lossy().into_owned(),
         )
@@ -92,9 +96,11 @@ async fn execute(
     key: Uuid,
     kind: CommandKind,
 ) -> Result<CodingSession, SessionError> {
+    // Announced before the provider answers, so a slow start can already be seen and stopped.
+    let recorded = || changed(&app, project_id);
     let result = state
         .sessions
-        .execute(project_id, task, session, key, kind, now())
+        .execute_observed(project_id, task, session, key, kind, now(), recorded)
         .await;
     changed(&app, project_id);
     result

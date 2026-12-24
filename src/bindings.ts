@@ -171,7 +171,7 @@ export type CodingSession_Deserialize = {
 	id: string,
 	project_id: string,
 	run_id: string,
-	provider: string,
+	provider: SessionProviderKind,
 	external_id?: string | null,
 	root: string,
 	grant_generation: string,
@@ -184,7 +184,7 @@ export type CodingSession_Serialize = {
 	id: string,
 	project_id: string,
 	run_id: string,
-	provider: string,
+	provider: SessionProviderKind,
 	external_id: string | null,
 	root: string,
 	grant_generation: string,
@@ -591,7 +591,7 @@ export type SessionError = "not_found" | "not_trusted" | "consent_required" | "c
 
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
-export type SessionEventPayload = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string };
+export type SessionEventPayload = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string };
 
 export type SessionEvent_Deserialize = {
 	id: string,
@@ -621,6 +621,7 @@ export type SessionEvent_Serialize = {
 
 export type SessionGrant = {
 	project_id: string,
+	provider: SessionProviderKind,
 	generation: string,
 	root: string,
 };
@@ -638,6 +639,9 @@ export type SessionPage_Serialize = {
 	cursor: SessionCursor,
 	has_more: boolean,
 };
+
+/**  Who runs a session. Consent for one provider never covers another. */
+export type SessionProviderKind = "fake" | "claude";
 
 export type SessionSnapshot = SessionSnapshot_Serialize | SessionSnapshot_Deserialize;
 
@@ -775,6 +779,9 @@ export type TerraformTopology = {
 };
 
 export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" | "invalid_syntax" | "unsupported_declaration" | "duplicate_declaration" | "input_limit" | "graph_limit";
+
+/**  Why a request ended without a user's decision. */
+export type WithdrawnReason = "expired" | "connection_lost";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

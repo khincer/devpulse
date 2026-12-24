@@ -13,6 +13,8 @@ const backend = vi.hoisted(() => ({
   actionFailure: null as Error | null,
   stops: [] as string[],
   resumes: [] as string[],
+  resuming: null as ((error: Error) => void) | null,
+  holdResume: false,
 }));
 vi.mock("../desktop", () => ({ desktop: {
   getSessionGrant: async () => ({ project_id: "p", generation: "g", root: "D:/fixture" }),
@@ -36,11 +38,16 @@ vi.mock("../desktop", () => ({ desktop: {
   stopCodingSession: async (_p: string, _s: string, key: string) => {
     backend.stops.push(key);
     if (backend.actionFailure) throw backend.actionFailure;
+    backend.resuming?.(Object.assign(new Error("Session information is unavailable."), { code: "unavailable" }));
     backend.sessions[0].state = "interrupted";
   },
   resumeSimulatedSession: async (_p: string, _s: string, key: string) => {
     backend.resumes.push(key);
     if (backend.actionFailure) throw backend.actionFailure;
+    if (backend.holdResume) {
+      Object.assign(backend.sessions[0], { state: "starting", run_id: "r2" });
+      await new Promise((_resolve, reject) => { backend.resuming = reject; });
+    }
     backend.sessions[0].state = "awaiting_approval";
   },
 } }));
@@ -53,7 +60,7 @@ function record(payload: SessionEvent["payload"]) {
   });
 }
 beforeEach(() => {
-  Object.assign(backend, { snapshotSeq: 1, events: [], pageFailure: null, actionFailure: null, stops: [], resumes: [] });
+  Object.assign(backend, { snapshotSeq: 1, events: [], pageFailure: null, actionFailure: null, stops: [], resumes: [], resuming: null, holdResume: false });
   backend.sessions = [{
     id: "s", project_id: "p", run_id: "r", provider: "fake", external_id: null, root: "D:/fixture",
     grant_generation: "g", revision: 1, state: "awaiting_approval", outcome: "none",
@@ -74,7 +81,7 @@ it("does not create a session when browsing saved history", async () => {
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><CodingSessions projectId="p" /></QueryClientProvider>);
   expect(await screen.findByText(/No sessions yet/)).toBeTruthy();
-  expect(screen.getByText(/No tools execute/)).toBeTruthy();
+  expect(screen.getByText(/edits only a private temporary file/)).toBeTruthy();
 });
 
 it("applies activity newer than the snapshot to the displayed state", async () => {
@@ -148,4 +155,21 @@ it("offers stop only for active sessions and resume only for settled ones", asyn
   await userEvent.click(button("Resume simulated session"));
   await screen.findByText("State: awaiting approval · Outcome: none");
   expect(backend.resumes[0]).not.toBe(backend.stops[0]);
+});
+
+it("stops a session while its resume is still pending, without reporting a failure", async () => {
+  backend.sessions[0].state = "interrupted";
+  backend.holdResume = true;
+  const client = mount();
+  await screen.findByText(/^State:/);
+  await userEvent.type(screen.getByLabelText("Resume prompt"), "Continue");
+  await userEvent.click(button("Resume simulated session"));
+  expect(button("Stop session").disabled).toBe(true);
+  await client.invalidateQueries({ queryKey: ["session-snapshot"] });
+  await waitFor(() => expect(button("Stop session").disabled).toBe(false));
+  await userEvent.click(button("Stop session"));
+  await screen.findByText("State: interrupted · Outcome: none");
+  await screen.findByText("You stopped this run before it finished starting.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(backend.stops).toHaveLength(1);
 });

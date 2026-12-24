@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { SessionApproval, SessionEvent, SessionSnapshot } from "../desktop";
 import { reduceSessionEvents } from "./sessionReplay";
+import { describeEvent } from "./sessionText";
 
 const approval: SessionApproval = {
   id: "a", project_id: "p", session_id: "s", run_id: "r", revision: 1,
@@ -60,6 +61,14 @@ it("waits for a requested approval and keeps its row once resolved", () => {
     event("9007199254740995", idle),
   ]);
   expect(resolved.approvals.map((item) => item.state)).toEqual(["resolved"]);
+});
+
+it("makes a withdrawn approval unavailable without treating it as a decision", () => {
+  const payload = { type: "approval_withdrawn", approval_id: "a", reason: "expired" } as const;
+  const next = reduceSessionEvents(snapshot([approval]), [event("9007199254740993", payload)]);
+  expect(next.approvals.map((item) => item.state)).toEqual(["unavailable"]);
+  expect(describeEvent(payload)).toBe("Approval request expired without a decision");
+  expect(describeEvent({ ...payload, reason: "connection_lost" })).toBe("Approval request withdrawn: connection lost");
 });
 
 it.each(["idle", "interrupted", "failed"] as const)("makes pending approvals unavailable when a run is %s", (state) => {

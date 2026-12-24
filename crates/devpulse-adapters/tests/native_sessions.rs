@@ -39,7 +39,12 @@ async fn fixture() -> (
         .await
         .unwrap();
     let g = r
-        .set_grant(p, true, d.path().to_string_lossy().into())
+        .set_grant(
+            p,
+            SessionProviderKind::Simulation,
+            true,
+            d.path().to_string_lossy().into(),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -141,6 +146,7 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
     let o = r
         .prepare(
             p,
+            SessionProviderKind::Simulation,
             None,
             Some(t),
             Uuid::new_v4(),
@@ -150,13 +156,19 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
         )
         .await
         .unwrap();
-    r.set_grant(p, false, g.root.clone()).await.unwrap();
+    r.set_grant(p, SessionProviderKind::Simulation, false, g.root.clone())
+        .await
+        .unwrap();
     assert_eq!(
         r.mark_dispatching(o.id).await,
         Err(SessionError::ConsentRequired)
     );
     assert!(r.link_task(Uuid::new_v4(), t, o.session_id).await.is_err());
-    let next = r.set_grant(p, true, g.root).await.unwrap().unwrap();
+    let next = r
+        .set_grant(p, SessionProviderKind::Simulation, true, g.root)
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(next.generation, g.generation);
 }
 #[tokio::test]
@@ -165,6 +177,7 @@ async fn recovery_cancels_prepared_commands_without_launch() {
     let o = r
         .prepare(
             p,
+            SessionProviderKind::Simulation,
             None,
             Some(t),
             Uuid::new_v4(),

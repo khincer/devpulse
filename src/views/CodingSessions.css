@@ -35,6 +35,12 @@
   overflow-wrap: anywhere;
 }
 
+/* HTML would otherwise collapse spaces, and the user would approve different text. */
+.approval-resource {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .session-activity {
   max-height: 420px;
   overflow: auto;

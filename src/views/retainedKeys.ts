@@ -19,6 +19,9 @@ export function useRetainedKeys() {
     failed(request: string, error: unknown) {
       if (errorCode(error) === "conflict") keys.current.delete(request);
     },
+    forget(request: string) {
+      keys.current.delete(request);
+    },
     clear() {
       keys.current.clear();
     },

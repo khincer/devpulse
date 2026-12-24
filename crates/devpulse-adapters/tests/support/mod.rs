@@ -78,7 +78,12 @@ impl Fixture {
             .unwrap()
             .id;
         let grant = repo
-            .set_grant(project, true, dir.path().to_string_lossy().into())
+            .set_grant(
+                project,
+                SessionProviderKind::Simulation,
+                true,
+                dir.path().to_string_lossy().into(),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -138,6 +143,7 @@ impl Fixture {
         self.repo
             .prepare(
                 self.project,
+                SessionProviderKind::Simulation,
                 session,
                 task,
                 Uuid::new_v4(),
@@ -171,6 +177,8 @@ impl Fixture {
 #[derive(Default)]
 pub struct Script {
     pub durable: bool,
+    /// Acts as the Claude provider instead of the simulation.
+    pub claude: bool,
     /// The action happens, but its acknowledgment never arrives.
     pub lose_ack: bool,
     /// The provider rejects before anything happens.
@@ -272,6 +280,14 @@ pub fn approval(session: &CodingSession) -> SessionApproval {
 
 #[async_trait]
 impl SessionProvider for ScriptedProvider {
+    fn kind(&self) -> SessionProviderKind {
+        if self.script(|s| s.claude) {
+            SessionProviderKind::Claude
+        } else {
+            SessionProviderKind::Simulation
+        }
+    }
+
     async fn dispatch(
         &self,
         operation: SessionOperation,

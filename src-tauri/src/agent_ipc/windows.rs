@@ -35,10 +35,10 @@ const CLIENT_ACCESS: u32 =
     FILE_READ_ATTRIBUTES | FILE_READ_DATA | FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE;
 
 #[derive(Clone)]
-pub(super) struct UserSid(String);
+pub(crate) struct UserSid(String);
 
 impl UserSid {
-    pub(super) fn current() -> io::Result<Self> {
+    pub(crate) fn current() -> io::Result<Self> {
         let mut raw_token = null_mut();
         // SAFETY: The pseudo-process handle is valid and raw_token is writable.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) } == 0 {
@@ -78,11 +78,11 @@ impl UserSid {
         sid_string(user.User.Sid).map(Self)
     }
 
-    pub(super) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 
-    pub(super) fn create_server(&self, name: &str) -> io::Result<NamedPipeServer> {
+    pub(crate) fn create_server(&self, name: &str) -> io::Result<NamedPipeServer> {
         // Explicitly set the owner even for tokens whose default owner is a
         // group. Only the user's SID receives an ACE; no inherited/default DACL.
         let sddl: Vec<u16> = format!("O:{sid}D:P(A;;0x{CLIENT_ACCESS:x};;;{sid})", sid = self.0)
@@ -122,7 +122,7 @@ impl UserSid {
         }
     }
 
-    pub(super) fn open_client(&self, name: &str) -> io::Result<NamedPipeClient> {
+    pub(crate) fn open_client(&self, name: &str) -> io::Result<NamedPipeClient> {
         let pipe = OpenOptions::new()
             .access_mode(CLIENT_ACCESS)
             .share_mode(0)

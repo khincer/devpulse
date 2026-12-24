@@ -2,6 +2,8 @@
 
 Status: proposed execution design for the next native phase; no production implementation is claimed.
 
+Update, 2026-12-23: consent is now stored per provider, and all consent given before that covers the simulation only. The desktop's simulation is no longer the in-process fake described below. It runs a local simulator that asks for each edit through a private MCP approval helper and can edit only a file in its own run folder. The in-process fake remains for tests.
+
 ## Intent and boundaries
 
 Add task-linked simulated coding sessions, durable replayable activity and a human approval inbox inside DevPulse. Port useful behavior/tests, not Tsukuru's Go server. Existing tasks, roadmap and reminder behavior remain unchanged. Tsukuru stays runnable and untouched. Native simulation first; one real provider, history import and retirement each have later gates.

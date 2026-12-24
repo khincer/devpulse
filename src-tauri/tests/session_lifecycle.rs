@@ -1,3 +1,4 @@
+#[allow(dead_code)] // The simulated approval tests cover the rest.
 #[path = "../src/session_runtime.rs"]
 mod session_runtime;
 #[path = "../../crates/devpulse-adapters/tests/support/mod.rs"]
@@ -98,7 +99,13 @@ async fn moving_the_folder_ends_consent_for_existing_sessions() {
         .relocate_project(f.project, moved.path())
         .await
         .unwrap();
-    assert_eq!(f.repo.grant(f.project).await.unwrap(), None);
+    assert_eq!(
+        f.repo
+            .grant(f.project, SessionProviderKind::Simulation)
+            .await
+            .unwrap(),
+        None
+    );
     assert!(
         f.run(&service, session.id, reply(&pending, Decision::Once))
             .await

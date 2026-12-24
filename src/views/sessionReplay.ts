@@ -2,6 +2,11 @@ import type { SessionEvent, SessionSnapshot } from "../desktop";
 
 const settledStates = ["idle", "interrupted", "failed"];
 
+/** A settled run has ended: it cannot be stopped or answered. */
+export function isSettled(state: string) {
+  return settledStates.includes(state);
+}
+
 /**
  * Projects events newer than the snapshot cursor onto it. Sequences are compared as BigInt, and gaps are
  * normal because the log is shared by all sessions. Approval revisions are not reproduced: claiming a reply
@@ -25,7 +30,7 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
     if (payload.type === "state_changed") {
       session.state = payload.state;
       session.outcome = payload.outcome;
-      if (settledStates.includes(payload.state)) {
+      if (isSettled(payload.state)) {
         next.approvals = next.approvals.map((item) =>
           item.state === "pending" ? { ...item, state: "unavailable" } : item);
       }
@@ -37,6 +42,10 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
       const { approval_id } = payload;
       next.approvals = next.approvals.map((item) =>
         item.id === approval_id ? { ...item, state: "resolved" } : item);
+    } else if (payload.type === "approval_withdrawn") {
+      const { approval_id } = payload;
+      next.approvals = next.approvals.map((item) =>
+        item.id === approval_id ? { ...item, state: "unavailable" } : item);
     }
     cursor.after_seq = event.seq;
   }

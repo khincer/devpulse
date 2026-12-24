@@ -5,17 +5,27 @@ pub mod agent_ipc;
 pub mod agent_mcp;
 #[cfg(windows)]
 pub mod agent_status;
+#[cfg(windows)]
+pub mod approval_ipc;
+#[cfg(windows)]
+pub mod approval_mcp;
+#[cfg(windows)]
+pub mod approval_request;
 mod codex_connection;
 mod coding_sessions;
 mod commands;
 mod git_history;
 mod local_health;
+#[cfg(windows)]
+mod process_job;
 mod project_notes;
 mod project_planning;
 mod pull_requests;
 mod reminder_dispatch;
 mod runtime;
 mod session_runtime;
+#[cfg(windows)]
+pub mod simulated_provider;
 mod startup;
 mod terraform_check;
 mod terraform_topology;
@@ -127,8 +137,9 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(api.invoke_handler())
         .setup(move |app| {
             let data_dir = runtime::data_directory(app.handle())?;
-            let state = tauri::async_runtime::block_on(AppState::new(&data_dir))?;
+            let (state, reports) = tauri::async_runtime::block_on(AppState::new(&data_dir))?;
             app.manage(state);
+            runtime::start_session_reports(app.handle(), reports);
             api.mount_events(app);
             tray::install(app.handle())?;
             if show_on_launch {

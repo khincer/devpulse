@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
+import type { CodingSession } from "../desktop";
 import { asError } from "../desktopError";
 import { ErrorNotice } from "../ui";
 import { useFocusReturn } from "./focusReturn";
 import { useRetainedKeys } from "./retainedKeys";
+import { isSettled } from "./sessionReplay";
+import { useSessionStops } from "./sessionStops";
 import { promptLimitMessage, promptTooLong, sessionLabel } from "./sessionText";
 import "./CodingSessions.css";
 
@@ -40,22 +43,30 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [stopped, setStopped] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const activeArea = useRef<HTMLDivElement>(null);
   const returnFocusTo = useFocusReturn(busy, trigger);
   const keys = useRetainedKeys();
+  const stops = useSessionStops(projectId, activeArea);
   const tooLong = prompt !== null && promptTooLong(prompt);
   const hasDraft = Boolean(prompt?.trim());
   useEffect(() => onDraftChange?.(hasDraft), [hasDraft, onDraftChange]);
+
+  async function refresh() {
+    await client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
+    await client.invalidateQueries({ queryKey: ["session-grant", projectId] });
+    await client.invalidateQueries({ queryKey: ["session-approvals"] });
+  }
 
   async function act(action: () => Promise<unknown>, control: HTMLElement | null) {
     returnFocusTo(control);
     setBusy(true);
     setError(null);
+    setStopped(false);
     try {
       await action();
-      await client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
-      await client.invalidateQueries({ queryKey: ["session-grant", projectId] });
-      await client.invalidateQueries({ queryKey: ["session-approvals"] });
+      await refresh();
     } catch (reason) {
       setError(asError(reason, "Session operation failed."));
     } finally {
@@ -64,9 +75,18 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   }
 
   async function start(text: string) {
+    const known = new Set([...sessions.data ?? [], ...available.data ?? []].map((session) => session.run_id));
+    stops.beginStart();
     try {
       await desktop.startSimulatedSession(projectId, taskId, keys.keyFor(text), text);
     } catch (reason) {
+      if (await stops.stoppedSince(known)) {
+        keys.clear();
+        setStopped(true);
+        // Focus belongs to the stop the user just made, not to the form.
+        returnFocusTo(null);
+        return;
+      }
       keys.failed(text, reason);
       throw reason;
     }
@@ -75,10 +95,25 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
     returnFocusTo(trigger.current);
   }
 
+  const active = sessions.data?.filter((session) => !isSettled(session.state)) ?? [];
+  const settled = sessions.data?.filter((session) => isSettled(session.state)) ?? [];
+  const describe = (session: CodingSession) => (
+    <>
+      {`${sessionLabel(session.state)} · ${sessionLabel(session.outcome)} · ${session.id}`}
+      {onOpenSession ? (
+        <button type="button" aria-label={`Open activity for ${session.id}`}
+          onClick={() => onOpenSession(session.id)}>Open activity</button>
+      ) : null}
+    </>
+  );
+
   return (
     <section className="task-sessions" aria-label="Task coding sessions">
       <h3>Coding sessions · simulation</h3>
-      <p>No tools execute, project files change, network calls occur, or AI credits are consumed.</p>
+      <p>
+        A local simulator edits only a private temporary file, and only after you approve it. It changes no project
+        files, uses no network, and consumes no AI credits.
+      </p>
       {!project?.trusted ? <p>Trust this folder before enabling simulated sessions.</p> : null}
       <ErrorNotice error={error ?? grant.error ?? sessions.error} />
       {grant.isPending || sessions.isPending ? <p role="status">Loading sessions…</p> : null}
@@ -90,6 +125,24 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
         keys.clear();
         setPrompt("");
       }}>Start simulated session</button>
+      <div ref={activeArea} tabIndex={-1}>
+        <ErrorNotice error={stops.error} />
+        {stopped ? <p role="status">You stopped this start before it finished.</p> : null}
+        {active.length > 0 ? (
+          <>
+            <h4>Active sessions</h4>
+            <ul>
+              {active.map((session) => (
+                <li key={session.id}>
+                  {describe(session)}
+                  <button type="button" aria-label={`Stop session ${session.id}`} disabled={stops.isStopping(session)}
+                    onClick={(event) => void stops.stop(session, event.currentTarget, refresh)}>Stop</button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </div>
       {prompt !== null ? (
         <form onSubmit={(event) => {
           event.preventDefault();
@@ -126,19 +179,8 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
         onClick={(event) => void act(() => desktop.linkTaskSession(projectId, taskId, link), event.currentTarget)}>
         Link session
       </button>
-      {sessions.data?.length === 0 ? <p>No linked sessions.</p> : (
-        <ul>
-          {sessions.data?.map((session) => (
-            <li key={session.id}>
-              {`${sessionLabel(session.state)} · ${sessionLabel(session.outcome)} · ${session.id}`}
-              {onOpenSession ? (
-                <button type="button" aria-label={`Open activity for ${session.id}`}
-                  onClick={() => onOpenSession(session.id)}>Open activity</button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      {sessions.data?.length === 0 ? <p>No linked sessions.</p> : null}
+      {settled.length > 0 ? <ul>{settled.map((session) => <li key={session.id}>{describe(session)}</li>)}</ul> : null}
     </section>
   );
 }

@@ -15,6 +15,7 @@ use uuid::Uuid;
 use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
 mod windows;
+pub(crate) use windows::UserSid;
 
 const PROTOCOL_VERSION: u8 = 1;
 const MAX_REQUEST: usize = 16 * 1024;
@@ -281,7 +282,7 @@ struct ReplyFrame {
     reply: AgentReply,
 }
 
-async fn read_frame<T: DeserializeOwned>(
+pub(crate) async fn read_frame<T: DeserializeOwned>(
     stream: &mut (impl AsyncRead + Unpin),
     max: usize,
 ) -> io::Result<T> {
@@ -294,7 +295,7 @@ async fn read_frame<T: DeserializeOwned>(
     serde_json::from_slice(&bytes).map_err(|_| invalid_frame())
 }
 
-async fn write_frame<T: Serialize>(
+pub(crate) async fn write_frame<T: Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
     message: &T,
     max: usize,
@@ -327,6 +328,6 @@ impl Write for BoundedFrame {
     }
 }
 
-fn invalid_frame() -> io::Error {
+pub(crate) fn invalid_frame() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid agent IPC frame")
 }

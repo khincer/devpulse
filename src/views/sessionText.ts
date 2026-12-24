@@ -28,6 +28,9 @@ export function describeEvent(payload: SessionEvent["payload"]): string {
     }
     case "approval_resolved":
       return payload.decision === "once" ? "Approval granted once" : "Approval denied";
+    case "approval_withdrawn":
+      return payload.reason === "expired"
+        ? "Approval request expired without a decision" : "Approval request withdrawn: connection lost";
     case "command_changed":
       return `Command ${sessionLabel(payload.state)}`;
     case "recovery_blocked":

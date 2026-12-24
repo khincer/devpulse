@@ -13,5 +13,5 @@ afterEach(cleanup);
 it("requires folder trust and labels simulation without launching", async () => {
   render(<QueryClientProvider client={new QueryClient()}><TaskSessions projectId="p" taskId="t" /></QueryClientProvider>);
   expect(await screen.findByText(/Trust this folder/)).toBeTruthy();
-  expect(screen.getByText(/No tools/)).toBeTruthy();
+  expect(screen.getByText(/edits only a private temporary file/)).toBeTruthy();
 });

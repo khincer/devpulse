@@ -8,10 +8,12 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{MutexGuard, RwLock, watch};
+use tokio::sync::{MutexGuard, RwLock, oneshot, watch};
 use uuid::Uuid;
 
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Milliseconds between attempts to save a report. A run reports its end only once.
+const STORAGE_RETRIES: [u64; 4] = [100, 200, 400, 800];
 
 async fn bounded<T>(
     request: impl Future<Output = Result<T, SessionError>>,
@@ -59,6 +61,15 @@ impl SessionTurn {
             result = bounded(request) => result,
         }
     }
+}
+
+/// Something a run did outside any command. The run waits for `recorded` before it goes on.
+pub struct RunReport {
+    pub project_id: Uuid,
+    pub session_id: Uuid,
+    pub run_id: Uuid,
+    pub events: Vec<ProviderEvent>,
+    pub recorded: oneshot::Sender<Result<(), SessionError>>,
 }
 
 pub struct SessionService<R, P> {
@@ -112,6 +123,23 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         kind: CommandKind,
         now: String,
     ) -> Result<CodingSession, SessionError> {
+        self.execute_observed(project_id, task_id, session_id, key, kind, now, || {})
+            .await
+    }
+
+    /// Like [`Self::execute`], but calls `recorded` once the command is stored and claimed,
+    /// before the provider is asked, so a slow start can already be shown and stopped.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_observed(
+        &self,
+        project_id: Uuid,
+        task_id: Option<Uuid>,
+        session_id: Option<Uuid>,
+        key: Uuid,
+        kind: CommandKind,
+        now: String,
+        recorded: impl FnOnce(),
+    ) -> Result<CodingSession, SessionError> {
         let stop = matches!(kind, CommandKind::Stop);
         let _launches = if stop {
             None
@@ -121,12 +149,13 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         };
         let generation = self
             .repository
-            .grant(project_id)
+            .grant(project_id, self.provider.kind())
             .await?
             .map_or(Uuid::nil(), |grant| grant.generation);
         let prepare = || {
             self.repository.prepare(
                 project_id,
+                self.provider.kind(),
                 session_id,
                 task_id,
                 key,
@@ -165,6 +194,7 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
             self.repository.cancel_prepared(operation.id, now).await?;
             return Err(error);
         }
+        recorded();
         let session = self.current(&operation).await?;
         let dispatch = self.provider.dispatch(operation.clone(), session);
         let answer = if stop {
@@ -185,6 +215,34 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
             return Err(error);
         }
         self.current(&operation).await
+    }
+
+    /// Records what a run reported by itself. Waits for the command that holds the session,
+    /// so nothing is recorded before the start that caused it. Retries a storage failure a few
+    /// times; recorded events are skipped, so nothing is recorded twice.
+    pub async fn ingest(
+        &self,
+        session_id: Uuid,
+        run_id: Uuid,
+        events: Vec<ProviderEvent>,
+        now: String,
+    ) -> Result<(), SessionError> {
+        let attempt = async || {
+            let turn = self.turn(session_id);
+            let _turn = turn.take().await;
+            self.repository
+                .ingest(session_id, run_id, events.clone(), now.clone())
+                .await
+        };
+        for delay in STORAGE_RETRIES {
+            match attempt().await {
+                Err(SessionError::Storage) => {
+                    tokio::time::sleep(Duration::from_millis(delay)).await
+                }
+                result => return result,
+            }
+        }
+        attempt().await
     }
 
     pub async fn recover(&self, now: String) -> Result<(), SessionError> {
@@ -230,11 +288,14 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
             let Some(operation) = pending.into_iter().find(|o| o.id == id) else {
                 continue;
             };
+            let session = self.current(&operation).await?;
+            if session.provider != self.provider.kind() {
+                continue;
+            }
             if operation.state == CommandState::Prepared {
                 self.repository.cancel_prepared(id, now.into()).await?;
                 continue;
             }
-            let session = self.current(&operation).await?;
             if session.state.is_settled() {
                 // The run was stopped first; its earlier events must not revive it.
                 self.repository.mark_uncertain(id, now.into()).await?;
@@ -260,6 +321,9 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
             }
         }
         for listed in self.repository.recovery_sessions().await? {
+            if listed.provider != self.provider.kind() {
+                continue;
+            }
             let id = listed.id;
             let turn = self.turn(id);
             let _turn = turn.take().await;
