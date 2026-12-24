@@ -512,6 +512,93 @@ async fn a_missing_program_fails_the_start_without_leaving_it_uncertain() {
     assert_eq!(started.state, SessionState::Failed);
 }
 
+/// Runs `action` and returns what it logged. Tests run on one thread, so nothing else is
+/// captured.
+async fn logged(action: impl Future<Output = ()>) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("log.txt");
+    let log = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(Arc::new(std::fs::File::create(&path).unwrap()))
+        .finish();
+    let capture = tracing::subscriber::set_default(log);
+    action.await;
+    drop(capture);
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[tokio::test]
+async fn every_failed_start_logs_its_reason_without_session_content() {
+    type Break = fn(&mut SimulationConfig);
+    let cases: [(&str, Break); 3] = [
+        ("devpulse-missing.exe", |c| {
+            c.helper = c.work.with_file_name("devpulse-missing.exe");
+        }),
+        // The run folder cannot be created below a file.
+        ("os error", |c| {
+            c.work = c.work.with_file_name("example.txt");
+        }),
+        // The file exists, but Windows cannot run it.
+        ("os error", |c| {
+            c.simulator = c.work.with_file_name("example.txt");
+        }),
+    ];
+    for (reason, break_it) in cases {
+        let sim = Sim::with(Scenario::Normal, LONG, break_it).await;
+        let log = logged(async {
+            assert_eq!(sim.start().await.state, SessionState::Failed);
+        })
+        .await;
+        assert_eq!(log.matches("Simulated session not started").count(), 1);
+        assert!(log.contains(reason), "{log}");
+        let folder = sim.f.dir.path().file_name().unwrap().to_string_lossy();
+        assert!(!log.contains("Explain") && !log.contains(&*folder), "{log}");
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_a_run_is_reported_until_it_is_saved() {
+    let f = Fixture::new().await;
+    let work = f.dir.path().join("simulation");
+    let (provider, mut reports) = SimulatedProvider::new(config(&work, Scenario::Normal, LONG));
+    let service = Arc::new(SessionService::new(f.repo.clone(), provider));
+    let (sender, mut endings) = tokio::sync::mpsc::unbounded_channel();
+    let saving = service.clone();
+    tokio::spawn(async move {
+        let mut refused = 0;
+        while let Some(report) = reports.recv().await {
+            let ending = matches!(
+                &report.events[0].payload,
+                SessionEventPayload::StateChanged { state, .. } if state.is_settled()
+            );
+            if ending {
+                sender.send(report.events[0].id).unwrap();
+            }
+            let result = if ending && refused < 2 {
+                refused += 1;
+                Err(SessionError::Storage)
+            } else {
+                saving
+                    .ingest(report.session_id, report.run_id, report.events, now())
+                    .await
+            };
+            let _ = report.recorded.send(result);
+        }
+    });
+    let sim = Sim { f, work, service };
+    let started = sim.start().await;
+    let pending = sim.pending().await;
+    sim.send(started.id, reply(&pending, Decision::Once))
+        .await
+        .unwrap();
+
+    assert_eq!(sim.settled(started.id).await.outcome, RunOutcome::Succeeded);
+    let ids: Vec<_> = std::iter::from_fn(|| endings.try_recv().ok()).collect();
+    assert_eq!(ids.len(), 3);
+    // One event, so a save whose confirmation was lost cannot be recorded twice.
+    assert!(ids.iter().all(|id| *id == ids[0]));
+}
+
 /// Not a test of its own: the process that the next test kills.
 #[tokio::test]
 #[ignore = "started by killing_the_host_ends_its_processes"]

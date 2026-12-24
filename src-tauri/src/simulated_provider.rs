@@ -39,6 +39,8 @@ pub const SIMULATED_CONTENT: &str = "status: draft\n";
 const APPROVAL_DEADLINE: Duration = Duration::from_secs(25 * 60);
 const EXIT_LIMIT: Duration = Duration::from_secs(2);
 const OUTPUT_LIMIT: usize = 256 * 1024;
+/// Between attempts to report how a run ended, while Devpulse cannot save it.
+const REPORT_RETRY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -200,9 +202,13 @@ impl SimulatedProvider {
         if lock(&self.0.runs).contains_key(&session.id) {
             return Err(SessionError::Conflict);
         }
-        let Ok((run, mut input, pipe)) = self.0.spawn(session) else {
-            // No process is left, so this is a definite failure and not an unknown outcome.
-            return Ok(vec![state(SessionState::Failed, RunOutcome::Failed)]);
+        let (run, mut input, pipe) = match self.0.spawn(session) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                tracing::warn!(%error, "Simulated session not started");
+                // No process is left, so this is a definite failure and not an unknown outcome.
+                return Ok(vec![state(SessionState::Failed, RunOutcome::Failed)]);
+            }
         };
         let mut unfinished = Unfinished(Some(&run));
         let mut launch = serde_json::to_vec(&Launch {
@@ -217,10 +223,10 @@ impl SimulatedProvider {
         if self.0.config.scenario == Scenario::HangLaunch {
             std::future::pending::<()>().await;
         }
-        input
-            .write_all(&launch)
-            .await
-            .map_err(|_| SessionError::Unavailable)?;
+        input.write_all(&launch).await.map_err(|error| {
+            tracing::warn!(%error, "Simulated session not started: the simulator did not listen");
+            SessionError::Unavailable
+        })?;
         unfinished.0 = None;
         Ok(vec![state(SessionState::Running, RunOutcome::None)])
     }
@@ -386,9 +392,9 @@ impl Supervisor {
     ) -> io::Result<(Arc<Run>, ChildStdin, String)> {
         for program in [&self.config.simulator, &self.config.helper] {
             if !program.is_file() {
-                let name = program.file_name().unwrap_or_default();
-                tracing::warn!(?name, "Simulated session not started: a program is missing");
-                return Err(io::ErrorKind::NotFound.into());
+                let name = program.file_name().unwrap_or_default().to_string_lossy();
+                let reason = format!("{name} is missing");
+                return Err(io::Error::new(io::ErrorKind::NotFound, reason));
             }
         }
         let folder = self.config.work.join(session.run_id.to_string());
@@ -455,8 +461,13 @@ impl Supervisor {
         } else {
             (SessionState::Unknown, RunOutcome::Unknown)
         };
-        // Refused when the user has already stopped the run, whose outcome then stands.
-        let _ = self.report(&run, vec![state(ended.0, ended.1)]).await;
+        // Nothing else reports the end, so an unsaved one would leave the session active. Any
+        // other refusal is final: the user has already stopped the run, whose outcome then
+        // stands, or Devpulse is closing.
+        let ended = events(run.session_id, run.id, vec![state(ended.0, ended.1)]);
+        while self.send(&run, ended.clone()).await == Err(SessionError::Storage) {
+            sleep(REPORT_RETRY).await;
+        }
     }
 
     async fn report(
@@ -464,12 +475,17 @@ impl Supervisor {
         run: &Run,
         payloads: Vec<SessionEventPayload>,
     ) -> Result<(), SessionError> {
+        self.send(run, events(run.session_id, run.id, payloads))
+            .await
+    }
+
+    async fn send(&self, run: &Run, events: Vec<ProviderEvent>) -> Result<(), SessionError> {
         let (recorded, result) = oneshot::channel();
         let report = RunReport {
             project_id: run.project_id,
             session_id: run.session_id,
             run_id: run.id,
-            events: events(run.session_id, run.id, payloads),
+            events,
             recorded,
         };
         self.reports
