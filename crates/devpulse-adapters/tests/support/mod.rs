@@ -180,6 +180,12 @@ pub struct Script {
     pub fail_sessions: Vec<Uuid>,
     /// Sessions for which the provider answers with another session's event.
     pub corrupt_sessions: Vec<Uuid>,
+    /// Starts, resumes and replies take effect, but the call never returns.
+    pub hang_dispatch: bool,
+    /// Sessions whose truth queries never return.
+    pub hang_sessions: Vec<Uuid>,
+    /// Skip real waiting: a hung call runs on a paused clock until it is dropped.
+    pub skip_wait: bool,
     /// Extra payload returned by the next dispatch.
     pub inject: Option<SessionEventPayload>,
     pub effects: Vec<Uuid>,
@@ -199,6 +205,21 @@ impl ScriptedProvider {
 
     pub fn script<T>(&self, change: impl FnOnce(&mut Script) -> T) -> T {
         change(&mut self.0.lock().unwrap())
+    }
+
+    /// Never returns. The clock is paused only here, because database calls also use timers.
+    async fn hang(&self) {
+        struct Resume;
+        impl Drop for Resume {
+            fn drop(&mut self) {
+                tokio::time::resume();
+            }
+        }
+        let _resume = self.script(|s| s.skip_wait).then(|| {
+            tokio::time::pause();
+            Resume
+        });
+        std::future::pending().await
     }
 
     pub fn effects(&self) -> usize {
@@ -256,7 +277,8 @@ impl SessionProvider for ScriptedProvider {
         operation: SessionOperation,
         session: CodingSession,
     ) -> Result<Vec<ProviderEvent>, SessionError> {
-        self.script(|s| {
+        let hang = self.script(|s| s.hang_dispatch) && !matches!(operation.kind, CommandKind::Stop);
+        let result = self.script(|s| {
             if s.fail_before {
                 return Err(SessionError::Unavailable);
             }
@@ -305,14 +327,21 @@ impl SessionProvider for ScriptedProvider {
                 return Err(SessionError::Unavailable);
             }
             Ok(events)
-        })
+        });
+        if hang {
+            self.hang().await;
+        }
+        result
     }
 
     async fn inspect(
         &self,
         operation: SessionOperation,
-        _session: CodingSession,
+        session: CodingSession,
     ) -> Result<ProviderTruth, SessionError> {
+        if self.script(|s| s.hang_sessions.contains(&session.id)) {
+            self.hang().await;
+        }
         self.script(|s| {
             if s.fail_inspect {
                 return Err(SessionError::Unavailable);
@@ -331,6 +360,9 @@ impl SessionProvider for ScriptedProvider {
     }
 
     async fn inspect_session(&self, session: CodingSession) -> Result<ProviderTruth, SessionError> {
+        if self.script(|s| s.hang_sessions.contains(&session.id)) {
+            self.hang().await;
+        }
         self.script(|s| {
             if s.fail_sessions.contains(&session.id) {
                 return Err(SessionError::Unavailable);

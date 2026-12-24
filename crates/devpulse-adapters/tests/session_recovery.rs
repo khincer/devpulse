@@ -201,7 +201,7 @@ async fn permission_resolved_elsewhere_is_adopted() {
 }
 
 #[tokio::test]
-async fn controls_stay_blocked_until_recovery_succeeds() {
+async fn everything_but_stop_is_refused_until_recovery_succeeds() {
     let f = Fixture::new().await;
     let provider = ScriptedProvider::durable();
     let session = f.start(&f.service(provider.clone())).await;
@@ -222,8 +222,13 @@ async fn controls_stay_blocked_until_recovery_succeeds() {
         Err(SessionError::Recovering)
     );
     assert_eq!(
-        f.run(&service, session.id, CommandKind::Stop).await,
+        f.run(&service, session.id, resume("Again")).await,
         Err(SessionError::Recovering)
+    );
+    // Stop is attempted, and reports the storage failure itself.
+    assert_eq!(
+        f.run(&service, session.id, CommandKind::Stop).await,
+        Err(SessionError::Storage)
     );
     // Saved activity stays readable while controls are blocked.
     assert_eq!(f.snapshot(session.id).await.session.id, session.id);
@@ -232,6 +237,7 @@ async fn controls_stay_blocked_until_recovery_succeeds() {
         .execute(&pool)
         .await
         .unwrap();
+    service.ensure_recovered(now()).await.unwrap();
     let stopped = f
         .run(&service, session.id, CommandKind::Stop)
         .await

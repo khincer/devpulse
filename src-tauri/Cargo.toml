@@ -59,6 +59,7 @@ custom-protocol = ["tauri/custom-protocol"]
 [dev-dependencies]
 async-trait.workspace = true
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 tokio = { workspace = true, features = ["process"] }

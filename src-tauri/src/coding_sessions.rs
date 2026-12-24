@@ -80,6 +80,9 @@ pub(crate) async fn link_task_session(
     changed(&app, project_id);
     Ok(())
 }
+/// Runs without the project activity gate, so neither a stop nor a consent change waits
+/// for a provider call. Consent, folder and session state are checked again in the
+/// transactions that record and claim a command.
 async fn execute(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -89,7 +92,6 @@ async fn execute(
     key: Uuid,
     kind: CommandKind,
 ) -> Result<CodingSession, SessionError> {
-    let _gate = state.lock_activity(project_id).await;
     let result = state
         .sessions
         .execute(project_id, task, session, key, kind, now())

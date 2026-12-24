@@ -34,6 +34,35 @@ async fn revoked_consent_stops_every_active_session_and_then_allows_quit() {
 }
 
 #[tokio::test]
+async fn revoked_consent_does_not_wait_for_a_start_that_hangs() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| s.hang_dispatch = true);
+    let service = f.service(provider.clone());
+    let launch = service.execute(
+        f.project,
+        Some(f.task),
+        None,
+        uuid::Uuid::new_v4(),
+        start("Explain"),
+        now(),
+    );
+    let revoke = async {
+        while provider.effects() == 0 {
+            tokio::task::yield_now().await;
+        }
+        f.repo.set_trust(f.project, false).await.unwrap();
+        let stop = session_runtime::stop_active(&service, f.project);
+        tokio::time::timeout(std::time::Duration::from_secs(2), stop).await
+    };
+    let (launched, revoked) = tokio::join!(launch, revoke);
+    assert_eq!(revoked.expect("stop waited for the start"), Ok(()));
+    assert!(launched.is_err());
+    let sessions = f.repo.list_sessions(f.project, None).await.unwrap();
+    assert_eq!(sessions[0].outcome, RunOutcome::Cancelled);
+}
+
+#[tokio::test]
 async fn an_unconfirmed_stop_is_reported_and_blocks_quit() {
     let f = Fixture::new().await;
     let provider = ScriptedProvider::durable();
