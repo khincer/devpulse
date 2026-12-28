@@ -762,6 +762,16 @@ describe("Overview hierarchy", () => {
     expect(screen.getByRole("button", { name: "Retry history" })).toBeTruthy();
   });
 
+  it("reports a failed refresh when no snapshot was loaded before it", async () => {
+    vi.mocked(desktop.listSnapshots).mockResolvedValueOnce([]).mockRejectedValue(new Error("Storage is locked."));
+    launch();
+    expect(await screen.findByText("No Git status recorded")).toBeTruthy();
+    const notify = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
+    await act(async () => notify(project.id));
+    expect(await screen.findByText("Git status couldn't be loaded")).toBeTruthy();
+    expect(screen.queryByText("No Git status recorded")).toBeNull();
+  });
+
   it("keeps the last counts and capture time while a capture runs and after it fails", async () => {
     let fail!: (error: Error) => void;
     vi.mocked(desktop.captureSnapshot).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));

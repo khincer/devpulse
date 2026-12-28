@@ -28,6 +28,9 @@ function ActionsDiagram({ detail }: { detail: RunDetail }) {
       image.querySelectorAll("style").forEach((element) => element.remove());
       image.querySelectorAll("[style]").forEach((element) => element.removeAttribute("style"));
       image.removeAttribute("style");
+      // Mermaid sizes the drawing with the inline style removed above; without it the drawing fills the panel.
+      const naturalWidth = image.getAttribute("viewBox")?.split(/[\s,]+/)[2];
+      if (naturalWidth) image.setAttribute("width", naturalWidth);
       result.current.replaceChildren(document.importNode(image, true));
       setFailed(false);
     }).catch(() => {
@@ -82,7 +85,7 @@ export function ActionsRunDetail({ selection, trusted, onDismiss }: {
           {run.data.jobs.map((job, jobIndex) => (
             <li key={jobIndex}>
               <h3><span>Job {jobIndex + 1}:</span> {job.name}</h3>
-              <p className="section-note">{statusText(job.status)}</p>
+              <p>{statusText(job.status)}</p>
               {job.steps.length ? (
                 <ol>
                   {orderedSteps(job).map((step, stepIndex) => (

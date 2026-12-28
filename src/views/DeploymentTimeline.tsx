@@ -240,7 +240,6 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">{project.name}</p>
           <h1 tabIndex={-1} ref={heading}>Deployments</h1>
           <p>Deployments fetched from providers for this project.</p>
         </div>

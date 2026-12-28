@@ -276,7 +276,6 @@ export function App() {
               <>
                 <header className="page-heading">
                   <div className="heading-text">
-                    <p className="eyebrow">{selected.name}</p>
                     <h1>Git</h1>
                   </div>
                 </header>

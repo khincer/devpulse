@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { desktop } from "../desktop";
 import { ActionsRunDetail } from "./ActionsRunDetail";
@@ -55,4 +55,19 @@ it("shows actual names as text even when Mermaid rendering fails", async () => {
   expect(screen.getByText("Build").compareDocumentPosition(screen.getByText("Roll out"))
     & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(container.querySelector("img, a")).toBeNull();
+});
+
+it("draws the diagram at its own size instead of stretching it to the panel", async () => {
+  const { default: mermaid } = await import("mermaid");
+  vi.mocked(mermaid.render).mockResolvedValueOnce({
+    svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 412.5 180"></svg>',
+    diagramType: "flowchart-v2",
+  });
+  vi.mocked(desktop.getActionsRunDetail).mockResolvedValue(detail);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(<QueryClientProvider client={client}>
+    <ActionsRunDetail selection={{ projectId: "p", runId: run.run_id, attempt: run.attempt }}
+      trusted onDismiss={vi.fn()} />
+  </QueryClientProvider>);
+  await waitFor(() => expect(container.querySelector(".actions-diagram svg")?.getAttribute("width")).toBe("412.5"));
 });

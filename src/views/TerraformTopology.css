@@ -29,7 +29,7 @@
 .terraform-pill {
   padding: .15rem .6rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 6px;
   color: var(--muted);
   font-size: .78rem;
   white-space: nowrap;
@@ -82,12 +82,12 @@
 
 .terraform-topology-edge {
   fill: none;
-  stroke: var(--accent);
+  stroke: var(--control-line);
   stroke-width: 1.4;
 }
 
 .terraform-topology-arrow {
-  fill: var(--accent);
+  fill: var(--control-line);
 }
 
 .terraform-topology-node rect {

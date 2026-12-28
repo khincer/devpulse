@@ -44,6 +44,14 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - Untrusted folders show no counts, because saved snapshots may describe a previous folder.
 - The status panel comes first, then the plan and delivery activity, so overdue work stays beside it, or directly below it in one column. The layout follows the width of the Overview itself, not the window.
 
+## Inspection views
+
+- Layouts respond to the width of the canvas, not the window. Below 760 px the side column moves under the main one.
+- In Git, pull requests and the working tree stay above the history until the canvas reaches 1,240 px. Only then do they move into a side column, so commit subjects keep their room.
+- Records are rows, not cards. Related counts share one panel divided by lines.
+- A wide diagram scrolls inside its own labeled, focusable region. The canvas never scrolls sideways.
+- Graph edges are neutral. Blue stays reserved for actions, links, focus, and the viewed snapshot.
+
 ## Motion
 
 Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition. The history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.

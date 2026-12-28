@@ -49,6 +49,28 @@ it("counts overdue tasks only when there are some", async () => {
   expect(screen.getByRole("button", { name: "Open plan" })).toBeTruthy();
 });
 
+it("marks a task overdue only after its due date has passed", async () => {
+  const day = (offset: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  const due = (title: string, due_date: string) => {
+    const task = reminded(title, Date.now());
+    return { ...task, input: { ...task.input, due_date, reminder: null } };
+  };
+  plan.tasks = [due("Tomorrow", day(1)), due("Today", day(0)), due("Yesterday", day(-1))];
+  mount();
+  const rows = (await screen.findAllByRole("listitem")).map((row) => ({
+    text: row.textContent, day: row.querySelector("time")?.dateTime, late: row.querySelector(".warning-text") !== null,
+  }));
+  expect(rows).toEqual([
+    { text: expect.stringMatching(/^YesterdayOverdue, /), day: day(-1), late: true },
+    { text: expect.stringMatching(/^TodayDue /), day: day(0), late: false },
+    { text: expect.stringMatching(/^TomorrowDue /), day: day(1), late: false },
+  ]);
+});
+
 it("shows the next future reminder instead of one that already fired", async () => {
   plan.tasks = [reminded("Fired", Date.now() - 86_400_000), reminded("Later", Date.now() + 86_400_000)];
   mount();

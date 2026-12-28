@@ -68,6 +68,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Terraform previews", () => {
+  it("puts saved previews before the dependency graph", async () => {
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([changes, prior]);
+    await launch();
+    await screen.findByRole("heading", { name: "Preview history" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
+      .toEqual(["Latest preview", "Preview history", "Configuration dependencies"]);
+  });
+
   it("explains the empty state and purpose without offering infrastructure changes", async () => {
     await launch();
     expect(await screen.findByText("No saved previews yet.")).toBeTruthy();

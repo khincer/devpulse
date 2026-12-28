@@ -21,7 +21,7 @@ function missingStatus(trusted: boolean, history: UseQueryResult<ProjectSnapshot
         ? " Earlier counts are hidden because they may describe a previous folder." : ""}`,
     };
   }
-  if (history.data) {
+  if (history.data && !history.isError) {
     return {
       title: "No Git status recorded",
       text: "Capture a snapshot to record your branch, local changes, and upstream drift.",

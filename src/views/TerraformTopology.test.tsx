@@ -40,6 +40,21 @@ it("shows configured dependencies in a graph and in a keyboard-accessible list",
   expect(screen.getByText("Depends on module.identity")).toBeTruthy();
 });
 
+it("lets the keyboard reach the graph's own scroll area", async () => {
+  launch(async () => graph);
+  const area = await screen.findByRole("region", { name: "Dependency graph, scrollable" });
+  expect(area.tabIndex).toBe(0);
+  expect(within(area).getByRole("img", { name: "Configuration dependency graph" })).toBeTruthy();
+});
+
+it("says that work is still in progress while it reads the configuration", async () => {
+  let find!: (modules: { directories: string[]; incomplete: boolean }) => void;
+  launch(() => new Promise(() => undefined), project, () => new Promise((resolve) => { find = resolve; }));
+  expect(screen.getByText("Finding Terraform configuration…")).toBeTruthy();
+  find({ directories: [""], incomplete: false });
+  expect(await screen.findByText("Reading configuration…")).toBeTruthy();
+});
+
 it("automatically opens the first discovered module and switches to another", async () => {
   launch(async (_, moduleDir) => ({
     ...graph,
