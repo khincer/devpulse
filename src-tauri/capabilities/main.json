@@ -17,6 +17,7 @@
     "allow-list-snapshots",
     "allow-compare-snapshots",
     "allow-get-git-history",
+    "allow-get-git-commit-activity",
     "allow-get-git-changes",
     "allow-list-open-pull-requests",
     "allow-open-pull-request",

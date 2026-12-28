@@ -129,6 +129,7 @@ export const desktop = {
     unwrap(commands.compareSnapshots(projectId, previousId, currentId)),
   getGitHistory: (projectId: string, cursor: GitHistoryCursor | null) =>
     unwrap(commands.getGitHistory(projectId, cursor)),
+  getGitCommitActivity: (projectId: string) => unwrap(commands.getGitCommitActivity(projectId)),
   getGitChanges: (projectId: string) => unwrap(commands.getGitChanges(projectId)),
   listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null) =>
     unwrap(commands.listOpenPullRequests(projectId, cursor)),

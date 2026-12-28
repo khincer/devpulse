@@ -59,6 +59,7 @@ fn api() -> Builder<Wry> {
             list_snapshots,
             compare_snapshots,
             git_history::get_git_history,
+            git_history::get_git_commit_activity,
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,

@@ -50,7 +50,8 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - In Git, pull requests and the working tree stay above the history until the canvas reaches 1,240 px. Only then do they move into a side column, so commit subjects keep their room.
 - Records are rows, not cards. Related counts share one panel divided by lines.
 - A wide diagram scrolls inside its own labeled, focusable region. The canvas never scrolls sideways.
-- Graph edges are neutral. Blue stays reserved for actions, links, focus, and the viewed snapshot.
+- The commit graph uses one blue ramp for counts, with a numbered legend and a weekly table. Days that a shallow clone cannot know are dashed outlines, never the zero shade.
+- Graph edges are neutral. Elsewhere, blue stays reserved for actions, links, focus, and the viewed snapshot.
 
 ## Motion
 

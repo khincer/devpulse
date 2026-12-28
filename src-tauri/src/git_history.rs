@@ -1,5 +1,5 @@
 use devpulse_adapters::GitInspector;
-use devpulse_core::{CoreError, GitChanges, GitHistoryCursor, GitHistoryPage};
+use devpulse_core::{CoreError, GitChanges, GitCommitActivity, GitHistoryCursor, GitHistoryPage};
 use tauri::State;
 use uuid::Uuid;
 
@@ -19,6 +19,22 @@ pub(crate) async fn get_git_history(
     }
     GitInspector::discover()
         .history(&project.root_path, cursor)
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn get_git_commit_activity(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<GitCommitActivity, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
+    let project = state.project(project_id).await?;
+    if !project.trusted {
+        return Err(CoreError::NotTrusted);
+    }
+    GitInspector::discover()
+        .commit_activity(&project.root_path)
         .await
 }
 

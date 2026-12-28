@@ -5,9 +5,10 @@ use std::{
     time::Duration,
 };
 
+use chrono::{DateTime, Local, NaiveDate};
 use devpulse_core::{
-    CoreError, GitBranch, GitChange, GitChangeKind, GitChanges, GitCommit, GitHistoryCursor,
-    GitHistoryPage,
+    CoreError, GitBranch, GitChange, GitChangeKind, GitChanges, GitCommit, GitCommitActivity,
+    GitHistoryCursor, GitHistoryPage,
 };
 use tokio::time::timeout;
 
@@ -17,6 +18,25 @@ const PAGE: u32 = 50;
 const FILES: usize = 200;
 const FAILED: CoreError = CoreError::CliExecutionFailed;
 const HISTORY_DEADLINE: Duration = Duration::from_secs(15);
+
+/// The commits that history starts from: HEAD plus every local and remote-tracking branch.
+struct Tips {
+    head: Option<String>,
+    branches: Vec<GitBranch>,
+    shallow: bool,
+}
+
+impl Tips {
+    fn revisions(&self) -> String {
+        let ids: BTreeSet<_> = self
+            .branches
+            .iter()
+            .map(|branch| branch.commit_id.as_str())
+            .chain(self.head.as_deref())
+            .collect();
+        revision_input(ids)
+    }
+}
 
 impl GitInspector {
     pub async fn history(
@@ -29,11 +49,100 @@ impl GitInspector {
             .map_err(|_| CoreError::CliTimeout)?
     }
 
-    async fn history_page(
+    /// Counts commits by author date in the local time zone, over the same refs as `history`.
+    pub async fn commit_activity(&self, root: &Path) -> Result<GitCommitActivity, CoreError> {
+        let today = Local::now().date_naive();
+        timeout(HISTORY_DEADLINE, self.activity_ending(root, today))
+            .await
+            .map_err(|_| CoreError::CliTimeout)?
+    }
+
+    async fn activity_ending(
         &self,
         root: &Path,
-        cursor: Option<GitHistoryCursor>,
-    ) -> Result<GitHistoryPage, CoreError> {
+        today: NaiveDate,
+    ) -> Result<GitCommitActivity, CoreError> {
+        let tips = self.tips(root).await?;
+        let input = tips.revisions();
+        if input.is_empty() {
+            return Ok(GitCommitActivity::count(today, [], None));
+        }
+        // Git filters by commit date, which is normally the author date or later, so nothing
+        // written in the range is lost. The extra day covers the offset between local and UTC.
+        let since = GitCommitActivity::first_day(today)
+            .pred_opt()
+            .ok_or(FAILED)?;
+        let output = self
+            .read(
+                root,
+                &[
+                    "log",
+                    "--no-decorate",
+                    "--no-notes",
+                    "--no-show-signature",
+                    "--no-color",
+                    "--no-patch",
+                    "--format=%at",
+                    &format!("--since={since}T00:00:00Z"),
+                    "--stdin",
+                    "--",
+                ],
+                Some(input.as_bytes()),
+                false,
+            )
+            .await?;
+        let days = ascii(&output)?
+            .lines()
+            .map(|line| local_day(line.parse().map_err(|_| FAILED)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        let missing_through = if tips.shallow {
+            self.latest_shallow_day(root, &input).await?
+        } else {
+            None
+        };
+        Ok(GitCommitActivity::count(today, days, missing_through))
+    }
+
+    /// Everything a shallow clone left out precedes one of its boundary commits.
+    async fn latest_shallow_day(
+        &self,
+        root: &Path,
+        input: &str,
+    ) -> Result<Option<NaiveDate>, CoreError> {
+        let output = self
+            .read(
+                root,
+                &[
+                    "log",
+                    "--max-parents=0",
+                    "--no-decorate",
+                    "--no-notes",
+                    "--no-show-signature",
+                    "--no-color",
+                    "--no-patch",
+                    "--encoding=UTF-8",
+                    "--format=%H%x00%P%x00%an%x00%cI%x00%s",
+                    "-z",
+                    "--stdin",
+                    "--",
+                ],
+                Some(input.as_bytes()),
+                false,
+            )
+            .await?;
+        let mut commits = parse_commits(&output)?;
+        self.mark_shallow_boundaries(root, &mut commits).await?;
+        commits
+            .iter()
+            .filter(|commit| commit.shallow)
+            .map(|commit| {
+                let date = DateTime::parse_from_rfc3339(&commit.date).map_err(|_| FAILED)?;
+                local_day(date.timestamp())
+            })
+            .try_fold(None, |latest, day| Ok(latest.max(Some(day?))))
+    }
+
+    async fn tips(&self, root: &Path) -> Result<Tips, CoreError> {
         let (head, refs, shallow) = tokio::try_join!(
             self.read(
                 root,
@@ -71,6 +180,25 @@ impl GitInspector {
             "false" => false,
             _ => return Err(FAILED),
         };
+        Ok(Tips {
+            head,
+            branches,
+            shallow,
+        })
+    }
+
+    async fn history_page(
+        &self,
+        root: &Path,
+        cursor: Option<GitHistoryCursor>,
+    ) -> Result<GitHistoryPage, CoreError> {
+        let tips = self.tips(root).await?;
+        let input = tips.revisions();
+        let Tips {
+            head,
+            branches,
+            shallow,
+        } = tips;
         let mut hasher = DefaultHasher::new();
         (root, &head, &branches, shallow).hash(&mut hasher);
         let snapshot = format!("{:016x}", hasher.finish());
@@ -86,12 +214,7 @@ impl GitInspector {
             Some(_) => return Err(CoreError::GitHistoryChanged),
         };
 
-        let tips: BTreeSet<_> = branches
-            .iter()
-            .map(|branch| branch.commit_id.as_str())
-            .chain(head.as_deref())
-            .collect();
-        if tips.is_empty() {
+        if input.is_empty() {
             return Ok(GitHistoryPage {
                 commits: Vec::new(),
                 head,
@@ -99,7 +222,6 @@ impl GitInspector {
                 next_cursor: None,
             });
         }
-        let input = revision_input(tips);
         let output = self
             .read(
                 root,
@@ -226,6 +348,11 @@ fn oid(value: &str) -> Result<String, CoreError> {
     } else {
         Err(FAILED)
     }
+}
+
+fn local_day(timestamp: i64) -> Result<NaiveDate, CoreError> {
+    let date = DateTime::from_timestamp(timestamp, 0).ok_or(FAILED)?;
+    Ok(date.with_timezone(&Local).date_naive())
 }
 
 fn revision_input<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {

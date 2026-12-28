@@ -17,6 +17,7 @@ export const commands = {
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
 	getGitHistory: (projectId: string, cursor: GitHistoryCursor | null, options?: InvokeOptions) => typedError<GitHistoryPage_Serialize, CoreError>(__TAURI_INVOKE("get_git_history", { projectId, cursor }, options)),
+	getGitCommitActivity: (projectId: string, options?: InvokeOptions) => typedError<GitCommitActivity, CoreError>(__TAURI_INVOKE("get_git_commit_activity", { projectId }, options)),
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
@@ -284,6 +285,18 @@ export type GitCommit = {
 	author: string,
 	date: string,
 	shallow: boolean,
+};
+
+/**  Commits per day for the last 26 weeks. Weeks start on Sunday and the last one ends today. */
+export type GitCommitActivity = {
+	days: GitCommitDay[],
+};
+
+export type GitCommitDay = {
+	date: string,
+	commits: number,
+	/**  False when a shallow clone may be missing commits from this day. */
+	complete: boolean,
 };
 
 export type GitHistoryCursor = {

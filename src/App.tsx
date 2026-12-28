@@ -279,7 +279,8 @@ export function App() {
                     <h1>Git</h1>
                   </div>
                 </header>
-                <GitHistory project={selected} getHistory={desktop.getGitHistory} getChanges={desktop.getGitChanges}>
+                <GitHistory project={selected} getHistory={desktop.getGitHistory} getChanges={desktop.getGitChanges}
+                  getActivity={desktop.getGitCommitActivity}>
                   {(ids, selectCommit) => <OpenPullRequests project={selected} load={desktop.listOpenPullRequests}
                     open={desktop.openPullRequest} visibleCommitIds={ids} onSelectCommit={selectCommit} />}
                 </GitHistory>

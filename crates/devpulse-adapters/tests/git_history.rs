@@ -1,10 +1,11 @@
 use std::{fs, path::Path, process::Command};
 
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
 use devpulse_adapters::{GitInspector, LocalProjectRoot};
-use devpulse_core::{CoreError, ProjectRootResolver};
+use devpulse_core::{CoreError, GitCommitActivity, ProjectRootResolver};
 use tempfile::tempdir;
 
-fn git(root: &Path, args: &[&str]) -> String {
+fn git_command(root: &Path) -> Command {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if key
@@ -15,21 +16,21 @@ fn git(root: &Path, args: &[&str]) -> String {
             command.env_remove(key);
         }
     }
-    let output = command
-        .current_dir(root)
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.autocrlf=false",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
+    command.current_dir(root).args([
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.autocrlf=false",
+    ]);
+    command
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = git_command(root).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -41,6 +42,132 @@ fn git(root: &Path, args: &[&str]) -> String {
 fn commit(root: &Path, subject: &str) -> String {
     git(root, &["commit", "--allow-empty", "--quiet", "-m", subject]);
     git(root, &["rev-parse", "HEAD"])
+}
+
+/// Noon, so the local day is the same whatever the time zone of the machine.
+fn noon(days_ago: u64) -> DateTime<Local> {
+    (Local::now().date_naive() - Days::new(days_ago))
+        .and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap())
+        .and_local_timezone(Local)
+        .unwrap()
+}
+
+fn commit_dated(root: &Path, subject: &str, author_days: u64, commit_days: u64) {
+    let date = noon(commit_days).to_rfc3339();
+    let status = git_command(root)
+        .env("GIT_COMMITTER_DATE", &date)
+        .args(["commit", "--allow-empty", "--quiet"])
+        .args(["-m", subject, "--date", &noon(author_days).to_rfc3339()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn commits_on(activity: &GitCommitActivity, days_ago: u64) -> (u32, bool) {
+    let date: NaiveDate = noon(days_ago).date_naive();
+    let day = activity.days.iter().find(|day| day.date == date).unwrap();
+    (day.commits, day.complete)
+}
+
+fn total(activity: &GitCommitActivity) -> u32 {
+    activity.days.iter().map(|day| day.commits).sum()
+}
+
+fn shallow_clone(dir: &Path, source: &Path, depth: u32) -> std::path::PathBuf {
+    let uri = format!(
+        "file://{}{}",
+        if cfg!(windows) { "/" } else { "" },
+        source.to_string_lossy().replace('\\', "/")
+    );
+    let depth = format!("--depth={depth}");
+    git(dir, &["clone", "--quiet", &depth, &uri, "shallow"]);
+    dir.join("shallow")
+}
+
+#[tokio::test]
+async fn counts_author_days_across_every_ref_that_history_reads() {
+    let dir = tempdir().unwrap();
+    let root = LocalProjectRoot.resolve(dir.path()).await.unwrap();
+    git(&root, &["init", "--quiet", "-b", "main"]);
+    let inspector = GitInspector::discover();
+    let empty = inspector.commit_activity(&root).await.unwrap();
+    assert_eq!(total(&empty), 0);
+    assert!(empty.days.iter().all(|day| day.complete));
+
+    commit_dated(&root, "Too old", 300, 300);
+    commit_dated(&root, "Rebased today, written long ago", 40, 0);
+    commit_dated(&root, "Main", 10, 10);
+    git(&root, &["checkout", "--quiet", "-b", "topic"]);
+    commit_dated(&root, "Topic", 9, 9);
+    let topic = git(&root, &["rev-parse", "HEAD"]);
+    git(&root, &["update-ref", "refs/remotes/origin/topic", &topic]);
+    git(&root, &["checkout", "--quiet", "main"]);
+    git(&root, &["branch", "--quiet", "-D", "topic"]);
+    git(&root, &["checkout", "--quiet", "--detach"]);
+    commit_dated(&root, "Detached", 9, 9);
+    git(&root, &["tag", "ignored"]);
+    git(&root, &["checkout", "--quiet", "main"]);
+
+    let activity = inspector.commit_activity(&root).await.unwrap();
+    assert_eq!(commits_on(&activity, 40), (1, true));
+    assert_eq!(commits_on(&activity, 10), (1, true));
+    // The tagged commit is on no branch, so history does not list it either.
+    assert_eq!(commits_on(&activity, 9), (1, true));
+    assert_eq!(commits_on(&activity, 8), (0, true));
+    assert_eq!(total(&activity), 3);
+}
+
+#[tokio::test]
+async fn marks_days_that_a_shallow_clone_cannot_know() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source");
+    fs::create_dir(&source).unwrap();
+    git(&source, &["init", "--quiet", "-b", "main"]);
+    commit_dated(&source, "Cut off", 20, 20);
+    commit_dated(&source, "Boundary", 12, 10);
+    commit_dated(&source, "Tip", 5, 5);
+    let clone = shallow_clone(dir.path(), &source, 2);
+    let root = LocalProjectRoot.resolve(&clone).await.unwrap();
+
+    let activity = GitInspector::discover()
+        .commit_activity(&root)
+        .await
+        .unwrap();
+    assert_eq!(commits_on(&activity, 20), (0, false));
+    assert_eq!(commits_on(&activity, 12), (1, false));
+    assert_eq!(commits_on(&activity, 10), (0, false));
+    assert_eq!(commits_on(&activity, 9), (0, true));
+    assert_eq!(commits_on(&activity, 5), (1, true));
+}
+
+#[tokio::test]
+async fn a_shallow_boundary_older_than_the_range_hides_nothing() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source");
+    fs::create_dir(&source).unwrap();
+    git(&source, &["init", "--quiet", "-b", "main"]);
+    commit_dated(&source, "Cut off", 400, 400);
+    commit_dated(&source, "Boundary", 300, 300);
+    commit_dated(&source, "Tip", 5, 5);
+    let clone = shallow_clone(dir.path(), &source, 2);
+    let root = LocalProjectRoot.resolve(&clone).await.unwrap();
+
+    let activity = GitInspector::discover()
+        .commit_activity(&root)
+        .await
+        .unwrap();
+    assert!(activity.days.iter().all(|day| day.complete));
+    assert_eq!(total(&activity), 1);
+}
+
+#[tokio::test]
+async fn activity_fails_instead_of_reporting_an_empty_range() {
+    let dir = tempdir().unwrap();
+    let root = LocalProjectRoot.resolve(dir.path()).await.unwrap();
+    assert!(matches!(
+        GitInspector::discover().commit_activity(&root).await,
+        Err(CoreError::NotGitRoot)
+    ));
 }
 
 #[tokio::test]
@@ -151,19 +278,8 @@ async fn shallow_history_keeps_the_unavailable_parent() {
     git(&source, &["init", "--quiet", "-b", "main"]);
     let parent = commit(&source, "Parent");
     let tip = commit(&source, "Tip");
-    let uri = format!(
-        "file://{}{}",
-        if cfg!(windows) { "/" } else { "" },
-        source.to_string_lossy().replace('\\', "/")
-    );
-    git(
-        dir.path(),
-        &["clone", "--quiet", "--depth=1", &uri, "shallow"],
-    );
-    let shallow = LocalProjectRoot
-        .resolve(&dir.path().join("shallow"))
-        .await
-        .unwrap();
+    let clone = shallow_clone(dir.path(), &source, 1);
+    let shallow = LocalProjectRoot.resolve(&clone).await.unwrap();
     let page = GitInspector::discover()
         .history(&shallow, None)
         .await

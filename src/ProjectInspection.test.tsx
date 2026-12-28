@@ -21,6 +21,7 @@ vi.mock("./desktop", () => ({
     onTerraformCheckChanged: async () => () => undefined,
     getGitHistory: vi.fn(),
     getGitChanges: vi.fn(),
+    getGitCommitActivity: vi.fn(),
     listOpenPullRequests: vi.fn(),
     listTerraformRuns: vi.fn(),
     listTerraformModules: vi.fn(async () => ({ directories: [""], incomplete: false })),
@@ -54,6 +55,7 @@ function launch() {
 it("starts the pull request feed even when the local Git graph cannot load", async () => {
   vi.mocked(desktop.getGitHistory).mockRejectedValue(new Error("Git history unavailable"));
   vi.mocked(desktop.getGitChanges).mockRejectedValue(new Error("Git changes unavailable"));
+  vi.mocked(desktop.getGitCommitActivity).mockRejectedValue(new Error("Commit counts unavailable"));
   vi.mocked(desktop.listOpenPullRequests).mockResolvedValue({
     pull_requests: [], next_cursor: null, unavailable: null,
   });
@@ -63,6 +65,7 @@ it("starts the pull request feed even when the local Git graph cannot load", asy
   await user.click(await screen.findByRole("button", { name: "Git" }));
 
   expect(await screen.findByText("Git history unavailable")).toBeTruthy();
+  expect(await screen.findByText("Commit counts unavailable")).toBeTruthy();
   expect(desktop.listOpenPullRequests).toHaveBeenCalledWith(project.id, null);
 });
 

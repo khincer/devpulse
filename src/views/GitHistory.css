@@ -11,15 +11,17 @@
 }
 
 @container view (min-width: 700px) {
-  .git-inspection { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .git-inspection { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto auto 1fr; }
   .git-inspection > :is(.git-strip, .git-history) { grid-column: 1 / -1; }
+  .git-inspection > .git-tree { grid-area: 2 / 2 / span 2; }
 }
 
 /* The side column comes first on screen because it comes first in the reading order. */
 @container view (min-width: 1240px) {
-  .git-inspection { grid-template: auto auto 1fr / 380px minmax(0, 1fr); }
-  .git-inspection > :is(.open-pull-requests, .git-tree) { grid-column: 1; }
-  .git-inspection > .git-history { grid-area: 2 / 2 / span 2; }
+  .git-inspection { grid-template: auto auto auto 1fr / 380px minmax(0, 1fr); }
+  .git-inspection > :is(.commit-activity, .open-pull-requests) { grid-column: 1; }
+  .git-inspection > .git-tree { grid-area: 4 / 1; }
+  .git-inspection > .git-history { grid-area: 2 / 2 / span 3; }
 }
 
 .git-inspection .panel-heading { flex-wrap: wrap; gap: .65rem; }

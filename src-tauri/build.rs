@@ -12,6 +12,7 @@ fn main() {
             "list_snapshots",
             "compare_snapshots",
             "get_git_history",
+            "get_git_commit_activity",
             "get_git_changes",
             "list_open_pull_requests",
             "open_pull_request",

@@ -23,16 +23,30 @@ const changes: GitChanges = {
 function show(trusted = true) {
   const getHistory = vi.fn().mockResolvedValue(first);
   const getChanges = vi.fn().mockResolvedValue(changes);
+  const getActivity = vi.fn().mockResolvedValue({ days: [{ date: "2026-12-28", commits: 3, complete: true }] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
-    <GitHistory project={{ id: "project", root_path: "D:/repo", trusted }} getHistory={getHistory} getChanges={getChanges}>
+    <GitHistory project={{ id: "project", root_path: "D:/repo", trusted }} getHistory={getHistory} getChanges={getChanges}
+      getActivity={getActivity}>
       {(ids) => <div>{ids.has(id) ? "PR commit is loaded" : "PR commit is not loaded"}</div>}
     </GitHistory>
   </QueryClientProvider>);
-  return { getHistory, getChanges };
+  return { getHistory, getChanges, getActivity };
 }
 
 describe("GitHistory", () => {
+  it("counts commits again when Git is reloaded", async () => {
+    const { getActivity } = show();
+    expect(await screen.findByText("3 commits in 26 weeks, all authors")).toBeTruthy();
+    getActivity.mockResolvedValue({ days: [{ date: "2026-12-28", commits: 4, complete: true }] });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Reload Git" }));
+    expect(await screen.findByText("4 commits in 26 weeks, all authors")).toBeTruthy();
+  });
+
+  it("does not count commits before the selected folder is trusted", () => {
+    expect(show(false).getActivity).not.toHaveBeenCalled();
+  });
+
   it("shows uncommitted paths separately and exposes parents with the keyboard", async () => {
     show();
     const user = userEvent.setup();
@@ -80,7 +94,8 @@ function showWith(history: GitHistoryPage, status: Partial<GitChanges["status"]>
   } satisfies GitChanges);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
-    <GitHistory project={{ id: "project", root_path: "D:/repo", trusted: true }} getHistory={getHistory} getChanges={getChanges} />
+    <GitHistory project={{ id: "project", root_path: "D:/repo", trusted: true }} getHistory={getHistory} getChanges={getChanges}
+      getActivity={vi.fn().mockResolvedValue({ days: [] })} />
   </QueryClientProvider>);
 }
 
