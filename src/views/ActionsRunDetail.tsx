@@ -29,8 +29,8 @@ function ActionsDiagram({ detail }: { detail: RunDetail }) {
       image.querySelectorAll("[style]").forEach((element) => element.removeAttribute("style"));
       image.removeAttribute("style");
       // Mermaid sizes the drawing with the inline style removed above; without it the drawing fills the panel.
-      const naturalWidth = image.getAttribute("viewBox")?.split(/[\s,]+/)[2];
-      if (naturalWidth) image.setAttribute("width", naturalWidth);
+      const naturalWidth = Number(image.getAttribute("viewBox")?.trim().split(/[\s,]+/)[2]);
+      if (Number.isFinite(naturalWidth) && naturalWidth > 0) image.setAttribute("width", String(naturalWidth));
       result.current.replaceChildren(document.importNode(image, true));
       setFailed(false);
     }).catch(() => {

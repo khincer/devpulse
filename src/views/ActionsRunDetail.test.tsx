@@ -57,10 +57,15 @@ it("shows actual names as text even when Mermaid rendering fails", async () => {
   expect(container.querySelector("img, a")).toBeNull();
 });
 
-it("draws the diagram at its own size instead of stretching it to the panel", async () => {
+it.each([
+  ["0 0 412.5 180", "412.5"],
+  [" 0,0 412.5 180 ", "412.5"],
+  ["0 0 0 180", "100%"],
+  ["0 0 wide 180", "100%"],
+])("draws the diagram at its own size when viewBox is %j", async (viewBox, width) => {
   const { default: mermaid } = await import("mermaid");
   vi.mocked(mermaid.render).mockResolvedValueOnce({
-    svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 412.5 180"></svg>',
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="${viewBox}"></svg>`,
     diagramType: "flowchart-v2",
   });
   vi.mocked(desktop.getActionsRunDetail).mockResolvedValue(detail);
@@ -69,5 +74,5 @@ it("draws the diagram at its own size instead of stretching it to the panel", as
     <ActionsRunDetail selection={{ projectId: "p", runId: run.run_id, attempt: run.attempt }}
       trusted onDismiss={vi.fn()} />
   </QueryClientProvider>);
-  await waitFor(() => expect(container.querySelector(".actions-diagram svg")?.getAttribute("width")).toBe("412.5"));
+  await waitFor(() => expect(container.querySelector(".actions-diagram svg")?.getAttribute("width")).toBe(width));
 });

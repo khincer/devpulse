@@ -167,8 +167,9 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
   .status-panel-counts > :is(.notice, .save-status) { margin: 0; flex-basis: auto; }
 }
 
-.summary-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(120px, 25% - 1px), 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--line); }
-.summary-tiles > div { display: flex; flex-direction: column-reverse; padding: 12px 1.1rem; background: var(--surface); }
+/* Two columns, or four from 480px. Tiles draw their own dividers, so an incomplete row stays blank. */
+.summary-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(25% - 1px, min(50% - 1px, (480px - 100%) * 999)), 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--panel-radius); background: var(--surface); }
+.summary-tiles > div { display: flex; flex-direction: column-reverse; padding: 12px 1.1rem; box-shadow: 0 0 0 1px var(--line); }
 .summary-tiles dd { font-size: 1.7rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
 .summary-tiles dt { color: var(--muted); font-size: .82rem; }
 .summary-tiles [data-zero] dd { color: var(--muted); font-weight: 400; }
