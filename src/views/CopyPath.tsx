@@ -16,7 +16,7 @@ export function CopyPath({ path }: { path: string }) {
 
   return (
     <div className="copy-path">
-      <span className="path">{path}</span>
+      <span className="path" title={path}>{path}</span>
       <button type="button" className="text-button" onClick={() => void copy()}>Copy path</button>
       <span className="copy-result" role="status">
         {result?.path !== path ? "" : result.copied ? "Copied" : "Couldn't copy. Select the path instead."}

@@ -9,6 +9,8 @@ function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
+const dueDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
 function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
   const now = new Date();
   const today = localDate(now);
@@ -26,7 +28,18 @@ function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
       </p>
       {upcoming.length ? (
         <ul className="plan-upcoming">
-          {upcoming.map((task) => <li key={task.id}>{task.input.title} · {task.input.due_date}</li>)}
+          {upcoming.map(({ id, input }) => {
+            const late = input.due_date! < today;
+            return (
+              <li key={id}>
+                {input.title}
+                <span className={late ? "warning-text" : undefined}>
+                  {late ? "Overdue, " : "Due "}
+                  <time dateTime={input.due_date!}>{dueDay.format(new Date(`${input.due_date}T00:00`))}</time>
+                </span>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
       {reminder ? (

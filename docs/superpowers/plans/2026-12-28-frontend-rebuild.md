@@ -59,10 +59,10 @@ Compose `src/views/ProjectOverview.tsx` across the full canvas width, anchored t
 
 Below about 820 px of canvas width, stack into one column: status panel, rail, history, notes. Keep the rail directly after the status panel in the markup so reading and focus order match both layouts.
 
-- [ ] At 600 px, let long project names wrap and shorten the path to one line, with the full path still available. Neither may push the primary action out of view.
-- [ ] Remove the counts from the heading. In `SnapshotPanel.tsx`, show the four-count summary only for a historical snapshot; the status panel already covers the latest. Keep branch, commit, and upstream drift in the details for both.
-- [ ] Selecting an older capture changes only the inspected details. The status panel stays on the latest snapshot and always shows its capture time, because counts are a recorded state rather than a live one.
-- [ ] Handle each status state explicitly:
+- [x] At 600 px, let long project names wrap and shorten the path to one line, with the full path still available. Neither may push the primary action out of view.
+- [x] Remove the counts from the heading. In `SnapshotPanel.tsx`, show the four-count summary only for a historical snapshot; the status panel already covers the latest. Keep branch, commit, and upstream drift in the details for both.
+- [x] Selecting an older capture changes only the inspected details. The status panel stays on the latest snapshot and always shows its capture time, because counts are a recorded state rather than a live one.
+- [x] Handle each status state explicitly:
 
 | State | Status panel |
 | --- | --- |
@@ -72,10 +72,10 @@ Below about 820 px of canvas width, stack into one column: status panel, rail, h
 | Capture pending or failed | Keep the previous counts and capture time; show progress or the error beside the action. |
 | Untrusted, with or without snapshots | Explanation and **Trust folder**; no counts. Label any history below as saved captures. |
 
-- [ ] Hide counts for untrusted folders because relocation keeps snapshots from the previous folder. **Known limit:** snapshots don't record their folder, so the old counts can reappear after the new folder is trusted, until its first capture. Fixing that needs a backend change and is out of scope; the visible capture time is the mitigation.
-- [ ] Keep the accessible list named `Latest Git status`, including the branch and capture time, so `src/SnapshotEvents.test.tsx` keeps its contract. Update the `Overview hierarchy` tests in `src/App.test.tsx` for one intended behavior change: a measured zero for staged files is now shown instead of omitted. Adjust count text queries if card markup splits values from labels. Add coverage for hidden counts after relocation.
-- [ ] Compare all status states at both sizes, plus an overdue task and a running deployment. At 600 px, use a two-column count grid and stacked actions. Verify capture still disables during conflicting mutations and updates after a snapshot event.
-- [ ] **Checkpoint:** get approval on side-by-side screenshots before migrating other views. At the default size, the project, primary action, latest counts, and **Next up** must be visible without scrolling. At minimum size, the project and primary action must be.
+- [x] Hide counts for untrusted folders because relocation keeps snapshots from the previous folder. **Known limit:** snapshots don't record their folder, so the old counts can reappear after the new folder is trusted, until its first capture. Fixing that needs a backend change and is out of scope; the visible capture time is the mitigation.
+- [x] Keep the accessible list named `Latest Git status`, including the branch and capture time, so `src/SnapshotEvents.test.tsx` keeps its contract. Update the `Overview hierarchy` tests in `src/App.test.tsx` for one intended behavior change: a measured zero for staged files is now shown instead of omitted. Adjust count text queries if card markup splits values from labels. Add coverage for hidden counts after relocation.
+- [x] Compare all status states at both sizes, plus an overdue task and a running deployment. At 600 px, use a two-column count grid and stacked actions. Verify capture still disables during conflicting mutations and updates after a snapshot event.
+- [x] **Checkpoint:** get approval on side-by-side screenshots before migrating other views. At the default size, the project, primary action, latest counts, and **Next up** must be visible without scrolling. At minimum size, the project and primary action must be.
 
 ### 3. Extend the approved patterns to the remaining workflows
 

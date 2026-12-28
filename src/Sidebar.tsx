@@ -78,7 +78,7 @@ export function NavigationDrawer({ onDismiss, onWiden, children }: {
     const dialog = node.current;
     dialog?.showModal();
     const wide = window.matchMedia?.(WIDE_WINDOW);
-    const close = () => widened.current();
+    const close = (event: MediaQueryListEvent) => { if (event.matches) widened.current(); };
     wide?.addEventListener("change", close);
     return () => {
       wide?.removeEventListener("change", close);

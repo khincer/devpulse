@@ -117,7 +117,7 @@ export function App() {
   const selected = projectList.find((project) => project.id === selectedId) ?? projectList[0];
   const appView = appViews.find((item) => item.id === view);
 
-  // Runs before child effects, so a view can still scroll to the item it was opened for.
+  // Runs before useEffect in the new view, so that view can still scroll to the item it was opened for.
   useLayoutEffect(() => { if (workspace.current) workspace.current.scrollTop = 0; }, [view, selected?.id]);
   useEffect(() => {
     tabs.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });

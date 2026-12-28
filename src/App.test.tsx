@@ -177,6 +177,12 @@ describe("Workspace navigation", () => {
     act(() => { screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true })); });
     menuClosed();
     expect(document.activeElement).toBe(toggle);
+
+    await openMenu(user);
+    // The dialog itself is the target only when the click lands outside its contents.
+    await user.click(screen.getByRole("dialog"));
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
   });
 
   it("moves focus to the workspace when a project or an app-wide view is chosen", async () => {
@@ -196,17 +202,21 @@ describe("Workspace navigation", () => {
   });
 
   it("closes the menu when the window becomes wide enough for the sidebar", async () => {
-    let widen!: () => void;
+    let resized!: (event: { matches: boolean }) => void;
     vi.stubGlobal("matchMedia", (media: string) => ({
       media, matches: false,
-      addEventListener: (_type: string, listener: () => void) => { widen = listener; },
+      addEventListener: (_type: string, listener: typeof resized) => {
+        if (media === "(min-width: 900px)") resized = listener;
+      },
       removeEventListener: vi.fn(),
     }));
     launch();
     const user = userEvent.setup();
     await screen.findByRole("heading", { name: "example-repo" });
     await openMenu(user);
-    act(() => widen());
+    act(() => resized({ matches: false }));
+    expect(screen.getByRole("dialog", { name: "Navigation" })).toBeTruthy();
+    act(() => resized({ matches: true }));
     menuClosed();
     expect(document.activeElement?.id).toBe("workspace");
   });
@@ -513,12 +523,17 @@ describe("project workbench", () => {
     launch();
 
     expect(await screen.findByRole("button", { name: /Deploying.*Staging/i })).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Latest Git status" })).toBeTruthy();
     const user = userEvent.setup();
     await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
     await backToOverview(user);
     expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    expect(screen.getByText(/Earlier counts are hidden/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Saved captures" })).toBeTruthy();
+    expect(screen.getByText("Most recent saved capture")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Deploying.*Staging/i })).toBeNull();
     expect(screen.getByText("origin/main")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Capture snapshot" })).toBeNull();
@@ -605,7 +620,7 @@ describe("project workbench", () => {
     const user = userEvent.setup();
     const select = await screen.findByRole("combobox", { name: "Snapshot history" });
     await user.selectOptions(select, older.id);
-    const report = screen.getByRole("region", { name: "Git snapshot" });
+    const report = screen.getByRole("region", { name: "Snapshot history" });
     expect(within(report).getByText("dev")).toBeTruthy();
     const listener = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
     listener(project.id);
@@ -618,7 +633,7 @@ describe("project workbench", () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
     launch();
     const user = userEvent.setup();
-    const report = await screen.findByRole("region", { name: "Git snapshot" });
+    const report = await screen.findByRole("region", { name: "Snapshot history" });
     const track = await within(report).findByRole("group", { name: "Snapshot history, oldest to newest" });
     expect(within(report).queryByText("Historical snapshot")).toBeNull();
     const bars = within(track).getAllByRole("button");
@@ -696,30 +711,79 @@ describe("Overview hierarchy", () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
   });
 
-  it("keeps the header on the latest snapshot while an older one is viewed", async () => {
+  const countsIn = (list: HTMLElement) =>
+    within(list).getAllByRole("listitem").slice(1).map((item) => item.textContent);
+  const panel = () => within(screen.getByRole("region", { name: "Git status" }));
+
+  it("keeps the status on the latest snapshot while an older one is viewed", async () => {
     launch();
     const header = await status();
     expect(header.textContent).toContain("main");
-    for (const text of ["1 staged", "2 unstaged", "3 untracked", "0 conflicts"]) {
-      expect(within(header).getByText(text)).toBeTruthy();
-    }
+    expect(countsIn(header)).toEqual(["1 Staged", "2 Unstaged", "3 Untracked", "0 Conflicts"]);
     expect(header.querySelector("time")?.dateTime).toBe(latest.captured_at);
 
+    // The status panel already covers the latest counts, so only an older snapshot repeats them.
+    expect(within(screen.getByRole("group", { name: "Latest snapshot details" })).queryByText("Staged")).toBeNull();
     const track = screen.getByRole("group", { name: "Snapshot history, oldest to newest" });
     await userEvent.setup().click(within(track).getAllByRole("button")[0]);
     const details = screen.getByRole("group", { name: "Historical snapshot details" });
     expect(within(details).getByText("dev")).toBeTruthy();
     expect(within(details).getByText(/not your current working tree/)).toBeTruthy();
+    expect(within(details).getByText("Staged")).toBeTruthy();
     expect(header.textContent).toContain("main");
     expect(header.textContent).not.toContain("dev");
   });
 
-  it("omits staged files when there are none and flags conflicts", async () => {
+  it("shows measured zeros and flags conflicts", async () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([{ ...latest, git: { ...git, staged: 0, conflicted: 2 } }]);
     launch();
     const header = await status();
-    expect(header.textContent).not.toMatch(/\d staged/);
-    expect(within(header).getByText("2 conflicts").className).toBe("warning-text");
+    expect(countsIn(header)).toEqual(["0 Staged", "2 Unstaged", "3 Untracked", "2 Conflicts"]);
+    expect(within(header).getByText("Conflicts").closest(".warning-text")).toBeTruthy();
+  });
+
+  it("explains a missing status instead of showing counts", async () => {
+    let load!: (snapshots: []) => void;
+    vi.mocked(desktop.listSnapshots).mockImplementationOnce(() => new Promise((resolve) => { load = resolve; }));
+    launch();
+    expect(await screen.findByText("Loading Git status…")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    await act(async () => load([]));
+    expect(await panel().findByText("No Git status recorded")).toBeTruthy();
+    expect(panel().getByRole("button", { name: "Capture snapshot" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+  });
+
+  it("shows no counts when the history cannot be loaded", async () => {
+    vi.mocked(desktop.listSnapshots).mockRejectedValue(new Error("Storage is locked."));
+    launch();
+    expect(await screen.findByText("Git status couldn't be loaded")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry history" })).toBeTruthy();
+  });
+
+  it("keeps the last counts and capture time while a capture runs and after it fails", async () => {
+    let fail!: (error: Error) => void;
+    vi.mocked(desktop.captureSnapshot).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    launch();
+    const header = await status();
+    await userEvent.setup().click(panel().getByRole("button", { name: "Capture snapshot" }));
+    expect((panel().getByRole("button", { name: "Capturing…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(countsIn(header)).toHaveLength(4);
+
+    await act(async () => fail(new Error("Git did not respond.")));
+    expect((await panel().findByRole("alert")).textContent).toContain("Git did not respond.");
+    expect(countsIn(await status())).toEqual(["1 Staged", "2 Unstaged", "3 Untracked", "0 Conflicts"]);
+    expect(header.querySelector("time")?.dateTime).toBe(latest.captured_at);
+  });
+
+  it("asks for trust without mentioning earlier counts when there are none", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([project]);
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
+    launch();
+    expect(await screen.findByText("This folder isn't trusted yet")).toBeTruthy();
+    expect(panel().getByRole("button", { name: "Trust folder" })).toBeTruthy();
+    expect(screen.queryByText(/Earlier counts are hidden/)).toBeNull();
   });
 
   it("fades the details for a clicked bar, not for the picker or a refresh", async () => {

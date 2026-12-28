@@ -37,6 +37,13 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - Content uses the full canvas width and starts at the left. Do not center it or cap it in a narrow column.
 - Below 900 px, a bar with a **Menu** button and the current project or app-wide view replaces the sidebar. The menu is a modal dialog. Dismissing it returns focus to **Menu**; choosing a destination moves focus to `#workspace`.
 
+## Overview
+
+- The status panel always describes the latest snapshot and shows when it was captured. Choosing an older snapshot changes only the history details.
+- Show a count only when it was measured, including zero. When there is none, show one message that says why and what to do.
+- Untrusted folders show no counts, because saved snapshots may describe a previous folder.
+- The status panel comes first, then the plan and delivery activity, so overdue work stays beside it, or directly below it in one column. The layout follows the width of the Overview itself, not the window.
+
 ## Motion
 
 Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition. The history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.
