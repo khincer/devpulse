@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
-import { displayPath, ErrorNotice, Icon, SignalTrack } from "./ui";
+import { appViews, NavigationDrawer, Sidebar, type AppView } from "./Sidebar";
+import { ErrorNotice, Icon, SignalTrack } from "./ui";
 import { ApprovalInbox } from "./views/ApprovalInbox";
 import { CodingSessions } from "./views/CodingSessions";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
@@ -23,18 +25,18 @@ import { SettingsView } from "./views/SettingsView";
 import type { ActionsRunSelection } from "./views/actionsDiagram";
 
 const views = [
-  { id: "overview", title: "Overview", icon: "snapshot" },
-  { id: "plan", title: "Plan", icon: "clock" },
-  { id: "sessions", title: "Sessions", icon: "clock" },
-  { id: "git", title: "Git", icon: "branch" },
-  { id: "deployments", title: "Deployments", icon: "deployment" },
-  { id: "monitoring", title: "Monitoring", icon: "pulse" },
-  { id: "terraform", title: "Terraform", icon: "toolchain" },
-  { id: "environment", title: "Environment", icon: "environment" },
+  { id: "overview", title: "Overview" },
+  { id: "plan", title: "Plan" },
+  { id: "sessions", title: "Sessions" },
+  { id: "git", title: "Git" },
+  { id: "deployments", title: "Deployments" },
+  { id: "monitoring", title: "Monitoring" },
+  { id: "terraform", title: "Terraform" },
+  { id: "environment", title: "Environment" },
 ] as const;
-// Settings is app-wide, so it is reached from the sidebar rather than the project tabs.
+// App-wide views are reached from the sidebar rather than the project tabs.
 // Project settings belongs to Overview, so it keeps the tabs but has none of its own.
-type View = typeof views[number]["id"] | "project-settings" | "settings" | "reminders" | "approvals";
+type View = typeof views[number]["id"] | "project-settings" | AppView;
 
 export function App() {
   const client = useQueryClient();
@@ -44,6 +46,10 @@ export function App() {
   const [selectedTaskId, setSelectedTaskId] = useState<string>();
   const [addingTask, setAddingTask] = useState(false);
   const [runSelection, setRunSelection] = useState<ActionsRunSelection>();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef<HTMLButtonElement>(null);
+  const workspace = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLElement>(null);
   const projects = useQuery({ queryKey: projectsKey, queryFn: desktop.listProjects });
   const registration = useMutation({
     mutationFn: desktop.registerProject,
@@ -109,6 +115,13 @@ export function App() {
   });
   const projectList = projects.data ?? [];
   const selected = projectList.find((project) => project.id === selectedId) ?? projectList[0];
+  const appView = appViews.find((item) => item.id === view);
+
+  // Runs before child effects, so a view can still scroll to the item it was opened for.
+  useLayoutEffect(() => { if (workspace.current) workspace.current.scrollTop = 0; }, [view, selected?.id]);
+  useEffect(() => {
+    tabs.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [view]);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
@@ -156,6 +169,23 @@ export function App() {
     return () => { stopped = true; dispose?.(); };
   }, [client]);
 
+  function closeMenu(focus: HTMLElement | null) {
+    // The page behind a modal dialog cannot take focus until the dialog has closed.
+    flushSync(() => setMenuOpen(false));
+    focus?.focus();
+  }
+  function selectProject(project: Project) {
+    if (selected?.id !== project.id) setRunSelection(undefined);
+    setSelectedId(project.id);
+    setSelectedTaskId(undefined);
+    setSelectedSessionId(undefined);
+    setAddingTask(false);
+    if (view === "project-settings" || appView) setView("overview");
+  }
+  function selectAppView(next: AppView) {
+    setRunSelection(undefined);
+    setView(next);
+  }
   function openSession(projectId: string, sessionId: string) {
     setSelectedId(projectId);
     setSelectedSessionId(sessionId);
@@ -173,70 +203,35 @@ export function App() {
     setView("plan");
   }
 
+  const navigation = {
+    projects: projectList, isLoading: projects.isPending, selectedId: selected?.id, view, isAdding: registration.isPending,
+  };
   return (
     <>
       <a className="skip-link" href="#workspace">Skip to workspace</a>
-      <header className="app-bar">
-        <div className="brand">
-          <span className="brand-mark"><Icon name="pulse" size={22} /></span>
-          <span>Devpulse</span>
-        </div>
-        <span className="app-caption">Local developer workspace</span>
-        <span className="mode-label">Local storage</span>
-      </header>
       <div className="shell">
+        <div className="compact-bar">
+          <button type="button" className="button secondary" ref={menuToggle}
+            aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+            <Icon name="menu" />Menu
+          </button>
+          <strong>{appView?.title ?? selected?.name ?? "No project"}</strong>
+        </div>
         <aside className="rail" aria-label="Workspace sidebar">
-          <nav className="project-nav" aria-label="Local projects">
-            <div className="rail-title">
-              <p className="eyebrow">Projects ({projectList.length})</p>
-              <button className="add-icon" type="button" title="Add project" aria-label="Add project"
-                disabled={registration.isPending} onClick={() => registration.mutate()}>
-                <Icon name="add" size={19} />
-              </button>
-            </div>
-            {projectList.length ? (
-              <ul>{projectList.map((project) => (
-                <li key={project.id}>
-                  <button type="button" className="rail-action project-link"
-                    aria-current={project.id === selected?.id ? "true" : undefined}
-                    onClick={() => {
-                      if (selected?.id !== project.id) setRunSelection(undefined);
-                      setSelectedId(project.id);
-                      setSelectedTaskId(undefined);
-                      setSelectedSessionId(undefined);
-                      setAddingTask(false);
-                      if (view === "project-settings" || view === "settings" || view === "reminders" || view === "approvals") setView("overview");
-                    }}
-                    title={displayPath(project.root_path)}>
-                    <Icon name="folder" size={17} />
-                    <span>{project.name}</span>
-                    {!project.trusted ? <Icon name="lock" size={14} /> : null}
-                  </button>
-                </li>
-              ))}</ul>
-            ) : <p className="rail-empty">{projects.isPending ? "Loading projects…" : "No folders registered."}</p>}
-          </nav>
-          <div className="rail-footer">
-            <button type="button" className="rail-action"
-              aria-current={view === "approvals" ? "page" : undefined}
-              onClick={() => { setRunSelection(undefined); setView("approvals"); }}>
-              <Icon name="lock" size={18} />Approvals
-            </button>
-            <button type="button" className="rail-action"
-              aria-current={view === "reminders" ? "page" : undefined}
-              onClick={() => { setRunSelection(undefined); setView("reminders"); }}>
-              <Icon name="clock" size={18} />Reminders
-            </button>
-            <button type="button" className="rail-action"
-              aria-current={view === "settings" ? "page" : undefined}
-              onClick={() => { setRunSelection(undefined); setView("settings"); }}>
-              <Icon name="settings" size={18} />Settings
-            </button>
-          </div>
+          <Sidebar {...navigation} onAddProject={() => registration.mutate()}
+            onSelectProject={selectProject} onSelectView={selectAppView} />
         </aside>
-        <main id="workspace" className="workspace" tabIndex={-1}>
-          {view !== "settings" && view !== "reminders" && view !== "approvals" ? (
-            <nav className="view-tabs" aria-label="Workspace sections">
+        {menuOpen ? (
+          <NavigationDrawer onDismiss={() => closeMenu(menuToggle.current)} onWiden={() => closeMenu(workspace.current)}>
+            <Sidebar {...navigation}
+              onAddProject={() => { closeMenu(menuToggle.current); registration.mutate(); }}
+              onSelectProject={(project) => { closeMenu(workspace.current); selectProject(project); }}
+              onSelectView={(next) => { closeMenu(workspace.current); selectAppView(next); }} />
+          </NavigationDrawer>
+        ) : null}
+        <main id="workspace" className="workspace" tabIndex={-1} ref={workspace}>
+          {!appView ? (
+            <nav className="view-tabs" aria-label="Workspace sections" ref={tabs}>
               {views.map((item) => (
                 <button type="button" className="view-tab"
                   aria-current={view === item.id ? "page"
@@ -248,7 +243,7 @@ export function App() {
                     setAddingTask(false);
                     setView(item.id);
                   }}>
-                  <Icon name={item.icon} size={17} />{item.title}
+                  {item.title}
                 </button>
               ))}
             </nav>

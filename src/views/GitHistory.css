@@ -38,8 +38,8 @@
   white-space: nowrap;
 }
 
-.git-pill[data-tone="ok"] { color: #92d7a3; border-color: #35563f; }
-.git-pill[data-tone="warn"] { color: var(--warning); border-color: #5c4a2a; }
+.git-pill[data-tone="ok"] { color: var(--ok); border-color: var(--ok-line); }
+.git-pill[data-tone="warn"] { color: var(--warning); border-color: var(--warning-line); }
 .git-pill-branch { color: var(--text); border-color: var(--control-line); font: 600 .85rem var(--mono); }
 .git-status-totals { font-variant-numeric: tabular-nums; }
 
@@ -84,9 +84,9 @@
   color: var(--muted);
   font: 600 .72rem var(--mono);
 }
-.git-file-badge[data-status="M"], .git-file-badge[data-status="R"], .git-file-badge[data-status="T"] { background: #3a3220; color: #ebbc7d; }
-.git-file-badge[data-status="A"], .git-file-badge[data-status="?"], .git-file-badge[data-status="C"] { background: #1f3326; color: #92d7a3; }
-.git-file-badge[data-status="D"], .git-file-badge[data-status="!"], .git-file-badge[data-status="U"] { background: #3a2323; color: #f5a0a0; }
+.git-file-badge[data-status="M"], .git-file-badge[data-status="R"], .git-file-badge[data-status="T"] { background: var(--modified-tint); color: var(--modified); }
+.git-file-badge[data-status="A"], .git-file-badge[data-status="?"], .git-file-badge[data-status="C"] { background: var(--ok-tint); color: var(--ok); }
+.git-file-badge[data-status="D"], .git-file-badge[data-status="!"], .git-file-badge[data-status="U"] { background: var(--removed-tint); color: var(--bad); }
 
 .git-file-path,
 .git-commit-detail code,
@@ -157,8 +157,8 @@
 .git-lanes { align-self: stretch; block-size: auto; flex: 0 0 auto; min-block-size: 2.625rem; }
 .git-lane-line { fill: none; stroke: var(--git-lane, var(--accent)); stroke-width: 1.5; }
 .git-lane-node { fill: var(--surface-low); stroke: var(--git-lane, var(--accent)); stroke-width: 2; }
-.git-lanes [data-lane="1"] { --git-lane: #92d7a3; }
-.git-lanes [data-lane="2"] { --git-lane: #ebbc7d; }
+.git-lanes [data-lane="1"] { --git-lane: var(--ok); }
+.git-lanes [data-lane="2"] { --git-lane: var(--modified); }
 .git-lanes [data-lane="3"] { --git-lane: #d4a6ef; }
 
 /* Details open directly under the selected commit. */

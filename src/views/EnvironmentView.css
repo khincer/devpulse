@@ -5,9 +5,9 @@
   align-items: center;
   gap: .4rem;
   padding: .2rem .65rem;
-  border: 1px solid #35563f;
+  border: 1px solid var(--ok-line);
   border-radius: 999px;
-  color: #92d7a3;
+  color: var(--ok);
   font-size: .8rem;
 }
 
@@ -60,7 +60,7 @@
   font-size: .76rem;
   white-space: nowrap;
 }
-.env-pill[data-tone="warn"] { color: var(--warning); border-color: #5c4a2a; }
+.env-pill[data-tone="warn"] { color: var(--warning); border-color: var(--warning-line); }
 
 .env-keys {
   list-style: none;
@@ -80,7 +80,7 @@
 }
 .env-key code { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .env-key > span { color: var(--muted); font-size: .78rem; }
-.env-key[data-state="set"] svg { color: #92d7a3; flex: none; }
+.env-key[data-state="set"] svg { color: var(--ok); flex: none; }
 .env-key[data-state="empty"] > span { color: var(--warning); }
 
 .env-ring { flex: none; inline-size: .85rem; block-size: .85rem; border: 1.65px dashed var(--warning); border-radius: 50%; }
@@ -110,4 +110,4 @@
 .env-attention span:last-child:not(.env-ring) { color: var(--muted); font-size: .78rem; }
 
 .env-privacy { display: flex; align-items: flex-start; gap: .6rem; margin: 0; padding: .2rem .3rem; color: var(--muted); font-size: .82rem; }
-.env-privacy svg { flex: none; margin-block-start: .15rem; color: #92d7a3; }
+.env-privacy svg { flex: none; margin-block-start: .15rem; color: var(--ok); }

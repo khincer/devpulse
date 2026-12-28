@@ -152,6 +152,92 @@ describe("Settings", () => {
   });
 });
 
+describe("Workspace navigation", () => {
+  const second = { id: "second", name: "second-repo", root_path: "C:\\projects\\second-repo", trusted: false };
+  const openMenu = async (user: User) => {
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    return within(screen.getByRole("dialog", { name: "Navigation" }));
+  };
+  const menuClosed = () => expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+
+  beforeEach(() => { vi.mocked(desktop.listProjects).mockResolvedValue([project, second]); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("returns focus to the toggle when the menu is closed or cancelled", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    const toggle = screen.getByRole("button", { name: "Menu" });
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "Close navigation" }));
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
+
+    await openMenu(user);
+    act(() => { screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true })); });
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("moves focus to the workspace when a project or an app-wide view is chosen", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "second-repo" }));
+    menuClosed();
+    expect(await screen.findByRole("heading", { name: "second-repo" })).toBeTruthy();
+    expect(document.activeElement?.id).toBe("workspace");
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "Settings" }));
+    menuClosed();
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
+    expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("closes the menu when the window becomes wide enough for the sidebar", async () => {
+    let widen!: () => void;
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media, matches: false,
+      addEventListener: (_type: string, listener: () => void) => { widen = listener; },
+      removeEventListener: vi.fn(),
+    }));
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    await openMenu(user);
+    act(() => widen());
+    menuClosed();
+    expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("names the current project or app-wide view beside the toggle", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    const bar = screen.getByRole("button", { name: "Menu" }).parentElement!;
+    expect(within(bar).getByText("example-repo")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(within(bar).getByText("Settings")).toBeTruthy();
+  });
+
+  it("brings the current tab into view when it changes", async () => {
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      launch();
+      const user = userEvent.setup();
+      await screen.findByRole("heading", { name: "example-repo" });
+      reveal.mockClear();
+      const tab = within(screen.getByRole("navigation", { name: "Workspace sections" })).getByRole("button", { name: "Environment" });
+      await user.click(tab);
+      expect(reveal.mock.contexts).toContain(tab);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+});
+
 describe("Agent sharing in project settings", () => {
   const trusted = { ...project, trusted: true };
   const sharing = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Share status with agents" });
