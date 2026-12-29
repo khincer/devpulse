@@ -6,9 +6,15 @@
 .task-panel > .plan-message { padding-inline: 1.1rem; }
 .task-panel > .plan-message:not(:empty) { padding-block-end: 12px; }
 
-.plan-filters { padding: 14px 1.1rem; }
+.plan-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 1.1rem; }
+.plan-tools > :is(input, select) { min-inline-size: 0; min-block-size: 34px; padding: .3rem .6rem; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); color: var(--text); font: inherit; font-size: 13px; }
+.plan-tools > input { flex: 0 1 15rem; }
+.plan-tools > input::placeholder { color: var(--muted); opacity: 1; }
+.plan-tools > select { flex: 0 1 auto; max-inline-size: 13rem; }
+.plan-tools > .choice-group { margin-inline-start: auto; }
+.plan-filters { padding: 0 1.1rem 12px; }
 .plan-filters span { margin-inline-start: .2rem; font-variant-numeric: tabular-nums; }
-.plan-empty { display: grid; justify-items: start; gap: .75rem; padding: 14px 1.1rem 1.1rem; border-block-start: 1px solid var(--line); }
+.plan-empty { padding: 14px 1.1rem 1.1rem; color: var(--muted); border-block-start: 1px solid var(--line); }
 
 .task-rows { --row-menu: 2.25rem; list-style: none; padding: 0; container-type: inline-size; }
 .task-rows > li {
@@ -40,24 +46,36 @@
 .task-milestone, .task-due { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .task-due { white-space: nowrap; }
 
+/* The chip carries the status. The button around it stays quiet, so rows have one box per status, not two. */
 .task-status {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
   gap: .4rem;
-  inline-size: 7.5rem;
   min-block-size: 2rem;
-  padding: .2rem .6rem;
-  border: 1px solid var(--control-line);
+  margin-inline-start: -.3rem;
+  padding: .2rem .4rem .2rem .3rem;
+  border: 0;
   border-radius: 8px;
-  background: var(--surface-low);
-  color: var(--text);
-  font-size: 13px;
+  background: none;
+  color: var(--muted);
 }
-.task-status:hover:not(:disabled), .task-status[aria-expanded="true"] { background: var(--surface-high); }
-.task-status-in_progress { font-weight: 600; }
-.task-status-blocked { color: var(--warning); }
-.task-status-done { color: var(--muted); }
+.task-status:is(:hover, [aria-expanded="true"]):not(:disabled) { color: var(--text); background: var(--surface-high); }
+.status-chip {
+  display: inline-block;
+  flex: none;
+  padding: .1rem .5rem;
+  border: 1px solid var(--slate-line);
+  border-radius: 6px;
+  background: var(--slate-tint);
+  color: var(--slate);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.status-chip[data-status="in_progress"] { border-color: var(--accent-line); background: var(--accent-tint); color: var(--accent); }
+.status-chip[data-status="blocked"] { border-color: var(--warning-line); background: var(--modified-tint); color: var(--modified); }
+.status-chip[data-status="done"] { border-color: var(--ok-line); background: var(--ok-tint); color: var(--ok); }
 .icon-button {
   display: grid;
   place-items: center;
@@ -80,6 +98,54 @@
   .task-due { grid-area: 2 / 1 / auto / -1; }
   .task-milestone { grid-area: 3 / 1 / auto / -1; }
 }
+
+/* The board scrolls sideways here and each lane scrolls its own cards, so the page never moves sideways
+   and the horizontal scrollbar stays in the window however long a lane is. */
+.task-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(13rem, 1fr));
+  gap: 10px;
+  padding: 0 1.1rem 1.1rem;
+  overflow-x: auto;
+  scroll-padding-inline: 1.1rem;
+}
+.task-board:focus-visible { outline-offset: -2px; }
+.task-lane {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 10rem;
+  max-block-size: max(16rem, 100dvh - 22.5rem);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-low);
+}
+.task-lane[data-target] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.task-lane > h2 { display: flex; justify-content: space-between; gap: 8px; padding: 9px 12px; font-size: 14px; }
+.task-lane > h2 > span { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.task-lane > ul { flex: 1; min-block-size: 0; padding: 0 8px 8px; list-style: none; overflow-y: auto; overscroll-behavior-y: contain; scroll-padding-block: 8px; }
+.task-lane-empty { padding: 2px 12px 12px; color: var(--muted); font-size: 13px; }
+.task-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 7px 4px 8px 10px;
+  border: 1px solid var(--selected-line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.task-card + .task-card { margin-block-start: 6px; }
+.task-card:hover { background: var(--surface-high); }
+.task-card[data-selected] { border-color: var(--control-line); background: var(--surface-high); }
+.task-card[data-dragged] { opacity: .55; }
+.task-card-title { min-block-size: 28px; padding: 4px 0; border: 0; background: none; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: start; overflow-wrap: anywhere; }
+/* The whole card opens the task. The move button sits above this. */
+.task-card-title::after { content: ""; position: absolute; inset: 0; border-radius: 7px; }
+.task-card-title:focus-visible { outline: none; }
+.task-card-title:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.task-card > .action-menu { z-index: 1; }
+.task-card .icon-button { inline-size: 28px; block-size: 28px; }
+.task-card-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 10px; padding-inline-end: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .task-panel {
   inset: 0 0 0 auto;
@@ -124,15 +190,38 @@
 
 .milestone-form { padding: 14px 1.1rem 1.1rem; }
 .milestone-form fieldset { max-inline-size: 440px; }
-.milestone-rows { margin: 0; padding: 0; list-style: none; }
-.milestone-rows > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 1.1rem; }
+.milestone-rows { margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+.milestone-rows > li { padding: 9px 1.1rem; }
 .milestone-rows > li + li, .milestone-form + .milestone-rows, .milestone-form + .section-note { border-block-start: 1px solid var(--line); }
-.milestone-summary { flex: 1; min-inline-size: min(100%, 16rem); }
-.milestone-summary h2 { font-size: 1rem; }
-.roadmap-tasks { inline-size: 100%; margin: 0; padding: 0; list-style: none; }
+.milestone-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(6rem, 24cqi) auto; align-items: center; column-gap: 14px; }
+/* Keeps names aligned whether or not a row has a toggle. */
+.milestone-summary h2 { grid-area: 1 / 1; padding-inline-start: 20px; font-size: 1rem; }
+.milestone-toggle { display: inline-flex; align-items: center; gap: 8px; min-block-size: 30px; margin-inline: -26px -6px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font-weight: inherit; letter-spacing: inherit; text-align: start; }
+.milestone-toggle:hover { background: var(--surface-high); }
+.milestone-toggle:focus-visible { outline-offset: -2px; }
+.milestone-toggle > svg { flex: none; color: var(--muted); }
+.milestone-toggle[aria-expanded="true"] > svg { rotate: 90deg; }
+.milestone-facts { grid-area: 2 / 1; padding-inline-start: 20px; color: var(--muted); font-size: 13px; }
+.milestone-count { grid-area: 1 / 2 / span 2; font-size: 13px; font-variant-numeric: tabular-nums; }
+.milestone-summary > progress { grid-area: 1 / 3 / span 2; }
+.milestone-summary > .action-menu { grid-area: 1 / 4 / span 2; }
+.milestone-summary > progress { appearance: none; inline-size: 100%; block-size: 8px; border: 1px solid var(--control-line); border-radius: 4px; background: var(--surface-low); overflow: hidden; }
+.milestone-summary > progress::-webkit-progress-bar { background: none; }
+.milestone-summary > progress::-webkit-progress-value { background: var(--ok); }
+@container (max-width: 30rem) {
+  .milestone-summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .milestone-count { grid-area: 3 / 1 / auto / -1; padding-inline-start: 20px; }
+  .milestone-summary > progress { grid-area: 4 / 1 / auto / -1; margin-block-start: 4px; }
+  .milestone-summary > .action-menu { grid-area: 1 / 2 / span 2; }
+}
+@media (forced-colors: active) {
+  .milestone-summary > progress { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
+  .milestone-summary > progress::-webkit-progress-value { background: Highlight; }
+}
+.roadmap-tasks { margin: 4px 0 0; padding: 0 0 0 20px; list-style: none; }
 .roadmap-tasks button {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: .75rem;
   inline-size: calc(100% + .7rem);
@@ -147,10 +236,9 @@
 }
 .roadmap-tasks button:hover { background: var(--surface-high); }
 .roadmap-tasks button:focus-visible { outline-offset: -2px; }
-.roadmap-tasks button > :last-child { flex: none; }
 
 @media (pointer: coarse) {
-  .task-status, .icon-button, .roadmap-tasks button { min-block-size: 2.94rem; }
-  .icon-button { inline-size: 2.94rem; block-size: 2.94rem; }
+  .task-status, .icon-button, .milestone-toggle, .plan-tools > :is(input, select), .roadmap-tasks button { min-block-size: 2.94rem; }
+  .icon-button, .task-card .icon-button { inline-size: 2.94rem; block-size: 2.94rem; }
   .task-rows { --row-menu: 2.94rem; }
 }

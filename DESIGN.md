@@ -20,10 +20,13 @@ Tokens are defined in `:root` in `src/styles.css`. Use a token for every status 
 | Control border | `--control-line` | `#85858e` |
 | Primary / supporting text | `--text` / `--muted` | `#f4f4f5` / `#b0b0b8` |
 | Actions, links, focus, viewed snapshot | `--accent`, `--accent-ink` | `#8fc4ff`, `#081321` |
+| Task status: to do | `--slate`, `--slate-line`, `--slate-tint` | `#bcc7d6`, `#465266`, `#262c35` |
+| Task status: in progress / blocked / done | `--accent` / `--modified` / `--ok`, each with its line and tint | `#8fc4ff` / `#ebbc7d` / `#92d7a3` |
 | Healthy / warning / error | `--ok` / `--warning` / `--bad` | `#92d7a3` / `#f5bca6` / `#f5a0a0` |
 
 - Adjacent surfaces differ only slightly, so outlines define panel edges. `--line` is never the only boundary of a control.
 - Selection is neutral gray and also uses weight, an outline, or an underline. Blue never means healthy.
+- The **In progress** task chip is the one blue status. The chip is tinted, outlined, and always spells out its status.
 - No state relies on color alone. No gradients, glow, or elevation shadows.
 
 ## Type and shape
@@ -56,7 +59,13 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 ## Planning
 
 - Each view has one primary action, in the page heading: **Add task** in Tasks and **Add milestone** in Roadmap. An open form adds its own save button.
-- Tasks, milestones, reminders, and approvals are rows divided by lines, with actions at the end of the row. When the canvas is narrow, dates and milestones move under the title and stay visible.
+- Tasks has two views of the same tasks. **Board** opens first and **List** is the compact alternative. The last one used is remembered for each project.
+- Search and the milestone filter apply to both views and to every count in them. The status filter belongs to List, because the Board's lanes already separate statuses. **Clear filters** appears only while a filter is active.
+- The Board has one lane per status, with its count. Cards show the title, then the milestone and due date when set, and no status chip. A card moves by dragging or from its move menu, and stays in its lane until the change is saved.
+- When four lanes don't fit, the Board scrolls sideways inside its own labeled, focusable group. Long lanes scroll their own cards, so the horizontal scrollbar stays in the window.
+- Roadmap shows one collapsed row per milestone: name, manual status, tasks done, and a progress bar. The target date appears only when set. Manual status is plain text, so it isn't mistaken for progress. A milestone without tasks says "No tasks yet" and has no bar.
+- The same status chip appears in List, in expanded Roadmap rows, and in task details.
+- Outside the Board, tasks, milestones, reminders, and approvals are rows divided by lines, with actions at the end of the row. When the canvas is narrow, dates and milestones move under the title and stay visible.
 - Task rows show short dates such as "Due Jan 4". "Overdue" is a word as well as a color, and a finished task is never overdue. The year appears in task details and on dates more than six months away.
 - A status change is confirmed beside the section buttons, so rows never move under the pointer.
 - Task details open in an inset side panel, at most 440 px wide, divided by lines. Forms use one column with each label above its control and no nested box.

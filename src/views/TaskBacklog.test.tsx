@@ -31,6 +31,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const rows = () => within(screen.getByRole("list", { name: "Tasks" })).getAllByRole("listitem");
 
 beforeEach(() => {
+  localStorage.setItem("devpulse:plan-view:p", "list");
   store.saves = [];
   store.failure = "";
   store.plan = {
@@ -54,6 +55,7 @@ async function mount() {
 it("keeps rows compact and moves descriptions, reminders and sessions into the panel", async () => {
   const user = await mount();
   const row = rows()[0];
+  expect(row.querySelector(".status-chip")!.textContent).toBe("To do");
   for (const text of ["Write docs", "To do", "Beta"]) expect(within(row).getByText(text)).toBeTruthy();
   expect(row.querySelector("time")!.dateTime).toBe("2026-12-30");
   expect(screen.queryByText("Cover the installer.")).toBeNull();
@@ -134,8 +136,8 @@ it("keeps the saved status and reports a failed change", async () => {
 it("offers to clear a filter that matches nothing", async () => {
   const user = await mount();
   await user.click(button("Blocked 0"));
-  expect(screen.getByText("No tasks match this filter")).toBeTruthy();
-  await user.click(button("Clear filter"));
+  expect(screen.getByText("No tasks match these filters")).toBeTruthy();
+  await user.click(button("Clear filters"));
   expect(rows()).toHaveLength(3);
   expect(button("All 3").getAttribute("aria-pressed")).toBe("true");
   expect(document.activeElement).toBe(button("All 3"));
@@ -144,7 +146,8 @@ it("offers to clear a filter that matches nothing", async () => {
 it("opens Roadmap tasks in place and returns focus to the link", async () => {
   const user = await mount();
   await user.click(button("Roadmap"));
-  expect(screen.getByText(/In progress · 0\/1 tasks done/)).toBeTruthy();
+  expect(screen.getByText("0/1 tasks done")).toBeTruthy();
+  await user.click(button("Beta"));
   await user.click(button("Write docs To do"));
   expect(within(screen.getByRole("dialog", { name: "Write docs" })).getByText("Cover the installer.")).toBeTruthy();
   await user.click(button("Close details"));

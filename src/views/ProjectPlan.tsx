@@ -4,9 +4,12 @@ import { desktop } from "../desktop";
 import type { TaskInput, TaskStatus, ProjectPlan as Plan, ProjectTask, MilestoneInput, ProjectMilestone } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
 import { ActionMenu, MoreIcon } from "./ActionMenu";
-import { CalendarDate, DueDate } from "./DueDate";
+import { DueDate } from "./DueDate";
+import { Roadmap } from "./Roadmap";
 import { StatusMenu } from "./StatusMenu";
+import { TaskBoard } from "./TaskBoard";
 import { TaskPanel } from "./TaskPanel";
+import { readPlanView, savePlanView, type PlanView } from "./planView";
 import { milestoneLabel, milestoneStates, statusLabel, taskStatuses } from "./taskStatus";
 import "./ProjectPlan.css";
 export const planKey = (id: string) => ["project-plan", id] as const;
@@ -22,6 +25,7 @@ type Panel = {
 };
 type FocusTarget = () => HTMLElement | null | undefined;
 const taskButton = (id: string): FocusTarget => () => document.getElementById(`task-open-${id}`);
+const moveButton = (id: string): FocusTarget => () => document.getElementById(`task-${id}`)?.querySelector<HTMLElement>(".action-menu > button");
 type ProjectPlanProps = {
   projectId: string;
   selectedTaskId?: string;
@@ -38,9 +42,14 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
   const [tab, setTab] = useState<"tasks" | "roadmap">("tasks"), [filter, setFilter] = useState<Filter>("all");
   const [panel, setPanel] = useState<Panel | null>(() => startWithNewTask ? { task: null, editing: true, version: 0 } : null);
   const [milestone, setMilestone] = useState<MilestoneInput | null>(null), [originalMilestone, setOriginalMilestone] = useState<ProjectMilestone | null>(null);
+  const [view, setView] = useState<PlanView>(() => readPlanView(projectId));
+  const [search, setSearch] = useState("");
+  /** A milestone id, or "all", or "none" for tasks without a milestone. */
+  const [chosenMilestone, setChosenMilestone] = useState("all");
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [error, setError] = useState<Error | null>(null), [busy, setBusy] = useState(false);
-  const sections = useRef<HTMLElement>(null), addTask = useRef<HTMLButtonElement>(null), filterGroup = useRef<HTMLDivElement>(null);
+  const sections = useRef<HTMLElement>(null), addTask = useRef<HTMLButtonElement>(null), filterGroup = useRef<HTMLDivElement>(null), searchBox = useRef<HTMLInputElement>(null);
   const openedTask = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | null>(null);
   const focusNext = useRef<FocusTarget[] | null>(null);
@@ -58,7 +67,7 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
         return;
       }
     }
-  }, [busy, panel, milestone, filter]);
+  }, [busy, panel, milestone, error, filter, search, chosenMilestone]);
 
   async function run(action: () => Promise<unknown>, done?: () => void) {
     setBusy(true);
@@ -79,10 +88,29 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
       setBusy(false);
     }
   }
-  const tasks = query.data?.tasks ?? [], milestones = query.data?.milestones ?? [];
-  const visible = tasks.filter(t => filter === "all" || t.input.status === filter);
-  const count = (value: Filter) => value === "all" ? tasks.length : tasks.filter(t => t.input.status === value).length;
+  const tasks = query.data?.tasks ?? [];
+  const milestones = [...query.data?.milestones ?? []].sort((a, b) => a.input.position - b.input.position || a.id.localeCompare(b.id));
+  const milestoneFilter = chosenMilestone === "none" || milestones.some(m => m.id === chosenMilestone) ? chosenMilestone : "all";
+  const milestoneTitle = (task: ProjectTask) => milestones.find(m => m.id === task.input.milestone_id)?.input.title;
+  const needle = search.trim().toLowerCase();
+  /** Both views and all of their counts start from these tasks. */
+  const matching = tasks.filter(t => t.input.title.toLowerCase().includes(needle)
+    && (milestoneFilter === "all" || (milestoneFilter === "none" ? !milestoneTitle(t) : t.input.milestone_id === milestoneFilter)));
+  const listed = matching.filter(t => filter === "all" || t.input.status === filter);
+  const shown = view === "list" ? listed : matching;
+  const filtered = Boolean(needle) || milestoneFilter !== "all" || (view === "list" && filter !== "all");
+  const count = (value: Filter) => value === "all" ? matching.length : matching.filter(t => t.input.status === value).length;
 
+  function chooseView(next: PlanView) {
+    setView(next);
+    savePlanView(projectId, next);
+  }
+  function clearFilters() {
+    focusNext.current = [view === "list" ? activeFilter : () => searchBox.current];
+    setFilter("all");
+    setSearch("");
+    setChosenMilestone("all");
+  }
   function openPanel(task: ProjectTask | null, editing: boolean, from: HTMLElement | null) {
     opener.current = from;
     setError(null);
@@ -99,6 +127,18 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
     focusNext.current = [() => opener.current];
     setMilestone(null);
   }
+  function toggleMilestone(id: string) {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  function deleteMilestone(target: ProjectMilestone, trigger: HTMLElement) {
+    if (!window.confirm(`Delete milestone “${target.input.title}”? Linked tasks will be kept.`)) return;
+    focusNext.current = [() => trigger];
+    void run(() => desktop.deleteProjectMilestone(projectId, target.id, target.revision), () => { focusNext.current = []; });
+  }
   useEffect(() => {
     if (!selectedTaskId || openedTask.current === selectedTaskId || !query.data || panel || milestone) return;
     const task = query.data.tasks.find(t => t.id === selectedTaskId);
@@ -114,29 +154,30 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
       tasks: plan.tasks.some(t => t.id === saved.id) ? plan.tasks.map(t => t.id === saved.id ? saved : t) : [...plan.tasks, saved],
     });
   }
-  /** The row that takes the place of a task leaving the list. */
-  function neighbour(id: string): FocusTarget[] {
-    const index = visible.findIndex(t => t.id === id);
-    const next = visible[index + 1] ?? visible[index - 1];
+  /** The row or card that takes the place of a task leaving the list or its lane. */
+  function neighbour({ id, input }: ProjectTask): FocusTarget[] {
+    const around = view === "list" ? listed : matching.filter(t => t.input.status === input.status);
+    const index = around.findIndex(t => t.id === id);
+    const next = around[index + 1] ?? around[index - 1];
     return next ? [taskButton(next.id)] : [activeFilter];
   }
-  async function changeStatus(task: ProjectTask, status: TaskStatus, trigger?: HTMLElement) {
-    const leaves = filter !== "all" && filter !== status;
-    const after = leaves ? neighbour(task.id) : [];
+  async function changeStatus(task: ProjectTask, status: TaskStatus, refocus?: FocusTarget) {
+    const leaves = view === "list" && filter !== "all" && filter !== status;
+    const after = leaves ? neighbour(task) : [];
     let cleared = false;
     // Saving disables the trigger, which drops its focus even when the save fails.
-    if (trigger) focusNext.current = [() => trigger];
+    if (refocus) focusNext.current = [refocus];
     const saved = await run(async () => {
       const result = await desktop.saveProjectTask(projectId, task.id, task.revision, { ...task.input, status });
       cleared = Boolean(task.input.reminder && !result.input.reminder);
-      if (trigger && leaves) focusNext.current = after;
+      if (refocus && leaves) focusNext.current = after;
       store(result);
     });
     if (saved) setMessage(`“${task.input.title}” is now ${statusLabel[status]}.${cleared ? " Its reminder was cleared." : ""}`);
   }
   function deleteTask(task: ProjectTask, trigger?: HTMLElement) {
     if (!window.confirm(`Delete task “${task.input.title}”?`)) return;
-    const after = neighbour(task.id);
+    const after = neighbour(task);
     if (trigger) focusNext.current = [() => trigger];
     void run(() => desktop.deleteProjectTask(projectId, task.id, task.revision), () => {
       focusNext.current = tab === "tasks" ? after : [];
@@ -189,31 +230,43 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
     {query.isPending ? <p role="status" className="panel section-note">Loading plan…</p> : null}
     {query.data && (tab === "tasks" ? <div className="panel">
       {!tasks.length ? <p className="section-note">No tasks yet.</p> : <>
+        <div className="plan-tools">
+          <input type="search" aria-label="Search task titles" placeholder="Search task titles" ref={searchBox}
+            value={search} onChange={event => setSearch(event.target.value)} />
+          {milestones.length ? <select aria-label="Filter by milestone" value={milestoneFilter} onChange={event => setChosenMilestone(event.target.value)}>
+            <option value="all">All milestones</option>
+            {milestones.map(m => <option key={m.id} value={m.id}>{m.input.title}</option>)}
+            <option value="none">No milestone</option>
+          </select> : null}
+          {filtered ? <button type="button" className="button secondary compact" onClick={clearFilters}>Clear filters</button> : null}
+          <span className="plan-muted" aria-live="polite">{filtered ? `${shown.length} of ${tasks.length} tasks` : ""}</span>
+          <div className="choice-group" role="group" aria-label="Task view">
+            <button type="button" aria-pressed={view === "board"} onClick={() => chooseView("board")}>Board</button>
+            <button type="button" aria-pressed={view === "list"} onClick={() => chooseView("list")}>List</button>
+          </div>
+        </div>
+        {view === "board" ? <TaskBoard tasks={matching} selectedTaskId={selectedTaskId} busy={busy} milestoneTitle={milestoneTitle}
+          onOpenTask={(task, trigger) => openPanel(task, false, trigger)}
+          onMove={(task, status, method) => void changeStatus(task, status, method === "drag" ? taskButton(task.id) : moveButton(task.id))} /> : <>
         <div className="choice-group plan-filters" role="group" aria-label="Status filter" ref={filterGroup}>
           {filters.map(value => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
             {value === "all" ? "All" : statusLabel[value]} <span>{count(value)}</span>
           </button>)}
         </div>
-        {!visible.length ? <div className="plan-empty">
-          <p>No tasks match this filter</p>
-          <button type="button" className="button secondary" onClick={() => {
-            focusNext.current = [activeFilter];
-            setFilter("all");
-          }}>Clear filter</button>
-        </div> : <ul className="task-rows" aria-label="Tasks">{visible.map(t => {
-        const linked = milestones.find(m => m.id === t.input.milestone_id)?.input.title;
+        {!listed.length ? <p className="plan-empty">No tasks match these filters</p> : <ul className="task-rows" aria-label="Tasks">{listed.map(t => {
+        const linked = milestoneTitle(t);
         return <li key={t.id} id={`task-${t.id}`} data-status={t.input.status} data-selected={selectedTaskId === t.id || undefined}>
           <button type="button" id={`task-open-${t.id}`} className="task-title" aria-haspopup="dialog"
             onClick={event => openPanel(t, false, event.currentTarget)}>{t.input.title}</button>
           <span className="task-milestone">{linked ? <><span className="visually-hidden">Milestone: </span><span>{linked}</span></> : null}</span>
           <span className="task-due">{t.input.due_date ? <DueDate value={t.input.due_date} done={t.input.status === "done"} /> : null}</span>
-          <StatusMenu task={t} disabled={busy} onChange={(status, trigger) => void changeStatus(t, status, trigger)} />
+          <StatusMenu task={t} disabled={busy} onChange={(status, trigger) => void changeStatus(t, status, () => trigger)} />
           <ActionMenu className="icon-button" label={`More actions for ${t.input.title}`} disabled={busy} items={[
             { label: "Edit task", onSelect: trigger => openPanel(t, true, trigger) },
             { label: "Delete task", danger: true, onSelect: trigger => deleteTask(t, trigger) },
           ]}><MoreIcon /></ActionMenu>
         </li>;
-      })}</ul>}</>}
+      })}</ul>}</>}</>}
     </div> : <div className="panel">
       {milestone && <form className="form-fields milestone-form" onSubmit={e => {
         e.preventDefault();
@@ -235,31 +288,13 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
           </div>
         </fieldset>
       </form>}
-      {!milestones.length ? <p className="section-note">No milestones yet.</p> : <ol className="milestone-rows">{[...milestones].sort((a, b) => a.input.position - b.input.position || a.id.localeCompare(b.id)).map(m => {
-        const linked = tasks.filter(t => t.input.milestone_id === m.id);
-        return <li key={m.id}>
-          <div className="milestone-summary">
-            <h2>{m.input.title}</h2>
-            <p className="plan-muted">{milestoneLabel[m.input.state]} · {linked.filter(t => t.input.status === "done").length}/{linked.length} tasks done{m.input.target_date ? <> · Target <CalendarDate value={m.input.target_date} /></> : null}</p>
-          </div>
-          <div className="row-actions">
-            <button type="button" className="button secondary compact" disabled={busy} aria-label={`Edit ${m.input.title}`} onClick={event => {
-              opener.current = event.currentTarget;
-              setOriginalMilestone(m);
-              setMilestone(m.input);
-            }}>Edit</button>
-            <button type="button" className="button secondary compact" disabled={busy} onClick={() => {
-              if (window.confirm("Delete milestone? Linked tasks will be kept."))
-                void run(() => desktop.deleteProjectMilestone(projectId, m.id, m.revision), () => { focusNext.current = []; });
-            }}>Delete milestone</button>
-          </div>
-          {linked.length ? <ul className="roadmap-tasks">{linked.map(t => <li key={t.id}>
-            <button type="button" aria-haspopup="dialog" onClick={event => openPanel(t, false, event.currentTarget)}>
-              <span>{t.input.title}</span> <span className="plan-muted">{statusLabel[t.input.status]}</span>
-            </button>
-          </li>)}</ul> : null}
-        </li>;
-      })}</ol>}
+      {!milestones.length ? <p className="section-note">No milestones yet.</p> : <Roadmap milestones={milestones} tasks={tasks} expanded={expanded} busy={busy}
+        onToggle={toggleMilestone} onOpenTask={(task, trigger) => openPanel(task, false, trigger)}
+        onEdit={(m, trigger) => {
+          opener.current = trigger;
+          setOriginalMilestone(m);
+          setMilestone(m.input);
+        }} onDelete={deleteMilestone} />}
     </div>)}
     {panel ? <TaskPanel key={`${panel.task?.id ?? "new"}/${panel.version}`} projectId={projectId} task={panelTask}
       startEditing={panel.editing} milestones={milestones} busy={busy} feedback={<>{problem}{status}</>}
