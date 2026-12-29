@@ -32,6 +32,8 @@ fn main() {
             "stop_coding_session",
             "get_session_snapshot",
             "get_session_events",
+            "get_session_prompts",
+            "list_session_titles",
             "list_session_approvals",
             "reply_session_approval",
             "get_project_plan",

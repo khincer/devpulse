@@ -1,195 +1,100 @@
-import { useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
-import type { SessionCursor, SessionEvent, SessionSnapshot } from "../desktop";
-import { asError, errorCode } from "../desktopError";
-import { ErrorNotice } from "../ui";
-import { useFocusReturn } from "./focusReturn";
-import { useRetainedKeys } from "./retainedKeys";
-import { isNewerSequence, isSettled, reduceSessionEvents } from "./sessionReplay";
-import { useSessionStops } from "./sessionStops";
-import { describeEvent, promptLimitMessage, promptTooLong, sessionLabel, sessionStatus } from "./sessionText";
+import type { CodingSession } from "../desktop";
+import { ErrorNotice, Icon } from "../ui";
+import { Conversation, SessionStatus } from "./Conversation";
+import "./Inbox.css";
 import "./CodingSessions.css";
 
-const PAGE_SIZE = 100;
+type CodingSessionsProps = { projectId: string; sessionId?: string; onOpenPlan: () => void };
 
-type Activity = { events: SessionEvent[]; cursor: SessionCursor | null; hasMore: boolean };
-const noActivity: Activity = { events: [], cursor: null, hasMore: false };
-
-export function CodingSessions(props: { projectId: string; sessionId?: string }) {
+export function CodingSessions(props: CodingSessionsProps) {
   return <SessionBrowser key={`${props.projectId}/${props.sessionId ?? ""}`} {...props} />;
 }
 
-function SessionBrowser({ projectId, sessionId }: { projectId: string; sessionId?: string }) {
+function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProps) {
   const sessions = useQuery({
     queryKey: ["coding-sessions", projectId],
     queryFn: () => desktop.listCodingSessions(projectId, null),
   });
+  const titles = useQuery({
+    queryKey: ["coding-sessions", projectId, "titles"],
+    queryFn: () => desktop.listSessionTitles(projectId),
+  });
   const [selected, setSelected] = useState(sessionId ?? "");
-  return (
-    <section className="panel">
-      <h1>Sessions · simulation</h1>
-      <p>
-        Local activity only. The simulator edits only a private temporary file, and only after you approve it. Session
-        outcomes do not update project health or task completion.
-      </p>
-      <ErrorNotice error={sessions.error} />
-      {sessions.isPending ? <p role="status">Loading sessions…</p> : null}
-      <button type="button" onClick={() => void sessions.refetch()}>Reload sessions</button>
-      {sessions.data?.length === 0 ? <p>No sessions yet. Start a simulated session from a task in Plan.</p> : null}
-      <ul className="session-list">
-        {sessions.data?.map((session) => (
-          <li key={session.id}>
-            <button type="button" aria-pressed={selected === session.id}
-              onClick={() => setSelected(session.id)}>{session.id}</button>
-            {` ${sessionLabel(session.state)} · Outcome: ${sessionLabel(session.outcome)}`}
-          </li>
-        ))}
-      </ul>
-      {selected ? <SessionDetail key={selected} projectId={projectId} sessionId={selected} /> : null}
-    </section>
-  );
-}
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-/** Events can be read past the snapshot's own high-water mark, so the page cursor extends it. */
-function project(snapshot: SessionSnapshot, { events, cursor }: Activity) {
-  const asOf = cursor && isNewerSequence(cursor.as_of_seq, snapshot.cursor.as_of_seq)
-    ? cursor.as_of_seq : snapshot.cursor.as_of_seq;
-  try {
-    const base = { ...snapshot, cursor: { ...snapshot.cursor, as_of_seq: asOf } };
-    return { session: reduceSessionEvents(base, events).session, error: null };
-  } catch (reason) {
-    return { session: snapshot.session, error: asError(reason, "Activity unavailable.") };
-  }
-}
+  // Titles arrive newest first. A session without one follows, named by its ID.
+  const order = new Map(titles.data?.map((item, index) => [item.session_id, { index, title: item.title }]));
+  const place = ({ id }: CodingSession) => order.get(id)?.index ?? order.size;
+  const title = (id: string) => order.get(id)?.title.replace(/\s+/g, " ").trim() || id;
+  const list = [...sessions.data ?? []].sort((a, b) => place(a) - place(b));
+  // Chosen once, so a session that appears later never replaces the one being read.
+  if (!selected && list.length && !titles.isPending) setSelected(list[0].id);
 
-function SessionDetail({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  const client = useQueryClient();
-  const snapshot = useQuery({
-    queryKey: ["session-snapshot", projectId, sessionId],
-    queryFn: () => desktop.getSessionSnapshot(projectId, sessionId),
-  });
-  const grant = useQuery({
-    queryKey: ["session-grant", projectId],
-    queryFn: () => desktop.getSessionGrant(projectId),
-  });
-  const [activity, setActivity] = useState(noActivity);
-  const [prompt, setPrompt] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const [stopped, setStopped] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const returnFocusTo = useFocusReturn(busy, heading);
-  const keys = useRetainedKeys();
-  const stops = useSessionStops(projectId, heading);
-  const current = useMemo(() => snapshot.data ? project(snapshot.data, activity) : null, [snapshot.data, activity]);
-
-  async function load(from: SessionSnapshot, control: HTMLElement) {
-    returnFocusTo(control);
-    setBusy(true);
-    setError(null);
-    try {
-      const cursor = activity.cursor ?? { ...from.cursor, after_seq: "0" };
-      const page = await desktop.getSessionEvents(projectId, cursor, PAGE_SIZE);
-      setActivity(({ events }) => {
-        const known = new Set(events.map((event) => event.id));
-        return {
-          events: [...events, ...page.events.filter((event) => !known.has(event.id))],
-          cursor: page.cursor,
-          hasMore: page.has_more,
-        };
-      });
-    } catch (reason) {
-      setError(asError(reason, "Activity unavailable."));
-      if (errorCode(reason) === "cursor_reset") {
-        setActivity(noActivity);
-        await snapshot.refetch();
-      }
-    } finally {
-      setBusy(false);
-    }
+  function reload() {
+    void sessions.refetch();
+    void titles.refetch();
   }
 
-  /** A failed action may still have changed the session, so its state is always read again. */
-  async function refresh() {
-    await snapshot.refetch();
-    void client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
-  }
-
-  async function resume(runId: string, control: HTMLElement) {
-    const request = `resume/${runId}/${prompt}`;
-    returnFocusTo(control);
-    setBusy(true);
-    setError(null);
-    setStopped(false);
-    stops.beginStart();
-    try {
-      await desktop.resumeSimulatedSession(projectId, sessionId, keys.keyFor(request), prompt);
-      keys.succeeded(request);
-      setPrompt("");
-    } catch (reason) {
-      if (await stops.stoppedSince(new Set([runId]))) {
-        keys.succeeded(request);
-        setStopped(true);
-      } else {
-        keys.failed(request, reason);
-        setError(asError(reason, "Session action failed."));
-      }
-    }
-    await refresh();
-    setBusy(false);
-  }
-
-  if (!snapshot.data || !current) {
+  if (!selected) {
     return (
-      <section className="session-controls">
-        <h2>Session activity</h2>
-        <ErrorNotice error={snapshot.error} />
-        {snapshot.isPending ? <p role="status">Loading activity…</p>
-          : <button type="button" onClick={() => void snapshot.refetch()}>Retry activity</button>}
-      </section>
+      <>
+        <header className="page-heading">
+          <div className="heading-text"><h1>Sessions</h1></div>
+          <button type="button" className="button secondary" onClick={reload}><Icon name="refresh" />Reload sessions</button>
+        </header>
+        <section className="panel" aria-label="Sessions">
+          {sessions.error ? <div className="request-error"><ErrorNotice error={sessions.error} /></div>
+            : sessions.isPending || list.length ? <p className="section-note" role="status">Loading sessions…</p> : (
+              <div className="session-empty">
+                <p>No sessions yet. Start a simulated session from a task in Plan.</p>
+                <p>
+                  The simulator edits only a private temporary file, and only after you approve it. Sessions don't change
+                  task status or project health.
+                </p>
+                <button type="button" className="button primary" onClick={onOpenPlan}>Open Plan</button>
+              </div>
+            )}
+        </section>
+      </>
     );
   }
 
-  const data = snapshot.data;
-  const { session } = current;
-  const settled = session.state === "idle" || session.state === "interrupted";
-  const tooLong = promptTooLong(prompt);
-  const canLoad = !activity.cursor || activity.hasMore
-    || isNewerSequence(data.cursor.after_seq, activity.cursor.after_seq);
+  const listed = list.find((session) => session.id === selected);
   return (
-    <section className="session-controls">
-      <h2 ref={heading} tabIndex={-1}>Session activity</h2>
-      <ErrorNotice error={error ?? snapshot.error ?? current.error} />
-      <ErrorNotice error={stops.error} />
-      {stopped ? <p role="status">You stopped this run before it finished starting.</p> : null}
-      <p>Folder: {session.root}</p>
-      <p>{sessionStatus(session)}</p>
-      <label>Resume prompt
-        <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-      </label>
-      {tooLong ? <p role="alert">{promptLimitMessage}</p> : null}
-      <button type="button" disabled={busy || !grant.data || !settled || !prompt.trim() || tooLong}
-        onClick={(event) => void resume(session.run_id, event.currentTarget)}>Resume simulated session</button>
-      <button type="button" disabled={isSettled(session.state) || stops.isStopping(session)}
-        onClick={(event) => void stops.stop(session, event.currentTarget, refresh)}>Stop session</button>
-      <button type="button" disabled={busy || !canLoad}
-        onClick={(event) => void load(data, event.currentTarget)}>
-        {activity.cursor ? "Load newer activity" : "Load activity"}
-      </button>
-      <button type="button" disabled={busy} onClick={() => {
-        setActivity(noActivity);
-        setError(null);
-        void snapshot.refetch();
-      }}>Reset activity</button>
-      <ol className="session-activity">
-        {activity.events.map((event) => (
-          <li key={event.id}>
-            <time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString()}</time>
-            {" · "}<span>{describeEvent(event.payload)}</span>
-          </li>
-        ))}
-      </ol>
-    </section>
+    <div className="sessions-view">
+      <aside className="session-browser" aria-label="Session list">
+        <header>
+          <h1>Sessions</h1>
+          <button type="button" className="add-icon" aria-label="Reload sessions" title="Reload sessions"
+            onClick={reload}><Icon name="refresh" /></button>
+        </header>
+        <ErrorNotice error={sessions.error ?? titles.error} />
+        <ul aria-label="Sessions">
+          {list.map((session) => (
+            <li key={session.id}>
+              <button type="button" className="session-choice" aria-pressed={selected === session.id}
+                title={title(session.id)} onClick={() => setSelected(session.id)}>
+                <span>{title(session.id)}</span>
+                <SessionStatus session={session} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <p>New sessions start from a task in <button type="button" className="text-button" onClick={onOpenPlan}>Plan</button>.</p>
+      </aside>
+      <section className="conversation" aria-label="Conversation">
+        <select className="session-picker" aria-label="Session" value={selected}
+          onChange={(event) => setSelected(event.target.value)}>
+          {listed ? null : <option value={selected}>{title(selected)}</option>}
+          {list.map((session) => <option key={session.id} value={session.id}>{title(session.id)}</option>)}
+        </select>
+        <Conversation key={selected} projectId={projectId} sessionId={selected} title={title(selected)} listed={listed}
+          draft={drafts[selected] ?? ""}
+          onDraftChange={(update) => setDrafts((current) => ({ ...current, [selected]: update(current[selected] ?? "") }))} />
+      </section>
+    </div>
   );
 }

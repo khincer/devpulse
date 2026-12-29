@@ -37,6 +37,8 @@
     "allow-stop-coding-session",
     "allow-get-session-snapshot",
     "allow-get-session-events",
+    "allow-get-session-prompts",
+    "allow-list-session-titles",
     "allow-list-session-approvals",
     "allow-reply-session-approval",
     "allow-get-project-plan",

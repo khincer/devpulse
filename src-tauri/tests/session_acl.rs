@@ -13,6 +13,8 @@ fn session_api_is_local_and_does_not_export_internal_dispatch() {
         "stop_coding_session",
         "get_session_snapshot",
         "get_session_events",
+        "get_session_prompts",
+        "list_session_titles",
         "list_session_approvals",
         "reply_session_approval",
     ] {
@@ -39,6 +41,12 @@ fn session_api_is_local_and_does_not_export_internal_dispatch() {
         assert!(!build.contains(&format!("\"{internal}\"")), "{internal}");
     }
     assert!(!include_str!("../src/agent_mcp.rs").contains("coding_sessions"));
+    for private in ["prompts(", "titles("] {
+        assert!(
+            !include_str!("../src/agent_mcp.rs").contains(private),
+            "agents must not read what the user typed: {private}"
+        );
+    }
     let commands = include_str!("../src/coding_sessions.rs");
     assert!(
         !commands.contains("SessionProviderKind::Claude"),

@@ -8,6 +8,8 @@ pub const OUTPUT_TEXT_LIMIT: usize = 8_000;
 pub const TOOL_NAME_LIMIT: usize = 200;
 pub const TOOL_TARGET_LIMIT: usize = 1_024;
 pub const ERROR_TEXT_LIMIT: usize = 2_000;
+/// How much of the first prompt names a session in a list, in characters.
+pub const SESSION_TITLE_LIMIT: usize = 200;
 macro_rules! models {($($i:item)*)=>{$(#[cfg_attr(feature="specta",derive(specta::Type))] #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)] $i)*}}
 models! {
 #[serde(rename_all="snake_case")] pub enum SessionState {Starting,Running,AwaitingApproval,Idle,Interrupted,Failed,Unknown}
@@ -30,6 +32,11 @@ pub struct SessionEvent {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub
 pub struct SessionCursor {pub log_id:Uuid,pub session_id:Uuid,pub schema_version:u16,pub after_seq:String,pub as_of_seq:String}
 pub struct SessionSnapshot {pub session:CodingSession,pub approvals:Vec<SessionApproval>,pub cursor:SessionCursor}
 pub struct SessionPage {pub events:Vec<SessionEvent>,pub cursor:SessionCursor,pub has_more:bool}
+/// What the user typed to start or continue a session. For the user's own screen: never for agent tools or logs.
+pub struct SessionPrompt {/** Matches the operation of the events that the prompt caused. */ pub operation_id:Uuid,pub run_id:Uuid,pub text:String}
+pub struct SessionPromptPage {pub prompts:Vec<SessionPrompt>,pub has_more:bool}
+/// The start of a session's first prompt.
+pub struct SessionTitle {pub session_id:Uuid,pub title:String}
 pub struct ProviderEvent {pub id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub payload:SessionEventPayload}
 #[serde(rename_all="snake_case")] pub enum TruthStatus {NotDispatched,Applied,Unknown,PermissionUnavailable}
 pub struct ProviderTruth {pub status:TruthStatus,pub events:Vec<ProviderEvent>}
@@ -173,6 +180,16 @@ pub trait SessionRepository: Send + Sync {
         c: SessionCursor,
         limit: u32,
     ) -> Result<SessionPage, SessionError>;
+    /// Reads a session's prompts in the order they were sent, after the given operation.
+    async fn prompts(
+        &self,
+        p: Uuid,
+        s: Uuid,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<SessionPromptPage, SessionError>;
+    /// Names a project's sessions, the most recently started first.
+    async fn titles(&self, p: Uuid) -> Result<Vec<SessionTitle>, SessionError>;
     async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError>;
 }
 #[async_trait]

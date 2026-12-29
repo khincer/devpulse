@@ -261,7 +261,8 @@ export function App() {
                 <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
               </>
             ) : selected ? view === "sessions" ? (
-              <CodingSessions projectId={selected.id} sessionId={selectedSessionId} />
+              <CodingSessions projectId={selected.id} sessionId={selectedSessionId}
+                onOpenPlan={() => openPlan(false)} />
             ) : view === "plan" ? (
               <ProjectPlan projectId={selected.id} selectedTaskId={selectedTaskId} startWithNewTask={addingTask}
                 onOpenSession={(sessionId) => openSession(selected.id, sessionId)} />

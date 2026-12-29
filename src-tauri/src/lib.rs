@@ -72,6 +72,8 @@ fn api() -> Builder<Wry> {
             coding_sessions::stop_coding_session,
             coding_sessions::get_session_snapshot,
             coding_sessions::get_session_events,
+            coding_sessions::get_session_prompts,
+            coding_sessions::list_session_titles,
             coding_sessions::list_session_approvals,
             coding_sessions::reply_session_approval,
             project_planning::get_project_plan,

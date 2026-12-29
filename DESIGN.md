@@ -62,6 +62,15 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - Task details open in an inset side panel, at most 440 px wide, divided by lines. Forms use one column with each label above its control and no nested box.
 - An approval always shows the exact resources, with spaces kept, next to **Approve once** and **Deny**.
 
+## Sessions
+
+- A session reads as a conversation. The list and the messages scroll; the page does not, and the message box stays at the bottom. Below 820 px of canvas width a labeled select replaces the list.
+- The user's prompts sit on the right in a neutral bubble. Replies are plain text on the left. Consecutive tool calls share one expandable line, which says when a call failed. Usage, errors, and how a run ended are short notes.
+- "Simulation" is visible at every size.
+- An approval appears where it was asked, with its exact resources, **Deny**, and **Approve once**. A note replaces it once it is answered or withdrawn.
+- New messages scroll into view only when the reader is already at the end, and never move focus.
+- **Send** becomes **Stop** while a run is active. A draft can be written at any time and stays with its session until the user leaves Sessions.
+
 ## Motion
 
 Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition. The history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.

@@ -93,6 +93,9 @@ export const desktop = {
     unwrap(commands.getSessionSnapshot(projectId, sessionId)),
   getSessionEvents: (projectId: string, cursor: SessionCursor, limit = 100) =>
     unwrap(commands.getSessionEvents(projectId, cursor, limit)),
+  getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit = 100) =>
+    unwrap(commands.getSessionPrompts(projectId, sessionId, after, limit)),
+  listSessionTitles: (projectId: string) => unwrap(commands.listSessionTitles(projectId)),
   listSessionApprovals: () => unwrap(commands.listSessionApprovals()),
   replySessionApproval: (
     projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision,
@@ -186,5 +189,6 @@ export type CodingSession = Awaited<ReturnType<typeof desktop.startSimulatedSess
 export type SessionSnapshot = Awaited<ReturnType<typeof desktop.getSessionSnapshot>>;
 export type SessionPage = Awaited<ReturnType<typeof desktop.getSessionEvents>>;
 export type SessionEvent = SessionPage["events"][number];
+export type SessionPrompt = Awaited<ReturnType<typeof desktop.getSessionPrompts>>["prompts"][number];
 export type SessionApproval = Awaited<ReturnType<typeof desktop.listSessionApprovals>>[number];
 export type SessionGrant = NonNullable<Awaited<ReturnType<typeof desktop.getSessionGrant>>>;
