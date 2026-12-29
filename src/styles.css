@@ -24,6 +24,9 @@
   --ok-line: #35563f;
   --ok-tint: #1f3326;
   --warning-line: #5c4a2a;
+  --slate: #bcc7d6;
+  --slate-line: #465266;
+  --slate-tint: #262c35;
   --modified: #ebbc7d;
   --modified-tint: #3a3220;
   --bad: #f5a0a0;
@@ -210,8 +213,9 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .add-icon:disabled { opacity: .55; }
 
 /* Keeps a focused control, with its outline, clear of the fixed tabs and the bottom edge. */
-.workspace { min-inline-size: 0; overflow-y: auto; scroll-padding-block: 56px 12px; }
-.workspace-content { container: view / inline-size; display: grid; gap: var(--layout-gap); align-content: start; padding: clamp(1rem, 2.35vw, 2rem); }
+/* Positioned, so visually hidden text far down a view scrolls here instead of stretching the page. */
+.workspace { position: relative; min-inline-size: 0; overflow-y: auto; scroll-padding-block: 56px 12px; }
+.workspace-content { container: view / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--layout-gap); align-content: start; padding: clamp(1rem, 2.35vw, 2rem); }
 .page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; }
 .heading-text { min-inline-size: 0; }
 .heading-text > h1 { margin-block: .3rem; }

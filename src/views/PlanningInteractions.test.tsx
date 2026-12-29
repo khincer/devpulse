@@ -49,6 +49,7 @@ const task = (title: string, status: TaskInput["status"] = "todo"): ProjectTask 
   input: {title, details: "", status, due_date: null, milestone_id: null, reminder: null},
 });
 beforeEach(() => {
+  for (const id of ["p", "q"]) localStorage.setItem(`devpulse:plan-view:${id}`, "list");
   store.plans = {p: {tasks: [task("Prepare staging"), task("Validate release", "done")], milestones: []}, q: {tasks: [], milestones: []}};
   store.failure = null;
   store.opened = "";
@@ -157,8 +158,10 @@ it("keeps roadmap completion manual and preserves tasks when deleting a mileston
   mount(<ProjectPlan projectId="p" />);
   await screen.findByText("Validate release");
   await user.click(screen.getByRole("button", {name: "Roadmap"}));
-  expect(screen.getByText(/Planned.*1\/1 tasks done/)).toBeTruthy();
-  await user.click(screen.getByRole("button", {name: "Delete milestone"}));
+  expect(screen.getByText("Planned")).toBeTruthy();
+  expect(screen.getByText("1/1 tasks done")).toBeTruthy();
+  await user.click(screen.getByRole("button", {name: "More actions for Release"}));
+  await user.click(screen.getByRole("menuitem", {name: "Delete milestone"}));
   await screen.findByText("No milestones yet.");
   await user.click(screen.getByRole("button", {name: "Tasks"}));
   expect(screen.getByRole("button", {name: "Validate release"})).toBeTruthy();
