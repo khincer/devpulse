@@ -55,8 +55,8 @@ export function TerraformWorkingDirectory({ project, target, disabled }: {
         ) : null}
         {current !== null && !available ? (
           <p className="notice" role="status">
-            {directoryName(current)} is missing or no longer holds Terraform configuration.
-            {" "}Choose another directory to preview changes.
+            {directoryName(current)} is missing, no longer holds Terraform configuration, or has a path too long
+            to run Terraform in. Choose another directory to preview changes.
           </p>
         ) : null}
         <p id={`${id}-help`}>

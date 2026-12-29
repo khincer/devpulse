@@ -60,6 +60,7 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   terraform_busy: "A Terraform preview is already open or running. Wait for it to finish.",
   terraform_directory_required: "Choose a working directory before previewing changes.",
   terraform_directory_unavailable: "That directory is missing, is outside the project, or no longer holds Terraform configuration. Choose another directory.",
+  terraform_directory_too_long: "That directory's full path is too long for Windows to run Terraform in. Choose another directory, or move the project to a shorter path.",
   terraform_directory_changed: "The preview directory changed. Check it and preview again.",
   codex_command_failed: "Codex did not accept the change. Run the command shown below yourself.",
 };

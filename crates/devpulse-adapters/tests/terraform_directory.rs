@@ -5,7 +5,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use devpulse_adapters::{LocalProjectRoot, SqliteProjectRepository};
+use devpulse_adapters::{
+    LocalProjectRoot, SqliteProjectRepository, TerraformRootStatus, discover_terraform_modules,
+    inspect_terraform_project,
+};
 use devpulse_core::{
     CoreError, GitStatusReport, Project, ProjectService, TerraformOutcome, TerraformPlanner,
     TerraformPreview, TerraformPreviewTarget, VcsInspector,
@@ -339,4 +342,116 @@ async fn a_moved_project_checks_its_selection_against_the_new_folder() {
     assert_eq!(fixture.target().await, target(Some("live"), true, true));
     fixture.preview("live").await.unwrap();
     assert_eq!(fixture.planned(), [fixture.project.root_path.join("live")]);
+}
+
+/// Returns false where Windows does not let this user create file links.
+fn link_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let result = std::os::windows::fs::symlink_file(target, link);
+    match result {
+        Ok(()) => true,
+        // ERROR_PRIVILEGE_NOT_HELD
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(1314) => {
+            eprintln!("skipped: creating file links needs Developer Mode or elevation");
+            false
+        }
+        Err(error) => panic!("could not create a file link: {error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_directory_whose_configuration_is_a_linked_file_can_be_previewed() {
+    let fixture = trusted(&["live/readme.md"]).await;
+    let root = &fixture.project.root_path;
+    put(fixture.temp.path(), "shared/main.tf");
+    let shared = fixture.temp.path().join("shared/main.tf");
+    if !link_file(&shared, &root.join("main.tf")) || !link_file(&shared, &root.join("live/main.tf"))
+    {
+        return;
+    }
+
+    let found = discover_terraform_modules(root).unwrap();
+    assert_eq!(found.directories, ["", "live"]);
+    assert_eq!(
+        inspect_terraform_project(root).unwrap().root,
+        TerraformRootStatus::Warnings
+    );
+    assert_eq!(fixture.target().await, target(Some(""), false, true));
+    fixture.select("live").await.unwrap();
+    fixture.preview("live").await.unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_linked_folder_named_like_configuration_is_not_configuration() {
+    let fixture = trusted(&["live/readme.md"]).await;
+    let root = &fixture.project.root_path;
+    let outside = fixture.temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    link(&outside, &root.join("live/folder.tf"));
+    assert!(
+        discover_terraform_modules(root)
+            .unwrap()
+            .directories
+            .is_empty()
+    );
+    assert_eq!(
+        fixture.select("live").await,
+        Err(CoreError::TerraformDirectoryUnavailable)
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_directory_too_long_for_a_process_is_rejected_before_a_preview() {
+    use std::os::windows::ffi::OsStrExt;
+
+    let fixture = trusted(&[]).await;
+    let root = &fixture.project.root_path;
+    let units = |path: &Path| path.as_os_str().encode_wide().count();
+    let sized = |length: usize| {
+        let parent = "p".repeat(100);
+        let used = units(&root.join(&parent)) + 1;
+        format!("{parent}/{}", "d".repeat(length - used))
+    };
+    let (longest, too_long) = (sized(258), sized(259));
+    for directory in [&longest, &too_long] {
+        put(root, &format!("{directory}/main.tf"));
+    }
+    assert_eq!(units(&root.join(&longest)), 258);
+
+    // The accepted length must be one that Windows really starts a process in.
+    let folder = fs::canonicalize(root.join(&longest)).unwrap();
+    assert!(
+        std::process::Command::new("where.exe")
+            .arg("/?")
+            .current_dir(&folder)
+            .output()
+            .is_ok()
+    );
+    fixture.select(&longest).await.unwrap();
+    assert_eq!(
+        fixture.select(&too_long).await,
+        Err(CoreError::TerraformDirectoryTooLong)
+    );
+
+    // A selection can become too long when its project moves.
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(fixture.temp.path().join("devpulse.db")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE terraform_directories SET directory = ?")
+        .bind(&too_long)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(fixture.target().await, target(Some(&too_long), true, false));
+    assert_eq!(
+        fixture.preview(&too_long).await,
+        Err(CoreError::TerraformDirectoryTooLong)
+    );
+    assert!(fixture.planned().is_empty());
 }

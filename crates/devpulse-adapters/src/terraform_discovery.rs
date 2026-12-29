@@ -20,6 +20,9 @@ mod windows;
 #[derive(PartialEq, Eq)]
 enum EntryKind {
     File,
+    /// A link to a file. Unix also reports folder links here, because telling them apart
+    /// would mean reading the target.
+    Link,
     Directory,
     Skip,
 }
@@ -35,6 +38,8 @@ fn visit_entries(directory: &File, mut visit: impl FnMut(Entry) -> bool) -> io::
                 EntryKind::File
             } else if kind.is_dir() {
                 EntryKind::Directory
+            } else if kind.is_symlink() {
+                EntryKind::Link
             } else {
                 EntryKind::Skip
             };
@@ -56,6 +61,10 @@ const ENTRY_LIMIT: usize = 32_768;
 const TURN: usize = 64;
 const DEPTH_LIMIT: usize = 32;
 const PATH_LIMIT: usize = 512;
+/// The longest working directory, in UTF-16 units, that Windows starts a process in. It
+/// applies even to `\\?\` paths and with long paths enabled.
+#[cfg(windows)]
+const WORKING_DIRECTORY_LIMIT: usize = 258;
 const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".git",
     ".hg",
@@ -129,7 +138,7 @@ pub(crate) fn resolve_terraform_directory(
     let mut remaining = ENTRY_LIMIT;
     let mut found = false;
     visit_entries(ancestry.last().expect("root directory is held"), |entry| {
-        found = matches!(entry, Ok((name, EntryKind::File)) if is_configuration(&name));
+        found = matches!(entry, Ok((name, kind)) if is_configuration(&name, &kind));
         remaining -= 1;
         !found && remaining > 0
     })
@@ -137,6 +146,13 @@ pub(crate) fn resolve_terraform_directory(
     // Windows also opens a folder by other spellings of its name. Only the real one is accepted.
     if !found || fs::canonicalize(&path).map_err(unavailable)? != path {
         return Err(CoreError::TerraformDirectoryUnavailable);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        if path.as_os_str().encode_wide().count() > WORKING_DIRECTORY_LIMIT {
+            return Err(CoreError::TerraformDirectoryTooLong);
+        }
     }
     Ok(path)
 }
@@ -297,7 +313,7 @@ impl Scan {
                 self.result.incomplete = true;
                 return true;
             };
-            if kind == EntryKind::File && is_configuration(&name) {
+            if is_configuration(&name, &kind) {
                 found_configuration = true;
             } else if kind == EntryKind::Directory {
                 if let Some(name) = name.to_str().filter(|name| is_plain_name(name)) {
@@ -356,9 +372,12 @@ fn is_plain_name(name: &str) -> bool {
     !name.contains(['\\', ':']) && !name.chars().any(char::is_control)
 }
 
-fn is_configuration(name: &OsStr) -> bool {
+/// Terraform follows file links, so a linked file counts as configuration being present.
+fn is_configuration(name: &OsStr, kind: &EntryKind) -> bool {
     let name = name.as_encoded_bytes();
-    !name.starts_with(b".") && (name.ends_with(b".tf") || name.ends_with(b".tf.json"))
+    matches!(kind, EntryKind::File | EntryKind::Link)
+        && !name.starts_with(b".")
+        && (name.ends_with(b".tf") || name.ends_with(b".tf.json"))
 }
 
 fn open_plain_directory(parent: &File, name: &Path) -> std::io::Result<File> {
