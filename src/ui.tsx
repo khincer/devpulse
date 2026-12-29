@@ -1,4 +1,4 @@
-type SymbolName = "settings" | "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment" | "search" | "plug";
+type SymbolName = "settings" | "pulse" | "add" | "folder" | "snapshot" | "environment" | "toolchain" | "refresh" | "lock" | "branch" | "clock" | "deployment" | "search" | "plug" | "menu" | "close" | "check" | "alert";
 
 const paths: Record<SymbolName, React.ReactNode> = {
   settings: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5m0 13V21M3 12h2.5m13 0H21M5.6 5.6l1.8 1.8m9.2 9.2 1.8 1.8m0-12.8-1.8 1.8m-9.2 9.2-1.8 1.8" /></>,
@@ -14,6 +14,10 @@ const paths: Record<SymbolName, React.ReactNode> = {
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></>,
   deployment: <><path d="M6 7v10m5-12h9m-9 7h9m-9 7h9" /><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></>,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  alert: <path d="M12 4 2.8 19.5h18.4zM12 10v4m0 2.8v.2" />,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
   plug: <path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4" />,
 };
 
@@ -52,18 +56,4 @@ export function displayPath(path: string) {
   const remainder = path.slice(prefix.length);
   if (remainder.slice(0, 4).toUpperCase() === "UNC\\") return "\\\\" + remainder.slice(4);
   return /^[a-z]:\\/i.test(remainder) ? remainder : path;
-}
-
-export function SignalTrack({ history }: { history: number[] }) {
-  const slots = 36;
-  const visible = history.slice(0, slots).reverse();
-  return (
-    <div className="signal-track" aria-hidden="true">
-      {Array.from({ length: slots }, (_, index) => {
-        const level = visible[index - slots + visible.length];
-        const density = level === undefined ? undefined : Math.min(5, Math.ceil(level / 3));
-        return <span data-density={density} key={index} />;
-      })}
-    </div>
-  );
 }

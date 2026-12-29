@@ -152,6 +152,131 @@ describe("Settings", () => {
   });
 });
 
+describe("Project registry", () => {
+  it("does not report a registry that cannot be read as empty", async () => {
+    vi.mocked(desktop.listProjects).mockRejectedValue(new Error("Database unavailable."));
+    launch();
+    await screen.findByText("Database unavailable.");
+    expect(screen.queryByText("No folders registered.")).toBeNull();
+    expect(screen.getByText("Folders could not be loaded.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Choose project folder" })).toBeNull();
+
+    vi.mocked(desktop.listProjects).mockResolvedValue([]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry projects" }));
+    expect(await screen.findByText("No folders registered.")).toBeTruthy();
+  });
+});
+
+describe("Workspace navigation", () => {
+  const second = { id: "second", name: "second-repo", root_path: "C:\\projects\\second-repo", trusted: false };
+  const openMenu = async (user: User) => {
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    return within(screen.getByRole("dialog", { name: "Navigation" }));
+  };
+  const menuClosed = () => expect(screen.queryByRole("dialog", { name: "Navigation" })).toBeNull();
+
+  beforeEach(() => { vi.mocked(desktop.listProjects).mockResolvedValue([project, second]); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("returns focus to the toggle when the menu is closed or cancelled", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    const toggle = screen.getByRole("button", { name: "Menu" });
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "Close navigation" }));
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
+
+    await openMenu(user);
+    act(() => { screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true })); });
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
+
+    await openMenu(user);
+    // The dialog itself is the target only when the click lands outside its contents.
+    await user.click(screen.getByRole("dialog"));
+    menuClosed();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("moves focus to the workspace when a project or an app-wide view is chosen", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "second-repo" }));
+    menuClosed();
+    expect(await screen.findByRole("heading", { name: "second-repo" })).toBeTruthy();
+    expect(document.activeElement?.id).toBe("workspace");
+
+    await user.click((await openMenu(user)).getByRole("button", { name: "Settings" }));
+    menuClosed();
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeTruthy();
+    expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("closes the menu when the window becomes wide enough for the sidebar", async () => {
+    let resized!: (event: { matches: boolean }) => void;
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media, matches: false,
+      addEventListener: (_type: string, listener: typeof resized) => {
+        if (media === "(min-width: 900px)") resized = listener;
+      },
+      removeEventListener: vi.fn(),
+    }));
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    await openMenu(user);
+    act(() => resized({ matches: false }));
+    expect(screen.getByRole("dialog", { name: "Navigation" })).toBeTruthy();
+    act(() => resized({ matches: true }));
+    menuClosed();
+    expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("names the current project or app-wide view beside the toggle", async () => {
+    launch();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "example-repo" });
+    const bar = screen.getByRole("button", { name: "Menu" }).parentElement!;
+    expect(within(bar).getByText("example-repo")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(within(bar).getByText("Settings")).toBeTruthy();
+  });
+
+  it("brings a tab that receives focus fully into view", async () => {
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      launch();
+      const tab = await screen.findByRole("button", { name: "Environment" });
+      reveal.mockClear();
+      act(() => tab.focus());
+      expect(reveal.mock.contexts).toEqual([tab]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("brings the current tab into view when it changes", async () => {
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      launch();
+      const user = userEvent.setup();
+      await screen.findByRole("heading", { name: "example-repo" });
+      reveal.mockClear();
+      const tab = within(screen.getByRole("navigation", { name: "Workspace sections" })).getByRole("button", { name: "Environment" });
+      await user.click(tab);
+      expect(reveal.mock.contexts).toContain(tab);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+});
+
 describe("Agent sharing in project settings", () => {
   const trusted = { ...project, trusted: true };
   const sharing = () => screen.getByRole<HTMLInputElement>("checkbox", { name: "Share status with agents" });
@@ -427,12 +552,17 @@ describe("project workbench", () => {
     launch();
 
     expect(await screen.findByRole("button", { name: /Deploying.*Staging/i })).toBeTruthy();
+    expect(await screen.findByRole("list", { name: "Latest Git status" })).toBeTruthy();
     const user = userEvent.setup();
     await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
     await backToOverview(user);
     expect(screen.getByRole("button", { name: "Trust folder" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    expect(screen.getByText(/Earlier counts are hidden/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Saved captures" })).toBeTruthy();
+    expect(screen.getByText("Most recent saved capture")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Deploying.*Staging/i })).toBeNull();
     expect(screen.getByText("origin/main")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Capture snapshot" })).toBeNull();
@@ -519,7 +649,7 @@ describe("project workbench", () => {
     const user = userEvent.setup();
     const select = await screen.findByRole("combobox", { name: "Snapshot history" });
     await user.selectOptions(select, older.id);
-    const report = screen.getByRole("region", { name: "Git snapshot" });
+    const report = screen.getByRole("region", { name: "Snapshot history" });
     expect(within(report).getByText("dev")).toBeTruthy();
     const listener = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
     listener(project.id);
@@ -532,7 +662,7 @@ describe("project workbench", () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
     launch();
     const user = userEvent.setup();
-    const report = await screen.findByRole("region", { name: "Git snapshot" });
+    const report = await screen.findByRole("region", { name: "Snapshot history" });
     const track = await within(report).findByRole("group", { name: "Snapshot history, oldest to newest" });
     expect(within(report).queryByText("Historical snapshot")).toBeNull();
     const bars = within(track).getAllByRole("button");
@@ -610,30 +740,89 @@ describe("Overview hierarchy", () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([latest, older]);
   });
 
-  it("keeps the header on the latest snapshot while an older one is viewed", async () => {
+  const countsIn = (list: HTMLElement) =>
+    within(list).getAllByRole("listitem").slice(1).map((item) => item.textContent);
+  const panel = () => within(screen.getByRole("region", { name: "Git status" }));
+
+  it("keeps the status on the latest snapshot while an older one is viewed", async () => {
     launch();
     const header = await status();
     expect(header.textContent).toContain("main");
-    for (const text of ["1 staged", "2 unstaged", "3 untracked", "0 conflicts"]) {
-      expect(within(header).getByText(text)).toBeTruthy();
-    }
+    expect(countsIn(header)).toEqual(["1 Staged", "2 Unstaged", "3 Untracked", "0 Conflicts"]);
     expect(header.querySelector("time")?.dateTime).toBe(latest.captured_at);
 
+    // The status panel already covers the latest counts, so only an older snapshot repeats them.
+    expect(within(screen.getByRole("group", { name: "Latest snapshot details" })).queryByText("Staged")).toBeNull();
     const track = screen.getByRole("group", { name: "Snapshot history, oldest to newest" });
     await userEvent.setup().click(within(track).getAllByRole("button")[0]);
     const details = screen.getByRole("group", { name: "Historical snapshot details" });
     expect(within(details).getByText("dev")).toBeTruthy();
     expect(within(details).getByText(/not your current working tree/)).toBeTruthy();
+    expect(within(details).getByText("Staged")).toBeTruthy();
     expect(header.textContent).toContain("main");
     expect(header.textContent).not.toContain("dev");
   });
 
-  it("omits staged files when there are none and flags conflicts", async () => {
+  it("shows measured zeros and flags conflicts", async () => {
     vi.mocked(desktop.listSnapshots).mockResolvedValue([{ ...latest, git: { ...git, staged: 0, conflicted: 2 } }]);
     launch();
     const header = await status();
-    expect(header.textContent).not.toMatch(/\d staged/);
-    expect(within(header).getByText("2 conflicts").className).toBe("warning-text");
+    expect(countsIn(header)).toEqual(["0 Staged", "2 Unstaged", "3 Untracked", "2 Conflicts"]);
+    expect(within(header).getByText("Conflicts").closest(".warning-text")).toBeTruthy();
+  });
+
+  it("explains a missing status instead of showing counts", async () => {
+    let load!: (snapshots: []) => void;
+    vi.mocked(desktop.listSnapshots).mockImplementationOnce(() => new Promise((resolve) => { load = resolve; }));
+    launch();
+    expect(await screen.findByText("Loading Git status…")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    await act(async () => load([]));
+    expect(await panel().findByText("No Git status recorded")).toBeTruthy();
+    expect(panel().getByRole("button", { name: "Capture snapshot" })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+  });
+
+  it("shows no counts when the history cannot be loaded", async () => {
+    vi.mocked(desktop.listSnapshots).mockRejectedValue(new Error("Storage is locked."));
+    launch();
+    expect(await screen.findByText("Git status couldn't be loaded")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Latest Git status" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry history" })).toBeTruthy();
+  });
+
+  it("reports a failed refresh when no snapshot was loaded before it", async () => {
+    vi.mocked(desktop.listSnapshots).mockResolvedValueOnce([]).mockRejectedValue(new Error("Storage is locked."));
+    launch();
+    expect(await screen.findByText("No Git status recorded")).toBeTruthy();
+    const notify = vi.mocked(desktop.onSnapshotCaptured).mock.calls[0][0];
+    await act(async () => notify(project.id));
+    expect(await screen.findByText("Git status couldn't be loaded")).toBeTruthy();
+    expect(screen.queryByText("No Git status recorded")).toBeNull();
+  });
+
+  it("keeps the last counts and capture time while a capture runs and after it fails", async () => {
+    let fail!: (error: Error) => void;
+    vi.mocked(desktop.captureSnapshot).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    launch();
+    const header = await status();
+    await userEvent.setup().click(panel().getByRole("button", { name: "Capture snapshot" }));
+    expect((panel().getByRole("button", { name: "Capturing…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(countsIn(header)).toHaveLength(4);
+
+    await act(async () => fail(new Error("Git did not respond.")));
+    expect((await panel().findByRole("alert")).textContent).toContain("Git did not respond.");
+    expect(countsIn(await status())).toEqual(["1 Staged", "2 Unstaged", "3 Untracked", "0 Conflicts"]);
+    expect(header.querySelector("time")?.dateTime).toBe(latest.captured_at);
+  });
+
+  it("asks for trust without mentioning earlier counts when there are none", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([project]);
+    vi.mocked(desktop.listSnapshots).mockResolvedValue([]);
+    launch();
+    expect(await screen.findByText("This folder isn't trusted yet")).toBeTruthy();
+    expect(panel().getByRole("button", { name: "Trust folder" })).toBeTruthy();
+    expect(screen.queryByText(/Earlier counts are hidden/)).toBeNull();
   });
 
   it("fades the details for a clicked bar, not for the picker or a refresh", async () => {
@@ -692,6 +881,15 @@ describe("Overview hierarchy", () => {
     await backToOverview(user);
     expect(await status()).toBeTruthy();
     expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("keeps removal apart from the other project settings", async () => {
+    launch();
+    await openProjectSettings(userEvent.setup());
+    const group = (name: string) => screen.getByRole("region", { name }).parentElement;
+    expect(group("Folder trust")).toBe(group("Project folder"));
+    expect(group("Agent sharing")).toBe(group("Project folder"));
+    expect(group("Remove from Devpulse")).not.toBe(group("Project folder"));
   });
 
   it("returns to Overview when another project is picked from project settings", async () => {

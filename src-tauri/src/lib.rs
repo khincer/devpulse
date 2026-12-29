@@ -1,4 +1,5 @@
 mod activity;
+mod activity_gate;
 #[cfg(windows)]
 pub mod agent_ipc;
 #[cfg(windows)]
@@ -59,6 +60,7 @@ fn api() -> Builder<Wry> {
             list_snapshots,
             compare_snapshots,
             git_history::get_git_history,
+            git_history::get_git_commit_activity,
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,
@@ -71,6 +73,8 @@ fn api() -> Builder<Wry> {
             coding_sessions::stop_coding_session,
             coding_sessions::get_session_snapshot,
             coding_sessions::get_session_events,
+            coding_sessions::get_session_prompts,
+            coding_sessions::list_session_titles,
             coding_sessions::list_session_approvals,
             coding_sessions::reply_session_approval,
             project_planning::get_project_plan,

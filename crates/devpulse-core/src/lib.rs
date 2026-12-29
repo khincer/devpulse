@@ -1,4 +1,5 @@
 mod activity;
+mod commit_activity;
 mod deployments;
 mod domain;
 mod error;
@@ -17,6 +18,7 @@ pub use activity::{
     ACTIVITY_MANIFEST_MAX_BYTES, ActionsJob, ActionsRunDetail, ActionsRunRef, ActionsStep,
     ActivityManifest, ActivitySnapshot, ActivityStatus, RunEvidence, classify_activity, waiting,
 };
+pub use commit_activity::{GitCommitActivity, GitCommitDay};
 pub use deployments::{
     DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentProvider, DeploymentRecord,
     DeploymentRepository, ProviderError, ProviderOutcome,

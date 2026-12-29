@@ -28,22 +28,18 @@ export function ProjectSettings({
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">{project.name}</p>
           <h1 ref={title} tabIndex={-1}>Project settings</h1>
+          <p>{project.name}</p>
         </div>
         <button type="button" className="button secondary" onClick={onBack}>Back to Overview</button>
       </header>
-      <div className="settings-panel project-settings">
-        <section className="panel" aria-labelledby="project-folder-heading">
-          <div className="panel-heading">
-            <div>
-              <h2 id="project-folder-heading">Project folder</h2>
-              <p>Changing the folder keeps saved notes and history. The new folder needs to be trusted separately.</p>
-            </div>
-          </div>
-          <div className="panel-body">
+      <div className="panel">
+        <section className="setting" aria-labelledby="project-folder-heading">
+          <h2 id="project-folder-heading">Project folder</h2>
+          <div className="setting-body">
             <CopyPath path={displayPath(project.root_path)} />
-            <button type="button" className="button secondary" disabled={busy} onClick={() => {
+            <p>Changing the folder keeps saved notes and history. The new folder needs to be trusted separately.</p>
+            <button type="button" className="button secondary compact" disabled={busy} onClick={() => {
               trust.reset();
               onChangeFolder();
             }}>
@@ -53,20 +49,16 @@ export function ProjectSettings({
           </div>
         </section>
 
-        <section className="panel" aria-labelledby="folder-trust-heading">
-          <div className="panel-heading">
-            <div>
-              <h2 id="folder-trust-heading">Folder trust</h2>
-              <div role="status">
-                <strong>{project.trusted ? "Trusted folder" : "Folder not trusted"}</strong>
-                <p>{project.trusted
-                  ? "Git capture is enabled. Saved history stays after revocation."
-                  : "Devpulse will not run Git here until you grant trust."}</p>
-              </div>
+        <section className="setting" aria-labelledby="folder-trust-heading">
+          <h2 id="folder-trust-heading">Folder trust</h2>
+          <div className="setting-body">
+            <div role="status">
+              <p className="setting-state">{project.trusted ? "Trusted folder" : "Folder not trusted"}</p>
+              <p>{project.trusted
+                ? "Git capture is enabled. Saved history stays after revocation."
+                : "Devpulse will not run Git here until you grant trust."}</p>
             </div>
-          </div>
-          <div className="panel-body">
-            <button type="button" className="button secondary" disabled={busy}
+            <button type="button" className="button secondary compact" disabled={busy}
               onClick={() => trust.mutate(!project.trusted)}>
               {changingTrust ? "Waiting…" : project.trusted ? "Revoke trust" : "Trust folder"}
             </button>
@@ -76,16 +68,14 @@ export function ProjectSettings({
 
         <ProjectAgentSharing key={JSON.stringify([project.root_path, project.trusted])}
           project={project} disabled={changingTrust || isChangingFolder || isRemoving} saving={savingSharing} />
+      </div>
 
-        <section className="panel danger-panel" aria-labelledby="remove-project-heading">
-          <div className="panel-heading">
-            <div>
-              <h2 id="remove-project-heading">Remove from Devpulse</h2>
-              <p>Deletes this project's saved history, notes and tasks. Your folder is not changed.</p>
-            </div>
-          </div>
-          <div className="panel-body">
-            <button type="button" className="button danger" disabled={busy} onClick={onRemove}>
+      <div className="panel danger-panel">
+        <section className="setting" aria-labelledby="remove-project-heading">
+          <h2 id="remove-project-heading">Remove from Devpulse</h2>
+          <div className="setting-body">
+            <p>Deletes this project's saved history, notes and tasks. Your folder is not changed.</p>
+            <button type="button" className="button danger compact" disabled={busy} onClick={onRemove}>
               {isRemoving ? "Waiting…" : "Remove project"}
             </button>
             <ErrorNotice error={removeError} />

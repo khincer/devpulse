@@ -22,16 +22,15 @@ export function GlobalEnvironment({ project }: { project?: Project }) {
   const needle = query.trim().toLowerCase();
   const shown = names?.filter((name) => name.toLowerCase().includes(needle));
   return (
-    <section className="panel inventory-panel" aria-labelledby="global-environment">
+    <section className="panel" aria-labelledby="global-environment">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">System</p>
           <h2 id="global-environment">Global environment</h2>
           <p>Names from the Devpulse process environment. Values are omitted.</p>
         </div>
         {names?.length ? <span className="env-pill">{names.length} {names.length === 1 ? "name" : "names"}</span> : null}
       </div>
-      <ErrorNotice error={inspection.error} />
+      {inspection.isError ? <div className="request-error"><ErrorNotice error={inspection.error} /></div> : null}
       {!project ? <p className="section-note">Register a project folder to list the environment names.</p> : null}
       {project && inspection.isPending ? <p className="section-note" role="status">Reading environment names…</p> : null}
       {names?.length ? (

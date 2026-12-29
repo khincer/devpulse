@@ -17,6 +17,7 @@ export const commands = {
 	listSnapshots: (projectId: string, options?: InvokeOptions) => typedError<ProjectSnapshot_Serialize[], CoreError>(__TAURI_INVOKE("list_snapshots", { projectId }, options)),
 	compareSnapshots: (projectId: string, previousId: string, currentId: string, options?: InvokeOptions) => typedError<SnapshotDiff | null, CoreError>(__TAURI_INVOKE("compare_snapshots", { projectId, previousId, currentId }, options)),
 	getGitHistory: (projectId: string, cursor: GitHistoryCursor | null, options?: InvokeOptions) => typedError<GitHistoryPage_Serialize, CoreError>(__TAURI_INVOKE("get_git_history", { projectId, cursor }, options)),
+	getGitCommitActivity: (projectId: string, options?: InvokeOptions) => typedError<GitCommitActivity, CoreError>(__TAURI_INVOKE("get_git_commit_activity", { projectId }, options)),
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
@@ -29,6 +30,8 @@ export const commands = {
 	stopCodingSession: (projectId: string, sessionId: string, key: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("stop_coding_session", { projectId, sessionId, key }, options)),
 	getSessionSnapshot: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<SessionSnapshot_Serialize, SessionError>(__TAURI_INVOKE("get_session_snapshot", { projectId, sessionId }, options)),
 	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
+	getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit: number, options?: InvokeOptions) => typedError<SessionPromptPage, SessionError>(__TAURI_INVOKE("get_session_prompts", { projectId, sessionId, after, limit }, options)),
+	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
 	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
 	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
 	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
@@ -284,6 +287,18 @@ export type GitCommit = {
 	author: string,
 	date: string,
 	shallow: boolean,
+};
+
+/**  Commits per day for the last 26 weeks. Weeks start on Sunday and the last one ends today. */
+export type GitCommitActivity = {
+	days: GitCommitDay[],
+};
+
+export type GitCommitDay = {
+	date: string,
+	commits: number,
+	/**  False when a shallow clone may be missing commits from this day. */
+	complete: boolean,
 };
 
 export type GitHistoryCursor = {
@@ -646,6 +661,19 @@ export type SessionPage_Serialize = {
 	has_more: boolean,
 };
 
+/**  What the user typed to start or continue a session. For the user's own screen: never for agent tools or logs. */
+export type SessionPrompt = {
+	/**  Matches the operation of the events that the prompt caused.  */
+	operation_id: string,
+	run_id: string,
+	text: string,
+};
+
+export type SessionPromptPage = {
+	prompts: SessionPrompt[],
+	has_more: boolean,
+};
+
 /**  Who runs a session. Consent for one provider never covers another. */
 export type SessionProviderKind = "fake" | "claude";
 
@@ -664,6 +692,12 @@ export type SessionSnapshot_Serialize = {
 };
 
 export type SessionState = "starting" | "running" | "awaiting_approval" | "idle" | "interrupted" | "failed" | "unknown";
+
+/**  The start of a session's first prompt. */
+export type SessionTitle = {
+	session_id: string,
+	title: string,
+};
 
 export type SessionsChanged = SessionsChanged_Serialize | SessionsChanged_Deserialize;
 

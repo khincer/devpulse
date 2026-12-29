@@ -79,9 +79,8 @@ export function EnvironmentView({ project }: { project: Project }) {
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">Project workspace</p>
           <h1>Environment</h1>
-          <p className="path">{project.name} / Configuration keys</p>
+          <p>Keys found in this project's .env files, and whether each one is set.</p>
         </div>
         <div className="heading-actions">
           <span className="env-privacy-pill" title="Values are never displayed. Only keys and whether they are set are shown.">

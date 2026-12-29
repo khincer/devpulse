@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpulse frontend rebuild: mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Companion to docs/superpowers/plans/2026-12-28-frontend-rebuild.md. All data is sample data. -->
+<style>
+:root { color-scheme: dark; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #f4f4f5; background: #000; }
+* { box-sizing: border-box; }
+body { margin: 0; block-size: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.review { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 16px; border-block-end: 1px solid #303034; }
+.review h1 { margin: 0; font-size: 14px; }
+.review p { margin: 0; color: #b0b0b8; font-size: 13px; }
+.review label { display: flex; gap: 8px; align-items: center; color: #b0b0b8; }
+.review select, .review button { font: inherit; min-block-size: 34px; padding: 4px 10px; color: #f4f4f5; background: #1d1d20; border: 1px solid #85858e; border-radius: 6px; }
+.review button { cursor: pointer; }
+.review button[aria-pressed="true"] { background: #f4f4f5; color: #0c0c0d; font-weight: 600; }
+.review :focus-visible { outline: 2px solid #8fc4ff; outline-offset: 2px; }
+.sizes { display: flex; gap: 6px; }
+.stage { overflow: auto; padding: 16px; display: grid; justify-content: start; align-content: start; }
+.stage iframe { display: block; border: 0; outline: 1px solid #55555c; background: #0c0c0d; transform-origin: 0 0; }
+.stage[data-size="fill"] { padding: 0; }
+</style>
+</head>
+<body>
+<header class="review">
+  <h1>Frontend rebuild mockup</h1>
+  <label>Scenario
+    <select id="scenario">
+      <option value="ready">Overdue task, deployment running</option>
+      <option value="quiet">Clean tree, nothing pending</option>
+      <option value="conflicts">Merge conflicts</option>
+      <option value="capturing">Capture pending</option>
+      <option value="failed">Capture failed</option>
+      <option value="empty">Trusted, no snapshots</option>
+      <option value="loading">Loading</option>
+      <option value="error">History failed to load</option>
+      <option value="untrusted">Untrusted after moving folder</option>
+    </select>
+  </label>
+  <div class="sizes" role="group" aria-label="Window size">
+    <button type="button" data-size="1200x800" aria-pressed="true">1200 × 800</button>
+    <button type="button" data-size="600x500" aria-pressed="false">600 × 500</button>
+    <button type="button" data-size="fill" aria-pressed="false">Fill</button>
+  </div>
+  <p id="info">Sample data</p>
+</header>
+<main class="stage" id="stage"><iframe id="frame" title="Devpulse mockup"></iframe></main>
+
+<template id="app">
+<style>
+:root {
+  color-scheme: dark;
+  --frame: #0c0c0d; --canvas: #141416; --panel: #1d1d20; --selected: #2a2a2e; --pressed: #36363b;
+  --line: #303034; --control: #85858e; --text: #f4f4f5; --muted: #b0b0b8;
+  --accent: #8fc4ff; --accent-ink: #081321; --ok: #92d7a3; --warn: #f5bca6; --bad: #f5a0a0;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--frame);
+}
+* { box-sizing: border-box; }
+:where(h1, h2, h3, p, ul, ol, dl, dd) { margin: 0; padding: 0; }
+:where(ul, ol) { list-style: none; }
+body { margin: 0; }
+button, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .6; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1 { font-size: 30px; line-height: 1.15; letter-spacing: -.025em; font-weight: 600; overflow-wrap: anywhere; }
+h2 { font-size: 15px; line-height: 1.3; font-weight: 600; }
+code, .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+svg { flex: none; }
+time, .num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.warn { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--ok); }
+.sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Shell */
+.shell { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 8px; block-size: 100vh; padding: 8px; }
+.sidebar, .canvas { border: 1px solid var(--line); border-radius: 14px; background: var(--canvas); min-block-size: 0; }
+.sidebar { display: flex; }
+.nav { display: flex; flex-direction: column; inline-size: 100%; min-block-size: 0; padding: 10px; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 16px; font-size: 15px; font-weight: 600; }
+.brand svg { color: var(--accent); }
+.nav-title { display: flex; align-items: center; justify-content: space-between; padding-inline-start: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.nav-title h2 { font: inherit; }
+.icon-button { display: grid; place-items: center; inline-size: 34px; block-size: 34px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+.icon-button:hover { background: var(--selected); color: var(--text); }
+.projects { flex: 1; min-block-size: 0; overflow-y: auto; margin-block-end: 8px; padding: 2px; }
+.nav-item { display: flex; align-items: center; gap: 10px; inline-size: 100%; min-block-size: 38px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); text-align: start; }
+.nav-item span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item:hover { color: var(--text); background: var(--selected); }
+.nav-item[aria-current] { color: var(--text); font-weight: 600; background: var(--selected); border-color: #46464c; }
+.nav-footer { border-block-start: 1px solid var(--line); padding: 8px 2px 0; }
+
+.canvas { display: flex; flex-direction: column; overflow: hidden; }
+.tabs { display: flex; flex: none; overflow-x: auto; scrollbar-width: none; padding-inline: 12px; border-block-end: 1px solid var(--line); }
+.tab { flex: none; min-block-size: 44px; padding: 0 13px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--muted); white-space: nowrap; }
+.tab:hover { color: var(--text); }
+.tab[aria-current] { color: var(--text); font-weight: 600; border-block-end-color: var(--text); }
+.tab:focus-visible { outline-offset: -3px; border-radius: 6px; }
+@property --fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  .tabs {
+    mask: linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to right, #000, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, #000) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: fade-start linear both, fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 40px, calc(100% - 40px) 100%;
+  }
+  @keyframes fade-start { from { --fade-start: 0px; } to { --fade-start: 40px; } }
+  @keyframes fade-end { from { --fade-end: 40px; } to { --fade-end: 0px; } }
+}
+.scroll { flex: 1; min-block-size: 0; overflow-y: auto; outline-offset: -3px; container: view / inline-size; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 28px 28px 40px; }
+
+.compact { display: none; }
+.drawer { inline-size: min(300px, 86vw); block-size: calc(100vh - 16px); max-block-size: none; margin: 8px; padding: 0; border: 1px solid #46464c; border-radius: 14px; background: var(--canvas); color: var(--text); overflow: hidden; }
+.drawer[open] { display: flex; }
+.drawer .brand { padding-block-end: 8px; }
+.drawer .brand button { margin-inline-start: auto; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: #000a; overflow: hidden; overscroll-behavior: contain; }
+
+/* Controls and panels */
+.button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; min-block-size: 38px; padding: 7px 14px; border: 1px solid var(--control); border-radius: 8px; background: transparent; font-weight: 600; text-align: start; }
+.button:hover:not(:disabled) { background: var(--selected); }
+.button:active:not(:disabled) { background: var(--pressed); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.button.primary:hover:not(:disabled) { background: #b1d6ff; }
+.link { padding: 2px; border: 0; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--text); }
+select { min-block-size: 38px; max-inline-size: 100%; padding: 6px 10px; border: 1px solid var(--control); border-radius: 8px; background: var(--panel); }
+.panel { min-inline-size: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 14px 18px; }
+.panel-body { padding: 0 18px 16px; }
+.rows > li { border-block-start: 1px solid var(--line); }
+.heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 20px; }
+.heading > div:first-child { min-inline-size: 0; }
+.path { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; margin-block-start: 6px; color: var(--muted); }
+
+/* Overview status */
+.status { padding: 20px; }
+.status-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 20px; }
+.branch { display: flex; align-items: center; gap: 9px; font: 600 16px/1.4 var(--mono); overflow-wrap: anywhere; }
+.branch svg { color: var(--muted); }
+.status-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.status-list .where { grid-column: 1 / -1; min-block-size: 50px; padding-inline-end: 190px; margin-block-end: 8px; }
+.status.has-counts { position: relative; }
+.status.has-counts .action { position: absolute; inset: 20px 20px auto auto; }
+.count { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); }
+.count b { display: block; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.count span { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.count[data-zero] b { color: var(--muted); font-weight: 400; }
+.count[data-alert] b, .count[data-alert] span { color: var(--warn); }
+.notice { display: flex; gap: 9px; margin-block-start: 14px; padding: 10px 12px; border: 1px solid #986657; border-radius: 8px; background: #372923; color: var(--warn); }
+.status-copy { max-inline-size: 54ch; }
+.status-copy p { color: var(--muted); margin-block-start: 4px; }
+
+.next { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.next .panel { display: flex; flex-direction: column; }
+.next .panel-body { flex: 1; }
+.next-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 9px 18px; }
+.next .next-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.next h3 { font-size: 14px; font-weight: 600; }
+
+/* History */
+.track { display: grid; grid-template-columns: repeat(36, minmax(0, 1fr)); gap: 3px; align-items: end; block-size: 74px; padding: 16px 18px 14px; border-block: 1px solid var(--line); background: var(--canvas); }
+.track i { block-size: 5px; border-radius: 2px; background: #2a2a2e; }
+.bar { position: relative; display: block; padding: 0; border: 0; border-radius: 2px 2px 0 0; background: #85858e; }
+.bar:hover { background: var(--text); }
+.bar[aria-pressed="true"] { background: var(--accent); }
+.bar[data-latest]::before, .bar[aria-pressed="true"]::after { content: ""; position: absolute; inset-inline-start: 50%; translate: -50% 0; }
+.bar[data-latest]::before, .key-latest { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--text); }
+.bar[data-latest]::before { inset-block-end: calc(100% + 4px); }
+.bar[aria-pressed="true"]::after, .key-viewing { inline-size: 10px; block-size: 7px; background: var(--accent); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.bar[aria-pressed="true"]::after { inset-block-start: calc(100% + 4px); }
+.legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 8px 18px; color: var(--muted); font-size: 13px; }
+.legend i { display: inline-block; margin-inline: 10px 5px; }
+.history-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 18px 14px; }
+.history-tools > div { margin-inline-end: auto; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block-start: 1px solid var(--line); }
+.facts > div { padding: 12px 18px; min-inline-size: 0; }
+.facts > div + div { border-inline-start: 1px solid var(--line); }
+.facts dt { color: var(--muted); font-size: 13px; }
+.facts dd { font-weight: 600; overflow-wrap: anywhere; }
+.old-note { padding: 12px 18px; border-block-start: 1px solid var(--line); color: var(--warn); font-size: 13px; }
+.diff { padding: 0 18px 14px; color: var(--muted); }
+
+/* The rail follows the status panel in the source, so stacking keeps next actions near the top. */
+.overview { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 28cqi, 380px); grid-template-rows: auto auto 1fr; gap: 16px; align-items: start; }
+.overview > * { grid-column: 1; }
+.overview > .rail { grid-area: 1 / 2 / span 3; }
+.rail, .rail-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.stack { display: grid; gap: 16px; align-content: start; }
+.access { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 12px 18px; }
+.access span { display: inline-flex; align-items: center; gap: 7px; }
+
+/* Dense views */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.pill { display: inline-block; padding: 1px 8px; border: 1px solid #46464c; border-radius: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pill.strong { color: var(--text); font-weight: 600; }
+.strip { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.day { padding: 8px 18px 4px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.commit { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 64px 66px; gap: 10px; align-items: center; inline-size: 100%; min-block-size: 38px; padding: 0 18px; border: 0; background: none; text-align: start; }
+.commit svg { align-self: stretch; }
+.commit .subject, .row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit:hover, .record:hover { background: #242428; }
+.commit[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px #55555c; font-weight: 600; }
+.commit:focus-visible, .record:focus-visible { outline-offset: -2px; }
+.commit-detail { display: grid; gap: 8px; padding: 12px 18px 14px 72px; background: var(--canvas); }
+.commit-detail div { display: grid; grid-template-columns: 74px minmax(0, 1fr); }
+.commit-detail dt { color: var(--muted); }
+.file { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; padding: 6px 18px; }
+.file b { align-self: start; text-align: center; font: 600 12px/20px var(--mono); border-radius: 4px; background: var(--selected); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 18px; }
+.toolbar > :first-child { margin-inline-end: auto; }
+.record { display: grid; grid-template-columns: minmax(0, 1fr) 104px 118px 74px; gap: 12px; align-items: center; inline-size: 100%; padding: 10px 18px; border: 0; background: none; text-align: start; }
+.record strong { display: block; font-weight: 600; }
+.state { display: inline-flex; align-items: center; gap: 7px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; border-block-start: 1px solid var(--line); }
+.tiles div { padding: 12px 18px; } .tiles div:nth-child(even) { border-inline-start: 1px solid var(--line); }
+.tiles div:nth-child(n + 3) { border-block-start: 1px solid var(--line); }
+.tiles dd { font-size: 24px; line-height: 1.2; font-weight: 600; } .tiles dt { color: var(--muted); font-size: 13px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters button { min-block-size: 34px; padding: 4px 11px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); }
+.filters button[aria-pressed="true"] { border-color: var(--control); background: var(--selected); color: var(--text); font-weight: 600; }
+.task { display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px 126px; gap: 12px; align-items: center; padding: 8px 18px; }
+.task-title { padding: 4px 0; border: 0; background: none; text-align: start; font-weight: 600; }
+.task-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.details { inline-size: min(440px, calc(100vw - 32px)); padding: 0; border: 1px solid #46464c; border-radius: 14px; background: var(--panel); color: var(--text); }
+.details dl { padding: 0 18px 18px; } .details dl div { display: grid; grid-template-columns: 110px minmax(0, 1fr); padding-block: 8px; border-block-start: 1px solid var(--line); }
+.details dt { color: var(--muted); }
+.toast { position: fixed; inset: auto auto 20px 50%; translate: -50% 0; inline-size: max-content; max-inline-size: 90vw; padding: 9px 14px; border: 1px solid var(--control); border-radius: 8px; background: #000; }
+.toast:empty { display: none; }
+
+@container view (max-width: 820px) {
+  .split, .overview { grid-template-columns: minmax(0, 1fr); }
+  .overview { grid-template-rows: none; }
+  .overview > .rail { grid-area: auto; }
+  .next, .rail-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container view (max-width: 640px) {
+  .page { padding: 18px 16px 28px; gap: 12px; }
+  h1 { font-size: 28px; }
+  .heading { flex-wrap: nowrap; align-items: start; }
+  .path { flex-wrap: nowrap; }
+  .path .mono { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path .link { flex: none; }
+  .status { padding: 16px; }
+  .status.has-counts { display: flex; flex-direction: column; gap: 12px; }
+  .status.has-counts .action { position: static; }
+  .status .action, .status .action .button { inline-size: 100%; }
+  .status-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .status-list .where { padding: 0; margin: 0; }
+  .count { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; padding: 8px 12px; }
+  .count b { font-size: 26px; }
+  .next, .rail-side { grid-template-columns: minmax(0, 1fr); }
+  .overview, .rail, .next, .rail-side { gap: 12px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts > div:nth-child(3) { border-inline-start: 0; }
+  .facts > div:nth-child(n + 3) { border-block-start: 1px solid var(--line); }
+  .commit { grid-template-columns: 44px minmax(0, 1fr) 60px; }
+  .commit .refs, .commit code { display: none; }
+  .commit-detail { padding-inline-start: 18px; }
+  .record { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .task { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .task .milestone { display: none; }
+  .task .due { grid-area: 2 / 1; } .task select { grid-area: 1 / 2 / 3 / 3; }
+}
+/* Git */
+.git-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-areas: "activity tree" "pulls tree" "history history"; grid-template-rows: auto 1fr; gap: 16px; align-items: start; }
+.git-grid > [data-area="activity"] { grid-area: activity; } .git-grid > [data-area="tree"] { grid-area: tree; }
+.git-grid > [data-area="pulls"] { grid-area: pulls; } .git-grid > [data-area="history"] { grid-area: history; }
+.heat { position: relative; display: grid; grid-template-columns: 30px repeat(26, minmax(0, 15px)); gap: 3px; padding: 0 18px; color: var(--muted); font-size: 12px; line-height: 1; }
+.heat span { white-space: nowrap; align-self: center; }
+.heat i, .scale i { display: block; aspect-ratio: 1; border-radius: 3px; background: #2f2f34; }
+.heat i:hover { outline: 2px solid var(--text); outline-offset: 0; }
+[data-level="1"] { background: #2a527c !important; } [data-level="2"] { background: #3a73ad !important; }
+[data-level="3"] { background: #5a9be0 !important; } [data-level="4"] { background: #8fc4ff !important; }
+.heat-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 12px 18px 16px; }
+.scale { display: flex; gap: 10px; color: var(--muted); font-size: 12px; }
+.scale span { display: inline-flex; align-items: center; gap: 5px; } .scale i { inline-size: 11px; }
+.tip { position: fixed; z-index: 5; padding: 5px 9px; border: 1px solid var(--control); border-radius: 7px; background: #000; font-size: 13px; pointer-events: none; white-space: nowrap; }
+.week-table { max-block-size: 190px; overflow-y: auto; margin: 0 18px; border: 1px solid var(--line); border-radius: 8px; }
+.week-table table { inline-size: 100%; border-collapse: collapse; } .week-table :is(th, td) { padding: 5px 12px; text-align: start; font-weight: 400; }
+.week-table thead { color: var(--muted); font-size: 13px; } .week-table tbody tr { border-block-start: 1px solid var(--line); } .week-table :is(th, td):last-child { text-align: end; }
+
+/* Sessions */
+#view:has(.chat) { block-size: 100%; }
+.chat { display: grid; grid-template: minmax(0, 1fr) / 270px minmax(0, 1fr); block-size: 100%; }
+.threads { display: flex; flex-direction: column; min-block-size: 0; border-inline-end: 1px solid var(--line); }
+.threads header { display: flex; align-items: center; justify-content: space-between; padding: 20px 12px 12px 20px; }
+.threads h1 { font-size: 22px; } .threads ul { flex: 1; min-block-size: 0; overflow-y: auto; padding: 2px 10px; }
+.threads > p { padding: 12px 20px 16px; border-block-start: 1px solid var(--line); }
+.thread { display: grid; gap: 2px; inline-size: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; text-align: start; }
+.thread > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread:hover { background: #1f1f22; } .thread[aria-pressed="true"] { background: var(--selected); border-color: #55555c; } .thread[aria-pressed="true"] > span:first-child { font-weight: 600; }
+.thread:focus-visible { outline-offset: -2px; }
+.thread-picker, .narrow-only { display: none; }
+.conversation header .state { flex: none; white-space: nowrap; }
+.conversation { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; }
+.conversation > header { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 24px; border-block-end: 1px solid var(--line); }
+.conversation > header > div { min-inline-size: 0; } .conversation h2, .conversation header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript { position: relative; overflow-y: auto; padding: 20px 24px; overscroll-behavior: contain; } .transcript:focus-visible { outline-offset: -3px; }
+.transcript ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.transcript li { min-inline-size: 0; } .transcript time { color: var(--muted); font-size: 12px; }
+.mine { justify-self: end; display: grid; justify-items: end; gap: 4px; max-inline-size: min(82%, 68ch); }
+.mine p { padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: var(--selected); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply { display: grid; gap: 4px; max-inline-size: 82ch; } .reply p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { color: var(--muted); font-size: 13px; } .steps summary { inline-size: fit-content; padding: 3px 0; cursor: pointer; }
+.steps ul { margin: 4px 0 0 5px; padding-inline-start: 14px; border-inline-start: 1px solid var(--line); } .steps li { padding: 3px 0; overflow-wrap: anywhere; }
+.note { color: var(--muted); font-size: 13px; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; max-inline-size: 82ch; padding: 12px 14px; border: 1px solid #986657; border-radius: 12px; background: #2b2422; }
+.composer { padding: 12px 24px 18px; border-block-start: 1px solid var(--line); }
+.composer > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.composer textarea { field-sizing: content; block-size: auto; min-block-size: 40px; max-block-size: 8lh; resize: none; align-self: end; }
+.composer .button { min-block-size: 40px; } .composer p { padding-block-start: 6px; }
+.composer { position: relative; }
+.unseen { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.config pre { margin: 6px 0 2px; padding: 10px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); font: 13px/1.55 var(--mono); }
+textarea, input { inline-size: 100%; padding: 8px 10px; border: 1px solid var(--control); border-radius: 8px; background: var(--canvas); color: var(--text); font: inherit; }
+textarea { resize: vertical; min-block-size: 64px; } :is(textarea, input):disabled { opacity: .6; }
+
+/* Monitoring and Terraform */
+.check { display: grid; grid-template-columns: minmax(0, 1fr) 130px 150px 92px; gap: 12px; align-items: center; padding: 10px 18px; }
+.check strong { font-weight: 600; }
+.config { display: grid; gap: 10px; } .config li { color: var(--muted); font-size: 13px; margin-inline-start: 16px; list-style: disc; }
+.runs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.plan-counts { display: grid; grid-template-columns: repeat(4, 1fr); border-block-start: 1px solid var(--line); }
+.plan-counts div { padding: 10px 18px; } .plan-counts div + div { border-inline-start: 1px solid var(--line); }
+.plan-counts dt { color: var(--muted); font-size: 13px; } .plan-counts dd { font-size: 24px; line-height: 1.25; font-weight: 600; } .plan-counts [data-zero] { color: var(--muted); font-weight: 400; }
+.run { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 9px 18px; }
+.topology { overflow-x: auto; border-block: 1px solid var(--line); background: var(--canvas); }
+.topology svg { display: block; }
+.topology rect { fill: var(--panel); stroke: #55555c; } .topology text { fill: var(--text); font: 13px var(--mono); } .topology .kind { fill: var(--muted); font: 12px "Segoe UI", sans-serif; }
+.topology .edge { fill: none; stroke: var(--control); stroke-width: 1.5; }
+.dependencies { columns: 2; column-gap: 28px; padding: 0 18px 14px; } .dependencies li { break-inside: avoid; padding-block: 7px; }
+.pill svg { vertical-align: -2px; }
+
+/* Plan */
+.task { grid-template-columns: minmax(0, 1fr) 130px 130px 126px; }
+.milestones > li { display: grid; gap: 4px; padding: 14px 18px; }
+.milestones .line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+.milestones button.task-title { font-weight: 400; }
+.side-panel { inline-size: min(440px, calc(100vw - 16px)); block-size: calc(100vh - 16px); max-block-size: none; margin: 8px 8px 8px auto; overflow-y: auto; }
+.side-panel section { padding: 14px 18px; border-block-start: 1px solid var(--line); }
+.side-panel h3 { font-size: 14px; margin-block-end: 4px; }
+.form { display: grid; gap: 12px; padding: 0 18px 18px; } .form label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; } .form :is(input, select, textarea) { color: var(--text); font-size: 14px; }
+@container view (min-width: 1040px) {
+  .git-grid { grid-template-columns: minmax(0, 1fr) 360px; grid-template-areas: "activity pulls" "history tree"; }
+}
+@container view (max-width: 820px) {
+  .git-grid, .runs { grid-template-columns: minmax(0, 1fr); }
+  .git-grid { grid-template-areas: "activity" "pulls" "tree" "history"; grid-template-rows: none; }
+  .chat { grid-template-columns: minmax(0, 1fr); } .threads, .thread-title { display: none; }
+  .thread-picker { display: block; flex: 1; min-inline-size: 0; } .narrow-only { display: inline-block; }
+  .conversation > header { padding: 10px 16px; } .transcript { padding: 14px 16px; } .composer { padding: 10px 16px 12px; }
+}
+@container view (max-width: 640px) {
+  .git-grid, .runs { gap: 12px; }
+  .check { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; } .check .reading { grid-row: 2; } .check time { justify-self: end; }
+  .dependencies { columns: 1; }
+  .task { grid-template-columns: minmax(0, 1fr) auto; }
+}
+@media (max-width: 899px) {
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+  .sidebar { display: none; }
+  .compact { display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
+  .compact .button { min-block-size: 36px; padding-inline: 10px; }
+  .compact strong { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picked { animation: appear .16s ease-out; }
+  @keyframes appear { from { opacity: 0; } }
+}
+@media (forced-colors: active) {
+  .nav-item[aria-current], .commit[aria-pressed="true"], .filters button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .track i, .bar, .bar::before, .bar::after, .legend i { forced-color-adjust: none; }
+  .bar, .bar[data-latest]::before, .key-latest { background: CanvasText; }
+  .bar[aria-pressed="true"], .bar[aria-pressed="true"]::after, .key-viewing { background: Highlight; }
+}
+</style>
+<div class="shell">
+  <div class="compact">
+    <button type="button" class="button" id="menu" aria-haspopup="dialog"></button>
+    <strong id="where"></strong>
+  </div>
+  <aside class="sidebar" aria-label="Workspace sidebar"><div class="nav" id="side"></div></aside>
+  <main class="canvas" id="workspace" tabindex="-1">
+    <nav class="tabs" id="tabs" aria-label="Workspace sections"></nav>
+    <div class="scroll" id="scroll"><div id="view"></div></div>
+  </main>
+</div>
+<dialog class="drawer" id="drawer" aria-label="Projects and navigation" closedby="any"><div class="nav" id="drawer-nav"></div></dialog>
+<dialog class="details" id="details" aria-labelledby="details-title" closedby="any"></dialog>
+<dialog class="details side-panel" id="task-panel" aria-labelledby="panel-title" closedby="any"></dialog>
+<div class="tip" id="tip" aria-hidden="true" hidden></div>
+<p class="toast" id="toast" role="status"></p>
+<script>
+const $ = (selector) => document.querySelector(selector);
+const paths = {
+  pulse: '<path d="M2 12h5l2.5-6 4 12 2.5-6H22"/>',
+  add: '<path d="M12 5v14m-7-7h14"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  snapshot: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 14h3l2-4 2 4h3"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10m12-10c0 5-3 5-6 5H6"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  deployment: '<path d="M6 7v10m5-12h9m-9 7h9m-9 7h9"/><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/>',
+  settings: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+  plug: '<path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  alert: '<path d="M12 4 2.8 19.5h18.4zM12 10v4m0 2.8v.2"/>',
+  refresh: '<path d="M20 10a8 8 0 1 0-1.5 7m1.5-13v6h-6"/>',
+};
+const icon = (name, size = 18) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
+
+const projects = [
+  { name: "devpulse", path: "D:\\projects\\devpulse" },
+  { name: "atlas-api", path: "D:\\projects\\atlas-api" },
+  { name: "customer-notifications-service-eu-west", path: "D:\\work\\clients\\northwind\\services\\customer-notifications-service-eu-west" },
+  { name: "infra-live", path: "D:\\projects\\infra-live" },
+];
+const views = ["Overview", "Plan", "Sessions", "Git", "Deployments", "Monitoring", "Terraform", "Environment"];
+const totals = [3, 5, 9, 14, 6, 0, 2, 4, 11, 18, 22, 7, 1, 0, 3, 6, 8, 13, 5, 2, 9, 12, 17, 10];
+const sampleHistory = () => totals.map((total, index) => {
+  const staged = Math.floor(total / 4), untracked = Math.floor(total / 3);
+  const old = index < 14;
+  return {
+    staged, unstaged: total - staged - untracked, untracked, conflicted: 0,
+    branch: old ? "feat/session-stop-locks" : "main", sha: old ? "8844362" : "f05aa0a",
+    upstream: old ? "Not configured" : "origin/main", ahead: old ? null : 2, behind: old ? null : 0,
+    time: `Dec ${5 + index}, ${9 + index % 8}:${String(10 + index * 7 % 50)} AM`.replace(/ (1[2-6]):(\d+) AM/, (_, hour, minute) => ` ${hour === "12" ? 12 : hour - 12}:${minute} PM`),
+  };
+});
+
+const app = { scenario: "ready", project: 0, view: "Overview", snapshots: [], picked: null, comparing: false, trusted: true, capturing: false, commit: null, filter: "All", moved: false, weeks: false, session: 0, prompt: "", checking: false, checked: "4:20 PM", dependencies: false, section: "Tasks" };
+let captureTimer;
+// Scenarios describe the first project; the others are always trusted.
+const isTrusted = () => app.trusted || app.project !== 0;
+
+function setScenario(name) {
+  clearTimeout(captureTimer);
+  Object.assign(app, { scenario: name, project: 0, view: "Overview", picked: null, comparing: false, trusted: name !== "untrusted", capturing: name === "capturing", moved: name === "untrusted" });
+  app.snapshots = name === "empty" ? [] : sampleHistory();
+  const latest = app.snapshots.at(-1);
+  if (name === "quiet") Object.assign(latest, { staged: 0, unstaged: 0, untracked: 0 });
+  if (name === "conflicts") latest.conflicted = 2;
+  render();
+  $("#scroll").scrollTop = 0;
+}
+
+function navigation(inDrawer) {
+  const appView = (name, symbol) => `<button type="button" class="nav-item" data-key="${inDrawer}-${name}" data-go="${name}" ${app.view === name ? 'aria-current="page"' : ""}>${icon(symbol)}<span>${name}</span></button>`;
+  return `<div class="brand">${icon("pulse", 22)}Devpulse${inDrawer ? `<button type="button" class="icon-button" data-close aria-label="Close navigation" autofocus>${icon("close")}</button>` : ""}</div>
+    <div class="nav-title"><h2>Projects</h2><button type="button" class="icon-button" data-stub="Add project" aria-label="Add project" title="Add project">${icon("add")}</button></div>
+    <ul class="projects">${projects.map((project, index) => `<li><button type="button" class="nav-item" data-key="${inDrawer}-project-${index}" data-project="${index}" title="${project.path}" ${index === app.project ? 'aria-current="true"' : ""}>${icon("folder")}<span>${project.name}</span>${index === 0 && !app.trusted ? `${icon("lock", 14)}<b class="sr">Not trusted</b>` : ""}</button></li>`).join("")}</ul>
+    <div class="nav-footer">${appView("Approvals", "lock")}${appView("Reminders", "clock")}${appView("Settings", "settings")}</div>`;
+}
+
+function statusPanel() {
+  const latest = app.snapshots.at(-1);
+  const capture = `<button type="button" class="button primary" data-key="capture" data-capture ${app.capturing ? "disabled" : ""}>${icon("snapshot")}${app.capturing ? "Capturing…" : "Capture snapshot"}</button>`;
+  const message = (title, text, action = "") => `<section class="panel status" aria-label="Git status"><div class="status-top"><div class="status-copy" role="status"><h2>${title}</h2><p>${text}</p></div><div class="action">${action}</div></div></section>`;
+  if (!isTrusted()) return message("This folder isn't trusted yet", "Devpulse needs your trust to read Git here. The project folder changed, so earlier counts may describe the previous folder and are hidden.", `<button type="button" class="button primary" data-key="capture" data-trust>${icon("lock")}Trust folder</button>`);
+  if (app.scenario === "loading") return message("Loading Git status…", "Reading saved snapshots for this project.", capture);
+  if (app.scenario === "error") return message("Git status couldn't be loaded", "Saved snapshots could not be read, so no counts are shown. Retry from Snapshot history.", capture);
+  if (!latest) return message("No Git status recorded", "Capture a snapshot to record your branch, local changes, and upstream drift.", capture);
+  const counts = [["Staged", latest.staged], ["Unstaged", latest.unstaged], ["Untracked", latest.untracked], ["Conflicts", latest.conflicted]];
+  return `<section class="panel status has-counts" aria-label="Git status">
+    <ul class="status-list" aria-label="Latest Git status">
+      <li class="where"><div class="branch">${icon("branch")}${latest.branch}</div><p class="muted small">Captured <time>${latest.time}</time></p></li>
+      ${counts.map(([label, value]) => `<li class="count" ${value ? "" : "data-zero"} ${label === "Conflicts" && value ? "data-alert" : ""}><b>${value}</b><span>${label === "Conflicts" && value ? icon("alert", 15) : ""}${label}</span></li>`).join("")}
+    </ul>
+    <div class="action">${capture}</div>
+    ${app.scenario === "failed" ? `<p class="notice" role="alert">${icon("alert")}<span>Snapshot failed: Git didn't respond in time. These counts are from the last saved snapshot.</span></p>` : ""}
+  </section>`;
+}
+
+function nextUp() {
+  const quiet = app.scenario === "quiet";
+  const plan = quiet ? '<div class="panel-body"><p class="muted">2 open tasks, none with a due date.</p></div>' : `<ul class="rows">
+      <li class="next-row"><span>Document session stop behavior</span><span class="warn">Overdue, Dec 26</span></li>
+      <li class="next-row"><span>Review Windows installer signing</span><span class="muted">Due Jan 4</span></li></ul>`;
+  const delivery = !isTrusted() ? '<p class="muted">Trust this folder to check delivery activity.</p>'
+    : quiet ? '<p class="muted">Idle. No checks or deployments are running.</p>'
+    : '<h3>Deploying to staging</h3><p class="muted">Step: Publish image<br>release.yml</p>';
+  return `<div class="next">
+    <section class="panel" aria-label="Project plan"><div class="panel-head"><h2>Project plan</h2><button type="button" class="link" data-go="Plan">Open plan</button></div>${plan}</section>
+    <section class="panel" aria-label="Delivery activity"><div class="panel-head"><h2>Delivery activity</h2>${isTrusted() && !quiet ? '<button type="button" class="link" data-go="Deployments">View run</button>' : ""}</div><div class="panel-body">${delivery}</div></section>
+  </div>`;
+}
+
+function historyPanel() {
+  const head = `<div class="panel-head"><h2>${isTrusted() ? "Snapshot history" : "Saved captures"}</h2>${isTrusted() ? "" : '<span class="muted small">May describe the previous folder</span>'}</div>`;
+  const wrap = (body) => `<section class="panel" aria-label="Snapshot history">${head}${body}</section>`;
+  if (app.scenario === "loading") return wrap('<div class="panel-body muted" role="status">Loading snapshot history…</div>');
+  if (app.scenario === "error") return wrap(`<div class="panel-body"><p class="notice" role="alert" style="margin:0 0 12px">${icon("alert")}<span>Unable to read saved snapshots.</span></p><button type="button" class="button" data-retry>Retry history</button></div>`);
+  if (!app.snapshots.length) return wrap('<div class="panel-body muted">Each snapshot you capture appears here as a bar.</div>');
+  const last = app.snapshots.length - 1, index = app.picked ?? last, shot = app.snapshots[index];
+  const total = (item) => item.staged + item.unstaged + item.untracked + item.conflicted;
+  const busiest = Math.max(1, ...app.snapshots.map(total));
+  const old = index !== last, previous = app.snapshots[index - 1];
+  const change = (key, label) => { const value = shot[key] - previous[key]; return value ? `${label} ${value > 0 ? "+" : ""}${value}` : ""; };
+  const diff = app.comparing && previous ? [shot.branch !== previous.branch && "Branch changed", shot.sha !== previous.sha && "Commit changed", change("staged", "Staged"), change("unstaged", "Unstaged"), change("untracked", "Untracked"), change("conflicted", "Conflicts")].filter(Boolean).join(" · ") || "No changes in the recorded Git summary." : "";
+  return wrap(`<div class="track" role="group" aria-label="Snapshot history, oldest to newest">
+      ${"<i></i>".repeat(36 - app.snapshots.length)}
+      ${app.snapshots.map((item, i) => `<button type="button" class="bar" data-key="bar-${i}" data-bar="${i}" tabindex="${i === index ? 0 : -1}" aria-pressed="${i === index}" ${i === last ? "data-latest" : ""} title="${item.time}: ${total(item)} changed" aria-label="${item.time}: ${total(item) || "Clean, 0"} changed files${i === last ? " (latest)" : ""}" style="block-size:${6 + Math.round(total(item) / busiest * 34)}px"></button>`).join("")}
+    </div>
+    <div class="legend"><span>Bar height is the number of changed files.</span><span><i class="key-viewing"></i>Viewing<i class="key-latest"></i>Latest</span></div>
+    <div class="history-tools"><div><strong class="${old ? "warn" : ""}">${old ? "Historical snapshot" : isTrusted() ? "Latest snapshot" : "Most recent saved capture"}</strong><br><time class="muted small">${shot.time}</time></div>
+      <select data-key="picker" id="picker" aria-label="Snapshot history">${app.snapshots.map((item, i) => `<option value="${i}" ${i === index ? "selected" : ""}>${item.time}${i === last ? " (latest)" : ""}</option>`).reverse().join("")}</select>
+      ${previous ? `<button type="button" class="button" data-key="compare" data-compare aria-expanded="${app.comparing}">Compare with previous</button>` : ""}</div>
+    ${diff ? `<p class="diff">${diff}</p>` : ""}
+    <div class="${app.picked === null ? "" : "picked"}">
+    ${old ? `<p class="old-note">This is a saved state, not your current working tree.</p><dl class="facts num">${[["Staged", shot.staged], ["Unstaged", shot.unstaged], ["Untracked", shot.untracked], ["Conflicts", shot.conflicted]].map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join("")}</dl>` : ""}
+    <dl class="facts"><div><dt>Branch</dt><dd class="mono">${shot.branch}</dd></div><div><dt>Commit</dt><dd class="mono">${shot.sha}</dd></div><div><dt>Upstream</dt><dd class="mono">${shot.upstream}</dd></div><div><dt>Ahead / behind</dt><dd class="num">${shot.ahead === null ? "n/a" : `${shot.ahead} / ${shot.behind}`}</dd></div></dl></div>`);
+}
+
+function overview() {
+  const project = projects[app.project];
+  const path = app.moved && app.project === 0 ? "D:\\relocated\\devpulse" : project.path;
+  return `<div class="page">
+    <header class="heading"><div><h1>${project.name}</h1><div class="path"><span class="mono" title="${path}">${path}</span><button type="button" class="link" data-stub="Copy path">Copy path</button></div></div>
+      <button type="button" class="button" data-stub="Project settings">${icon("settings")}Project settings</button></header>
+    <div class="overview">
+      ${statusPanel()}
+      <div class="rail">${nextUp()}<div class="rail-side"><section class="panel" aria-label="Terraform check"><div class="panel-head"><h2>Terraform check</h2></div><div class="panel-body muted">${isTrusted() ? "Configuration read<br>Checked Dec 28, 3:37 PM" : "Trust this folder to enable background checks."}</div></section>
+      <section class="panel access small" aria-label="Project access"><span>${icon("lock", 15)}${isTrusted() ? "Trusted" : "Not trusted"}</span><span>${icon("plug", 15)}Agent sharing off</span><button type="button" class="link" data-stub="Manage access">Manage</button></section></div></div>
+      ${historyPanel()}
+      <section class="panel" aria-label="Notes"><div class="panel-head"><h2>Notes</h2><button type="button" class="link" data-stub="Edit note">Edit note</button></div><div class="panel-body muted">Check the installer on a clean Windows profile before tagging 0.6.0.</div></section>
+    </div></div>`;
+}
+
+const commits = [
+  ["Dec 28", "f05aa0a", "Merge branch 'feat/session-stop-locks' into main", "11:42 AM", ["HEAD", "main"], "merge"],
+  ["", "8844362", "fix(sessions): keep reading a run's output while saving fails", "11:20 AM", ["feat/session-stop-locks"], "side"],
+  ["", "61bfeb6", "feat(sessions): record live run activity and conversation IDs", "9:05 AM", [], "side"],
+  ["Dec 27", "5d76940", "fix(sessions): keep a run's final status and log failed starts", "4:48 PM", [], "side"],
+  ["", "96e7142", "feat(sessions): add provider consent and simulated MCP approvals", "2:16 PM", ["origin/main"], "base"],
+  ["Dec 23", "d67afc7", "feat: put project status and next actions first in Overview", "11:05 AM", [], "line"],
+  ["", "da2d0b2", "feat: remove a project from Devpulse", "9:31 AM", [], "line"],
+];
+function lane(kind) {
+  const main = '<path d="M10 0V38" stroke="#8fc4ff"/>', side = '<path d="M30 0V38" stroke="#92d7a3"/>';
+  const art = { merge: `<path d="M10 19V38" stroke="#8fc4ff"/><path d="M10 19C10 32 30 24 30 38" stroke="#92d7a3"/><circle cx="10" cy="19" r="5" fill="#8fc4ff"/>`,
+    side: `${main}${side}<circle cx="30" cy="19" r="4" fill="#92d7a3"/>`,
+    base: `${main}<path d="M30 0C30 13 10 7 10 19" stroke="#92d7a3"/><circle cx="10" cy="19" r="4" fill="#8fc4ff"/>`,
+    line: `${main}<circle cx="10" cy="19" r="4" fill="#8fc4ff"/>` }[kind];
+  return `<svg aria-hidden="true" width="44" height="38" fill="none" stroke-width="2">${art}</svg>`;
+}
+const records = [
+  ["Release 0.5.0", "GitHub", "staging", "In progress", "11:46 AM"],
+  ["Publish docs", "Vercel", "production", "Succeeded", "10:12 AM"],
+  ["Release 0.5.0", "GitHub", "production", "Failed", "9:38 AM"],
+  ["Preview for installer smoke test", "Vercel", "preview", "Succeeded", "9:02 AM"],
+];
+const outcome = (state) => `<span class="state ${state === "Failed" ? "bad" : state === "Succeeded" ? "ok" : ""}">${icon(state === "Failed" ? "alert" : state === "Succeeded" ? "check" : "clock", 15)}${state}</span>`;
+function deployments() {
+  return `<div class="page"><header class="heading"><div><h1>Deployments</h1><p class="muted">Deployments fetched from providers for this project.</p></div><button type="button" class="button primary" data-stub="Refresh history">${icon("refresh")}Refresh history</button></header>
+    <div class="split"><section class="panel" aria-label="Deployment history" style="overflow:hidden"><div class="toolbar"><h2>Monday, December 28</h2><button type="button" class="button" data-stub="Previous day">Previous day</button><button type="button" class="button" disabled>Next day</button><select aria-label="Provider"><option>All providers</option><option>GitHub</option><option>Vercel</option></select></div>
+      <ol class="rows">${records.map(([title, provider, environment, state, time], index) => `<li><button type="button" class="record" data-record="${index}" aria-haspopup="dialog"><span><strong class="row-title">${title}</strong><span class="muted small">${provider}</span></span><span><span class="pill">${environment}</span></span>${outcome(state)}<time class="muted small">${time}</time></button></li>`).join("")}</ol></section>
+    <div class="stack"><section class="panel" aria-label="Latest by environment"><div class="panel-head"><h2>Latest by environment</h2></div><ul class="rows"><li class="next-row"><span>staging</span>${outcome("In progress")}</li><li class="next-row"><span>production</span>${outcome("Succeeded")}</li><li class="next-row"><span>preview</span>${outcome("Succeeded")}</li></ul></section>
+      <section class="panel" aria-label="Deployments, last 7 days"><div class="panel-head"><h2>Last 7 days</h2></div><dl class="tiles num"><div><dt>Total</dt><dd>12</dd></div><div><dt>Succeeded</dt><dd>9</dd></div><div><dt>Failed</dt><dd>2</dd></div><div><dt>In progress</dt><dd>1</dd></div></dl></section></div></div></div>`;
+}
+
+const notMocked = () => `<div class="page"><header class="heading"><h1>${app.view}</h1></header><section class="panel"><div class="panel-head"><h2>Not included in this mockup</h2></div><p class="panel-body muted">This view follows the same patterns in step 3 of the plan.</p></section></div>`;
+
+const escape = (text) => String(text).replace(/[&<>"]/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[mark]);
+const button = (label, attributes, symbol = "", kind = "") => `<button type="button" class="button ${kind}" ${attributes}>${symbol ? icon(symbol) : ""}${label}</button>`;
+
+// Weeks start on Sunday. The last column stops at the mockup's "today", Monday, December 28, 2026.
+const dayCount = 25 * 7 + 2, firstDay = Date.UTC(2026, 6, 5);
+const activity = Array.from({ length: dayCount }, (_, index) => {
+  const date = new Date(firstDay + index * 864e5), weekday = index % 7;
+  const noise = Math.floor((Math.sin(index * 12.9898) * 43758.5453 % 1 + 1) % 1 * 17), quiet = [7, 8, 14, 21].includes(Math.floor(index / 7));
+  let count = weekday === 0 || weekday === 6 ? (noise > 14 ? 2 : 0) : quiet ? (noise > 13 ? 1 : 0) : Math.max(0, noise - 6);
+  if (index >= dayCount - 6) count = [2, 0, 0, 0, 2, 3][index - dayCount + 6];
+  return { date, count };
+});
+const level = (count) => count === 0 ? 0 : count < 3 ? 1 : count < 6 ? 2 : count < 10 ? 3 : 4;
+const dateText = (date, options) => date.toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+function commitActivity() {
+  const total = activity.reduce((sum, day) => sum + day.count, 0);
+  const weeks = Array.from({ length: 26 }, (_, week) => activity.slice(week * 7, week * 7 + 7));
+  const months = weeks.map((week, index) => {
+    const month = dateText(week[0].date, { month: "short" });
+    return index === 0 || month !== dateText(weeks[index - 1][0].date, { month: "short" }) ? `<span style="grid-area:1 / ${index + 2}">${month}</span>` : "";
+  }).join("");
+  const cells = activity.map((day, index) => `<i data-level="${level(day.count)}" data-day="${index}" style="grid-area:${index % 7 + 2} / ${Math.floor(index / 7) + 2}"></i>`).join("");
+  const graph = `<div class="heat" role="img" aria-label="Commits per day over the last 26 weeks, ${total} in total. Use View as table for weekly counts.">${months}<span style="grid-area:3 / 1">Mon</span><span style="grid-area:5 / 1">Wed</span><span style="grid-area:7 / 1">Fri</span>${cells}</div>`;
+  const table = `<div class="week-table" tabindex="0" role="region" aria-label="Commits per week"><table class="num"><thead><tr><th scope="col">Week of</th><th scope="col">Commits</th></tr></thead><tbody>${weeks.toReversed().map((week) => `<tr><td>${dateText(week[0].date, { month: "short", day: "numeric" })}</td><td>${week.reduce((sum, day) => sum + day.count, 0)}</td></tr>`).join("")}</tbody></table></div>`;
+  return `<section class="panel" data-area="activity" aria-label="Commit activity"><div class="panel-head"><div><h2>Commit activity</h2><p class="muted small">${total} commits in 26 weeks, all authors</p></div><button type="button" class="link" data-key="weeks" data-toggle="weeks">${app.weeks ? "View as graph" : "View as table"}</button></div>
+    ${app.weeks ? table : graph}<div class="heat-foot"><span class="scale" ${app.weeks ? "hidden style=\"display:none\"" : ""}>${["0", "1–2", "3–5", "6–9", "10+"].map((text, index) => `<span><i data-level="${index}"></i>${text}</span>`).join("")}</span></div></section>`;
+}
+function git() {
+  const file = (letter, label, path) => `<li class="file"><b role="img" aria-label="${label}">${letter}</b><span class="mono">${path}</span></li>`;
+  return `<div class="page"><header class="heading"><div><h1>Git</h1><div class="strip" style="margin-block-start:10px"><span class="pill strong mono">main</span><span class="muted small">tracking <code>origin/main</code></span><span class="pill">2 ahead</span><span class="pill">0 behind</span></div></div>${button("Reload Git", 'data-stub="Reload Git"', "refresh")}</header>
+    <div class="git-grid">${commitActivity()}
+      <section class="panel" data-area="pulls" aria-label="Open pull requests"><div class="panel-head"><h2>Open pull requests</h2></div><ul class="rows"><li class="next-row" style="grid-template-columns:minmax(0,1fr);gap:0"><strong>Add installer smoke test</strong><span class="muted small">Review requested</span></li></ul></section>
+      <section class="panel" data-area="tree" aria-label="Working tree"><div class="panel-head"><h2>Working tree</h2><span class="muted small">10 changed files</span></div><ul class="rows">${file("A", "Added", "docs/mockups/frontend-rebuild.html")}${file("A", "Added", "src/views/NextUp.tsx")}${["src/App.tsx", "src/styles.css", "src/ui.tsx", "src/views/SnapshotPanel.tsx", "DESIGN.md"].map((path) => file("M", "Modified", path)).join("")}${["notes.txt", "shots/default.png", "shots/minimum.png"].map((path) => file("?", "Untracked", path)).join("")}</ul></section>
+      <section class="panel" data-area="history" aria-label="History" style="overflow:hidden"><div class="panel-head"><div><h2>History</h2><p class="muted small">Local and last-fetched remote-tracking branches.</p></div></div>
+      <ol>${commits.map(([day, sha, subject, time, refs, kind], index) => `<li>${day ? `<p class="day">${day}</p>` : ""}<button type="button" class="commit" data-key="commit-${index}" data-commit="${index}" aria-pressed="${app.commit === index}">${lane(kind)}<span class="subject" title="${subject}">${subject}</span><span class="refs">${refs.map((ref) => `<span class="pill">${ref}</span>`).join(" ")}</span><time class="muted small">${time}</time><code class="muted">${sha}</code></button>
+        ${app.commit === index ? `<dl class="commit-detail"><div><dt>Message</dt><dd>${subject}</dd></div><div><dt>Commit</dt><dd><code>${sha}</code></dd></div><div><dt>Author</dt><dd>Sample author</dd></div></dl>` : ""}</li>`).join("")}</ol>
+      <div class="toolbar" style="border-block-start:1px solid var(--line)">${button("Load older commits", 'data-stub="Load older commits"')}</div></section></div></div>`;
+}
+
+// Items follow the recorded events: prompt, output, tool calls, approval, usage, and state changes.
+const sessions = [
+  { state: "awaiting approval", items: [
+    { me: "Update the outdated line in simulation.txt and keep everything else unchanged.", at: "2:14 PM" },
+    { steps: ["Read simulation.txt"] },
+    { say: "The file has one outdated line. I will replace it and keep the rest unchanged, then read the file again to confirm the result.", at: "2:14 PM" },
+    { ask: "simulation.txt" }] },
+  { state: "idle", items: [
+    { me: "Check whether the heading in simulation.txt matches the release name.", at: "11:02 AM" },
+    { steps: ["Read simulation.txt", "Searched for “0.6.0”"] },
+    { say: "It doesn't. The heading still says 0.5.0. Everything below it already refers to 0.6.0.", at: "11:03 AM" },
+    { note: "1,204 input and 318 output tokens" },
+    { me: "Fix the heading.", at: "11:05 AM" },
+    { note: "You approved one edit to simulation.txt" },
+    { steps: ["Edited simulation.txt", "Read simulation.txt"] },
+    { say: "Done. The heading now says 0.6.0, and I read the file again to confirm that nothing else changed.", at: "11:06 AM" },
+    { note: "1,630 input and 204 output tokens" }] },
+  { state: "interrupted", items: [
+    { me: "List the settings that simulation.txt mentions.", at: "Dec 27, 5:12 PM" },
+    { note: "You stopped this run" }] },
+];
+const stateLook = { "awaiting approval": ["Needs approval", "alert", "warn"], running: ["Working", "clock", "muted"], idle: ["Finished", "check", "muted"], interrupted: ["Stopped", "close", "muted"] };
+const sessionState = (state) => { const [label, symbol, tone] = stateLook[state]; return `<span class="state small ${tone}">${icon(symbol, 14)}${label}</span>`; };
+function message(item) {
+  if (item.me) return `<li class="mine"><span class="unseen">You:</span><p>${escape(item.me)}</p><time>${item.at}</time></li>`;
+  if (item.say) return `<li class="reply"><span class="unseen">Agent:</span><p>${escape(item.say)}</p><time>${item.at}</time></li>`;
+  if (item.steps) return `<li><details class="steps"><summary>${item.steps.length} ${item.steps.length === 1 ? "step" : "steps"}: ${item.steps.at(-1)}</summary><ul>${item.steps.map((step) => `<li>${step}</li>`).join("")}</ul></details></li>`;
+  if (item.ask) return `<li class="ask"><div><strong>Allow one edit to ${item.ask}?</strong><p class="muted small">Edits only the simulator's private temporary file.</p></div><div class="actions">${button("Deny", 'data-decide="deny"')}${button("Approve once", 'data-decide="approve"', "", "primary")}</div></li>`;
+  return `<li class="note">${item.note}</li>`;
+}
+function sessionsView() {
+  const session = sessions[app.session], settled = ["idle", "interrupted"].includes(session.state), title = (item) => escape(item.items[0].me);
+  return `<div class="chat"><aside class="threads" aria-label="Session list"><header><h1>Sessions</h1><button type="button" class="icon-button" data-stub="Reload sessions" aria-label="Reload sessions">${icon("refresh")}</button></header>
+      <ul>${sessions.map((item, index) => `<li><button type="button" class="thread" data-key="session-${index}" data-session="${index}" aria-pressed="${index === app.session}" title="${title(item)}"><span>${title(item)}</span>${sessionState(item.state)}</button></li>`).join("")}</ul>
+      <p class="muted small">New sessions start from a task in <button type="button" class="link" data-go="Plan">Plan</button>.</p></aside>
+    <section class="conversation" aria-label="Conversation"><header><select class="thread-picker" id="thread" data-key="thread" aria-label="Session">${sessions.map((item, index) => `<option value="${index}" ${index === app.session ? "selected" : ""}>${title(item)}</option>`).join("")}</select>
+        <div class="thread-title"><h2>${title(session)}</h2><p class="muted small">Simulation. Doesn't change task status or project health.</p></div><span class="pill narrow-only">Simulation</span>${sessionState(session.state)}</header>
+      <div class="transcript" tabindex="0" role="log" aria-label="Messages"><ol>${session.items.map(message).join("")}${session.state === "running" ? '<li class="note">Working…</li>' : ""}</ol></div>
+      <form class="composer" id="composer"><label for="resume" class="unseen">Message</label><div><textarea id="resume" data-key="resume" rows="1" maxlength="8000" placeholder="Continue this session" aria-describedby="composer-note">${escape(app.prompt)}</textarea>${settled ? `<button class="button primary" data-resume ${app.prompt.trim() ? "" : "disabled"}>Send</button>` : button("Stop", 'data-stop aria-label="Stop session"')}</div>
+        <p class="muted small" id="composer-note">${settled ? "Enter to send, Shift+Enter for a new line." : session.state === "running" ? "You can write now and send when this run finishes." : "Approve or deny the edit above to continue."}</p></form></section></div>`;
+}
+function advance(session, state, ...items) { session.state = state; session.items.push(...items); render(); }
+let runTimer;
+function sendPrompt() {
+  const session = sessions[app.session], text = app.prompt.trim();
+  if (!text || !["idle", "interrupted"].includes(session.state)) return;
+  app.prompt = "";
+  advance(session, "running", { me: text, at: "4:30 PM" });
+  $("#resume").focus();
+  runTimer = setTimeout(() => advance(session, "awaiting approval", { steps: ["Read simulation.txt"] }, { say: "Sample reply: this needs one edit.", at: "4:30 PM" }, { ask: "simulation.txt" }), 1200);
+}
+function decide(approved) {
+  const session = sessions[app.session];
+  session.items = session.items.filter((item) => !item.ask);
+  if (approved) advance(session, "idle", { note: "You approved one edit to simulation.txt" }, { steps: ["Edited simulation.txt"] }, { say: "Sample reply: the edit is done.", at: "4:31 PM" });
+  else advance(session, "idle", { note: "You denied the edit to simulation.txt" }, { say: "Sample reply: I left the file unchanged.", at: "4:31 PM" });
+  $("#resume").focus();
+}
+
+const checks = [["API", "HTTP", "Healthy", "HTTP 200, 42 ms"], ["Admin", "HTTP", "Unhealthy", "HTTP 503, 118 ms"], ["Worker", "Process", "Running", "worker.exe"], ["Search", "HTTP", "Unavailable", "No response"]];
+const checkState = (state) => `<span class="state ${state === "Unhealthy" ? "bad" : state === "Unavailable" ? "warn" : "ok"}">${icon(["Healthy", "Running"].includes(state) ? "check" : "alert", 15)}${state}</span>`;
+const checkRow = ([name, kind, state, reading], time) => `<li class="check"><span><strong>${name}</strong> <span class="muted small">${kind}</span></span>${checkState(state)}<span class="reading muted small num">${reading}</span><time class="muted small">${time}</time></li>`;
+function monitoring() {
+  const older = [checks[1], checks[0], ["Admin", "HTTP", "Healthy", "HTTP 200, 51 ms"], checks[2], ["Search", "HTTP", "Healthy", "HTTP 200, 38 ms"]];
+  return `<div class="page"><header class="heading"><div><h1>Monitoring</h1><p class="muted">Check local HTTP responses and see whether Windows processes are running.</p></div>${button(app.checking ? "Checking…" : "Check now", `data-check data-key="check" ${app.checking ? "disabled" : ""}`, "pulse", "primary")}</header>
+    <div class="split"><div class="stack"><section class="panel" aria-label="Latest results"><div class="panel-head"><div><h2>Latest results</h2><p class="muted small">Most recent saved result for each check.</p></div></div><ul class="rows">${checks.map((check) => checkRow(check, app.checked)).join("")}</ul></section>
+      <section class="panel" aria-label="Check history"><div class="panel-head"><h2>Check history</h2><span class="muted small">5 of 48 results</span></div><ol class="rows">${older.map((check, index) => checkRow(check, ["4:15 PM", "4:15 PM", "4:10 PM", "4:10 PM", "4:05 PM"][index])).join("")}</ol><div class="toolbar" style="border-block-start:1px solid var(--line)">${button("Show older checks", 'data-stub="Show older checks"')}</div></section></div>
+    <div class="stack"><section class="panel" aria-label="Monitor summary"><div class="panel-head"><h2>Summary</h2></div><dl class="tiles num"><div><dt>Checks</dt><dd>4</dd></div><div><dt>Passing</dt><dd>2</dd></div><div><dt>Failing</dt><dd class="bad">1</dd></div><div><dt>No result</dt><dd class="warn">1</dd></div></dl></section>
+      <section class="panel" aria-label="Local health check"><div class="panel-head"><h2>Local health check</h2></div><div class="form"><label>Local health URL<input type="url" value="http://127.0.0.1:3000/health"></label><p class="muted small">Plain HTTP loopback URL. Saved to <code>.devpulse/monitors.json</code>.</p><div>${button("Save health check", 'data-stub="Save health check"')}</div></div></section>
+      <section class="panel" aria-label="Configure checks"><div class="panel-head"><h2>Configure checks</h2><button type="button" class="link" data-stub="Copy example">Copy example</button></div><div class="panel-body config"><pre tabindex="0" aria-label="Example monitors.json">{
+  "checks": [
+    {
+      "name": "Worker",
+      "kind": "process",
+      "executable": "worker.exe"
+    }
+  ]
+}</pre><ul><li>Up to 8 checks per project.</li><li>HTTP checks accept local addresses only.</li></ul></div></section></div></div></div>`;
+}
+
+const nodes = [
+  ["data.aws_region.current", "Data source", 0, 0], ["aws_vpc.main", "Resource", 0, 1], ["random_id.suffix", "Resource", 0, 2],
+  ["aws_subnet.public", "Resource", 1, 0], ["aws_subnet.private", "Resource", 1, 1], ["aws_s3_bucket.artifacts", "Resource", 1, 2],
+  ["aws_security_group.api", "Resource", 2, 0], ["module.database", "Module", 2, 1],
+  ["aws_ecs_service.api", "Resource", 3, 0], ["aws_lb_listener.https", "Resource", 3, 1],
+];
+const edges = [[0, 3], [1, 3], [1, 4], [2, 5], [3, 6], [4, 7], [6, 8], [7, 8], [6, 9]];
+function topology() {
+  const at = ([, , column, row]) => [14 + column * 292, 14 + row * 62];
+  const lines = edges.map(([from, to]) => { const [x, y] = at(nodes[from]), [endX, endY] = at(nodes[to]); const start = x + 230, middle = (start + endX) / 2; return `<path class="edge" marker-end="url(#arrow)" d="M${start} ${y + 24}C${middle} ${y + 24} ${middle} ${endY + 24} ${endX - 3} ${endY + 24}"/>`; }).join("");
+  return `<div class="topology" tabindex="0" role="region" aria-label="Dependency graph, scrollable"><svg role="img" aria-label="Configuration dependency graph" width="1134" height="200"><defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#85858e"/></marker></defs>${lines}${nodes.map((node) => { const [x, y] = at(node); return `<g transform="translate(${x} ${y})"><rect width="230" height="48" rx="8"/><text class="kind" x="12" y="18">${node[1]}</text><text x="12" y="37">${node[0]}</text></g>`; }).join("")}</svg></div>`;
+}
+function terraform() {
+  const run = (label, time, note, state) => `<li class="run"><span class="state ${state}">${icon(state ? "alert" : "check", 15)}${label}</span><time class="muted small">${time}</time><span class="muted small">${note}</span></li>`;
+  return `<div class="page"><header class="heading"><div><h1>Terraform</h1><p class="muted">Browse declared dependencies and preview proposed changes. Devpulse never applies them.</p></div>${button("Preview changes", 'data-stub="Preview changes"', "", "primary")}</header>
+    <div class="runs"><section class="panel" aria-label="Latest preview"><div class="panel-head"><h2>Latest preview</h2><span class="muted small">Dec 28, 3:20 PM · Took 18 s</span></div><div class="panel-body"><strong>Changes proposed</strong><p class="muted">Inspect the full plan in your terminal before applying changes.</p></div><dl class="plan-counts num"><div><dt>Add</dt><dd>3</dd></div><div><dt>Change</dt><dd>1</dd></div><div><dt>Remove</dt><dd data-zero>0</dd></div><div><dt>Import</dt><dd data-zero>0</dd></div></dl></section>
+      <section class="panel" aria-label="Preview history"><div class="panel-head"><h2>Preview history</h2><span class="muted small">3 earlier previews</span></div><ol class="rows">${run("Preview failed", "Dec 28, 2:58 PM", "No summary recorded", "bad")}${run("Changes proposed", "Dec 27, 5:31 PM", "2 add, 0 change, 0 remove", "")}${run("No changes", "Dec 22, 10:04 AM", "0 add, 0 change, 0 remove", "")}</ol></section></div>
+    <section class="panel" aria-label="Configuration dependencies" style="overflow:hidden"><div class="panel-head"><div><h2>Configuration dependencies</h2><p class="muted small">Direct references between declarations, not deployed infrastructure.</p></div>${button("Rescan project", 'data-stub="Rescan project"')}</div>
+      <div class="toolbar" style="padding-block-start:0"><label class="state">Module directory <select><option>Project root</option><option>modules/database</option></select></label><span class="muted small">8 resources, 1 data source, 1 module</span></div>
+      ${topology()}
+      <div class="toolbar"><span class="muted small">Arrows point from each dependency to the declaration that uses it.</span><button type="button" class="button" data-key="dependencies" data-toggle="dependencies" aria-expanded="${app.dependencies}">Dependency list</button></div>
+      ${app.dependencies ? `<ul class="dependencies">${nodes.map(([address, kind], index) => { const needs = edges.filter(([, to]) => to === index).map(([from]) => nodes[from][0]); return `<li><code>${address}</code> <span class="muted small">${kind}</span><p class="muted small">${needs.length ? `Depends on ${needs.join(", ")}` : "No direct references shown."}</p></li>`; }).join("")}</ul>` : ""}</section></div>`;
+}
+
+const statuses = ["To do", "In progress", "Blocked", "Done"];
+const milestones = [["Sessions", "In progress", "Jan 9"], ["Release 0.6.0", "Planned", "Jan 30"]];
+const tasks = [
+  { title: "Document session stop behavior", milestone: "Sessions", due: "2026-12-26", status: "In progress", text: "Cover what happens when a stop request arrives while a run is still starting." },
+  { title: "Review Windows installer signing", milestone: "Release 0.6.0", due: "2027-01-04", status: "To do", text: "" },
+  { title: "Publish installer smoke test", milestone: "Release 0.6.0", due: "2027-01-11", status: "Blocked", text: "Waiting for the signing review." },
+  { title: "Test relocation with saved snapshots", milestone: "Release 0.6.0", due: "", status: "To do", text: "" },
+  { title: "Record live run activity", milestone: "Sessions", due: "", status: "Done", text: "" },
+];
+const due = (task) => {
+  if (!task.due) return "";
+  const late = task.due < "2026-12-28" && task.status !== "Done";
+  return `<span class="${late ? "warn" : "muted"}">${late ? "Overdue, " : "Due "}${dateText(new Date(task.due), { month: "short", day: "numeric" })}</span>`;
+};
+const statusSelect = (task, extra = "") => `<select aria-label="Status of ${escape(task.title)}" data-task="${tasks.indexOf(task)}" ${extra}>${statuses.map((status) => `<option ${status === task.status ? "selected" : ""}>${status}</option>`).join("")}</select>`;
+const taskButton = (task) => `<button type="button" class="task-title" data-key="open-${tasks.indexOf(task)}" data-open="${tasks.indexOf(task)}" aria-haspopup="dialog">${escape(task.title)}</button>`;
+function plan() {
+  const shown = tasks.filter((task) => app.filter === "All" || task.status === app.filter);
+  const list = `<div class="toolbar"><div class="filters" role="group" aria-label="Status filter">${["All", ...statuses].map((name) => `<button type="button" data-key="filter-${name}" data-filter="${name}" aria-pressed="${app.filter === name}">${name} ${name === "All" ? tasks.length : tasks.filter((task) => task.status === name).length}</button>`).join("")}</div></div>
+    <ul class="rows">${shown.map((task) => `<li class="task">${taskButton(task)}<span class="milestone muted small">${task.milestone}</span><span class="due small">${due(task)}</span>${statusSelect(task, `data-key="task-${tasks.indexOf(task)}"`)}</li>`).join("") || '<li class="toolbar muted">No tasks match this filter.</li>'}</ul>`;
+  const roadmap = `<ol class="rows milestones">${milestones.map(([name, state, target]) => { const linked = tasks.filter((task) => task.milestone === name); return `<li><div class="line"><h2>${name}</h2><span class="muted small">${state} · Target ${target} · ${linked.filter((task) => task.status === "Done").length} of ${linked.length} tasks done</span></div>${linked.map((task) => `<div class="line">${taskButton(task)}<span class="muted small">${task.status}</span></div>`).join("")}</li>`; }).join("")}</ol>`;
+  return `<div class="page"><header class="heading"><div><h1>Plan</h1><p class="muted">Tasks and milestones saved on this device.</p></div>${button("Add task", 'data-key="add-task" data-open="new"', "add", "primary")}</header>
+    <div class="filters" role="group" aria-label="Plan sections">${["Tasks", "Roadmap"].map((name) => `<button type="button" data-key="plan-${name}" data-section="${name}" aria-pressed="${app.section === name}">${name}</button>`).join("")}</div>
+    <section class="panel" aria-label="${app.section}">${app.section === "Tasks" ? list : roadmap}</section></div>`;
+}
+function openTask(index, editing = index === "new") {
+  const task = tasks[index] ?? { title: "", milestone: "Sessions", due: "", status: "To do", text: "" };
+  const options = (values, current) => values.map((value) => `<option ${value === current ? "selected" : ""}>${value}</option>`).join("");
+  const head = `<div class="panel-head"><h2 id="panel-title">${escape(task.title) || "New task"}</h2><button type="button" class="icon-button" data-close aria-label="Close details" ${editing ? "" : "autofocus"}>${icon("close")}</button></div>`;
+  $("#task-panel").innerHTML = editing ? `${head}<form class="form" data-index="${index}"><label>Task title<input name="title" required autofocus value="${escape(task.title)}"></label><label>Details<textarea name="text" rows="5">${escape(task.text)}</textarea></label><label>Status<select name="status">${options(statuses, task.status)}</select></label><label>Due date<input type="date" name="due" value="${task.due}"></label><label>Milestone<select name="milestone">${options(milestones.map(([name]) => name), task.milestone)}</select></label><div class="actions"><button class="button primary">Save task</button>${button("Cancel", "data-close")}</div></form>`
+    : `${head}<dl><div><dt>Status</dt><dd>${statusSelect(task)}</dd></div><div><dt>Due date</dt><dd>${due(task) || "None"}</dd></div><div><dt>Milestone</dt><dd>${task.milestone}</dd></div><div><dt>Reminder</dt><dd>None</dd></div></dl>
+      <section><h3>Description</h3><p class="muted">${escape(task.text) || "No description."}</p><div class="actions" style="margin-block-start:12px">${button("Edit task", `data-edit="${index}"`)}</div></section>
+      <section><h3>Coding sessions</h3><p class="muted small">Simulation only. Task status will not change.</p><div class="actions" style="margin-block-start:10px">${button("Start simulated session", 'data-stub="Start simulated session"')}</div></section>`;
+  const panel = $("#task-panel");
+  if (panel.open) panel.querySelector("[autofocus]")?.focus();
+  else panel.showModal();
+}
+
+function render() {
+  const key = document.activeElement?.dataset?.key;
+  const appWide = !views.includes(app.view);
+  $("#menu").innerHTML = `${icon("menu")}Menu`;
+  $("#where").textContent = appWide ? app.view : projects[app.project].name;
+  $("#side").innerHTML = navigation(false);
+  $("#tabs").hidden = appWide;
+  $("#tabs").style.display = appWide ? "none" : "";
+  $("#tabs").innerHTML = views.map((view) => `<button type="button" class="tab" data-key="tab-${view}" data-go="${view}" ${view === app.view ? 'aria-current="page"' : ""}>${view}</button>`).join("");
+  $("#view").innerHTML = ({ Overview: overview, Git: git, Deployments: deployments, Plan: plan, Sessions: sessionsView, Monitoring: monitoring, Terraform: terraform }[app.view] ?? notMocked)();
+  const strip = $("#tabs"), current = strip.querySelector("[aria-current]");
+  if (current) strip.scrollLeft = current.offsetLeft - (strip.clientWidth - current.offsetWidth) / 2;
+  const transcript = $(".transcript");
+  if (transcript) transcript.scrollTop = transcript.scrollHeight;
+  if (key) document.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+}
+
+function toast(text) {
+  $("#toast").textContent = text;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $("#toast").textContent = ""; }, 2600);
+}
+function capture() {
+  if (app.scenario !== "empty") app.scenario = "ready";
+  app.capturing = true;
+  render();
+  captureTimer = setTimeout(() => {
+    const latest = app.snapshots.at(-1) ?? sampleHistory().at(-1);
+    app.snapshots.push({ ...latest, staged: latest.staged + 1, time: "Dec 28, 4:40 PM" });
+    app.snapshots = app.snapshots.slice(-36);
+    Object.assign(app, { capturing: false, picked: null, scenario: "ready" });
+    render();
+    toast("Snapshot saved.");
+  }, 1400);
+}
+
+const drawer = $("#drawer"), details = $("#details");
+$("#menu").addEventListener("click", () => { $("#drawer-nav").innerHTML = navigation(true); drawer.showModal(); });
+for (const dialog of [drawer, details, $("#task-panel")]) {
+  if ("closedBy" in HTMLDialogElement.prototype) continue;
+  dialog.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+  });
+}
+matchMedia("(min-width: 900px)").addEventListener("change", (event) => { if (event.matches) drawer.close(); });
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const data = button.dataset;
+  if ("close" in data) button.closest("dialog").close();
+  else if ("stub" in data) toast(`“${data.stub}” isn't wired up in this mockup.`);
+  else if ("go" in data || "project" in data) {
+    const fromDrawer = drawer.open;
+    if ("project" in data) {
+      app.project = Number(data.project);
+      app.picked = null;
+      if (!views.includes(app.view)) app.view = "Overview";
+    } else app.view = data.go;
+    drawer.close();
+    render();
+    $("#scroll").scrollTop = 0;
+    if (fromDrawer || !document.activeElement || document.activeElement === document.body) $("#workspace").focus();
+  } else if ("capture" in data) capture();
+  else if ("trust" in data) { Object.assign(app, { trusted: true, scenario: "ready" }); render(); toast("Folder trusted. Earlier counts return until the next capture."); }
+  else if ("retry" in data) { app.scenario = "ready"; render(); }
+  else if ("bar" in data) { app.picked = Number(data.bar); app.comparing = false; render(); }
+  else if ("compare" in data) { app.comparing = !app.comparing; render(); }
+  else if ("commit" in data) { app.commit = app.commit === Number(data.commit) ? null : Number(data.commit); render(); }
+  else if ("toggle" in data) { app[data.toggle] = !app[data.toggle]; render(); }
+  else if ("session" in data) { app.session = Number(data.session); app.prompt = ""; render(); }
+  else if ("stop" in data) {
+    const session = sessions[app.session];
+    clearTimeout(runTimer);
+    session.items = session.items.filter((item) => !item.ask);
+    advance(session, "interrupted", { note: "You stopped this run" });
+    $("#resume").focus();
+  }
+  else if ("decide" in data) decide(data.decide === "approve");
+  else if ("check" in data) { app.checking = true; render(); setTimeout(() => { Object.assign(app, { checking: false, checked: "4:32 PM" }); render(); toast("4 checks recorded."); }, 1000); }
+  else if ("section" in data) { app.section = data.section; render(); }
+  else if ("open" in data) openTask(data.open === "new" ? "new" : Number(data.open));
+  else if ("edit" in data) openTask(Number(data.edit), true);
+  else if ("filter" in data) { app.filter = data.filter; render(); }
+  else if ("record" in data) {
+    const [title, provider, environment, state, time] = records[data.record];
+    details.innerHTML = `<div class="panel-head"><h2 id="details-title">${title}</h2><button type="button" class="button" data-close autofocus>Close details</button></div><dl><div><dt>Provider</dt><dd>${provider}</dd></div><div><dt>Environment</dt><dd>${environment}</dd></div><div><dt>Status</dt><dd>${outcome(state)}</dd></div><div><dt>Occurred</dt><dd>Dec 28, ${time}</dd></div></dl>`;
+    details.showModal();
+  }
+});
+document.addEventListener("change", (event) => {
+  if (event.target.id === "thread") { app.session = Number(event.target.value); app.prompt = ""; render(); }
+  if (event.target.id === "picker") { app.picked = Number(event.target.value); app.comparing = false; render(); }
+  if ("task" in event.target.dataset) { tasks[event.target.dataset.task].status = event.target.value; render(); }
+});
+document.addEventListener("input", (event) => {
+  if (event.target.id !== "resume") return;
+  app.prompt = event.target.value;
+  const send = $("[data-resume]");
+  if (send) send.disabled = !app.prompt.trim();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.target.id !== "resume" || event.key !== "Enter" || event.shiftKey) return;
+  event.preventDefault();
+  if (!event.isComposing) event.target.form.requestSubmit();
+});
+document.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (event.target.id === "composer") return sendPrompt();
+  const saved = Object.fromEntries(new FormData(event.target)), index = event.target.dataset.index;
+  if (index === "new") tasks.push(saved);
+  else Object.assign(tasks[index], saved);
+  $("#task-panel").close();
+  render();
+  toast("Task saved in this mockup.");
+});
+document.addEventListener("pointerover", (event) => {
+  const cell = event.target.closest?.("[data-day]"), tip = $("#tip");
+  tip.hidden = !cell;
+  if (!cell) return;
+  const { date, count } = activity[cell.dataset.day], box = cell.getBoundingClientRect();
+  tip.textContent = `${count || "No"} ${count === 1 ? "commit" : "commits"}, ${dateText(date, { weekday: "short", month: "short", day: "numeric" })}`;
+  tip.style.left = `${Math.max(8, Math.min(box.left + box.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8))}px`;
+  tip.style.top = `${box.top - tip.offsetHeight - 6}px`;
+});
+document.addEventListener("keydown", (event) => {
+  if (!event.target.matches?.(".bar")) return;
+  const bars = [...document.querySelectorAll(".bar")], index = bars.indexOf(event.target);
+  const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: bars.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  bars[Math.max(0, Math.min(next, bars.length - 1))].focus();
+});
+setScenario("ready");
+</script>
+</template>
+
+<script>
+const frame = document.getElementById("frame"), stage = document.getElementById("stage");
+const scenario = document.getElementById("scenario"), info = document.getElementById("info");
+let size = "1200x800";
+function fit() {
+  stage.dataset.size = size;
+  const fill = size === "fill";
+  const [width, height] = fill ? [stage.clientWidth, stage.clientHeight] : size.split("x").map(Number);
+  const scale = fill ? 1 : Math.min(1, (stage.clientWidth - 32) / width);
+  frame.width = width;
+  frame.height = height;
+  frame.style.transform = `scale(${scale})`;
+  // The transform keeps the layout box at full size, so pull in the unused space.
+  frame.style.marginInlineEnd = `${width * (scale - 1)}px`;
+  frame.style.marginBlockEnd = `${height * (scale - 1)}px`;
+  info.textContent = scale < 1 ? `Sample data · shown at ${Math.round(scale * 100)}%` : "Sample data";
+}
+for (const button of document.querySelectorAll("[data-size]:not(main)")) button.addEventListener("click", () => {
+  size = button.dataset.size;
+  document.querySelectorAll(".sizes button").forEach((item) => item.setAttribute("aria-pressed", item === button));
+  fit();
+});
+scenario.addEventListener("change", () => frame.contentWindow.setScenario(scenario.value));
+// Firefox and Chrome restore the select on reload, while the frame always starts fresh.
+frame.addEventListener("load", () => frame.contentWindow.setScenario(scenario.value));
+addEventListener("resize", fit);
+fit();
+frame.srcdoc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Devpulse</title></head><body>${document.getElementById("app").innerHTML}</body></html>`;
+</script>
+</body>
+</html>

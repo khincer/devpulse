@@ -188,6 +188,28 @@ pub(crate) async fn get_session_events(
 }
 #[tauri::command]
 #[specta::specta]
+pub(crate) async fn get_session_prompts(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    session_id: Uuid,
+    after: Option<Uuid>,
+    limit: u32,
+) -> Result<SessionPromptPage, SessionError> {
+    state
+        .repository
+        .prompts(project_id, session_id, after, limit)
+        .await
+}
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn list_session_titles(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<Vec<SessionTitle>, SessionError> {
+    state.repository.titles(project_id).await
+}
+#[tauri::command]
+#[specta::specta]
 pub(crate) async fn list_session_approvals(
     state: State<'_, AppState>,
 ) -> Result<Vec<SessionApproval>, SessionError> {

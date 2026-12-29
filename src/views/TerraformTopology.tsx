@@ -122,7 +122,7 @@ function shorten(address: string) {
 function DependencyDiagram({ layout }: { layout: Layout }) {
   const arrow = useId();
   return (
-    <div className="terraform-topology-scroll">
+    <div className="terraform-topology-scroll" role="region" aria-label="Dependency graph, scrollable" tabIndex={0}>
       <svg role="img" aria-label="Configuration dependency graph" width={layout.width} height={layout.height}>
         <defs>
           <marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
@@ -284,7 +284,7 @@ export function TerraformTopology({ project, loadTopology, discoverModules }: {
               {topology.isSuccess ? <DeclarationCounts nodes={topology.data.nodes} /> : null}
             </div>
           ) : null}
-          {discovery.isFetching ? <p className="section-note" role="status">Finding Terraform configuration?</p> : null}
+          {discovery.isFetching ? <p className="section-note" role="status">Finding Terraform configuration…</p> : null}
           {discovery.data?.incomplete ? (
             <p className="section-note" role="status">Devpulse could not scan the entire project. Some modules may be missing.</p>
           ) : null}
@@ -292,7 +292,7 @@ export function TerraformTopology({ project, loadTopology, discoverModules }: {
             <p className="section-note">No Terraform configuration found.</p>
           ) : null}
           <ErrorNotice error={discovery.error} />
-          {topology.isFetching ? <p className="section-note" role="status">Reading configuration?</p> : null}
+          {topology.isFetching ? <p className="section-note" role="status">Reading configuration…</p> : null}
           <ErrorNotice error={topology.error} />
           {topology.isSuccess && !topology.isFetching ? <TopologyResult key={directory} data={topology.data} /> : null}
         </>

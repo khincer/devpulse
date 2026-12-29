@@ -1,0 +1,12 @@
+/* Approvals and reminders: one panel of rows, each with its own actions. */
+.inbox-list { margin: 0; padding: 0; list-style: none; }
+.inbox-list > li { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; padding: 14px 1.1rem; }
+.inbox-list > li + li, .section-note + .inbox-list { border-block-start: 1px solid var(--line); }
+.inbox-item { flex: 1; min-inline-size: min(100%, 20rem); }
+.inbox-item h2 { font-size: 1rem; }
+.inbox-item > p { margin-block-start: 3px; color: var(--muted); font-size: 13px; }
+
+.approval-resources { display: grid; gap: 4px; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-low); list-style: none; font: 13px/1.5 var(--mono); }
+
+.snooze-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; inline-size: 100%; }
+.snooze-form > label { flex: 0 1 15rem; }

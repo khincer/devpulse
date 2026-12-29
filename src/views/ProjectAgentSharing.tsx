@@ -36,18 +36,10 @@ export function ProjectAgentSharing({ project, disabled, saving }: {
   });
 
   return (
-    <section className="panel" aria-labelledby={headingId}>
-      <div className="panel-heading">
-        <div>
-          <h2 id={headingId}>Agent sharing</h2>
-          <p id={descriptionId}>
-            When a connected agent asks, this project's name, ID, and latest Git, monitor, and Terraform
-            summaries can leave this PC. Only Git and monitor observations saved after sharing is enabled are
-            included. Turning sharing off blocks future reads but cannot retract past responses.
-            {!project.trusted ? " Trust this folder before sharing its status." : null}
-          </p>
-        </div>
-        <label>
+    <section className="setting" aria-labelledby={headingId}>
+      <h2 id={headingId}>Agent sharing</h2>
+      <div className="setting-body">
+        <label className="setting-check">
           <input
             type="checkbox"
             aria-describedby={descriptionId}
@@ -55,17 +47,23 @@ export function ProjectAgentSharing({ project, disabled, saving }: {
             disabled={!project.trusted || disabled || saving || sharing.data === undefined}
             onChange={(event) => update.mutate(event.target.checked)}
           />
-          {" "}Share status with agents
+          <span>Share status with agents</span>
         </label>
+        <p id={descriptionId}>
+          When a connected agent asks, this project's name, ID, and latest Git, monitor, and Terraform
+          summaries can leave this PC. Only Git and monitor observations saved after sharing is enabled are
+          included. Turning sharing off blocks future reads but cannot retract past responses.
+          {!project.trusted ? " Trust this folder before sharing its status." : null}
+        </p>
+        {project.trusted && sharing.isPending ? <p role="status">Loading sharing settings…</p> : null}
+        {saving ? <p role="status">Saving sharing settings…</p> : null}
+        <ErrorNotice error={project.trusted ? update.error ?? sharing.error : null} />
         {project.trusted && sharing.isError ? (
-          <button className="button secondary" type="button" disabled={disabled || saving || sharing.isFetching}
+          <button className="button secondary compact" type="button" disabled={disabled || saving || sharing.isFetching}
             onClick={() => void sharing.refetch()}>
             Retry sharing settings
           </button>
         ) : null}
-        {project.trusted && sharing.isPending ? <p role="status">Loading sharing settings…</p> : null}
-        {saving ? <p role="status">Saving sharing settings…</p> : null}
-        <ErrorNotice error={project.trusted ? update.error ?? sharing.error : null} />
       </div>
     </section>
   );

@@ -2,7 +2,6 @@ import { useId } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CodexConnection } from "../desktop";
 import { ErrorNotice } from "../ui";
-import { ToolIcon } from "./ProviderIcons";
 
 type Props = {
   getState: () => Promise<CodexConnection>;
@@ -38,35 +37,25 @@ export function CodexConnectionSetting({ getState, connect, disconnect }: Props)
     : undefined;
 
   return (
-    <section className="panel" aria-labelledby={headingId}>
-      <div className="panel-heading">
-        <div className="heading-with-logo">
-          <span className="tool-logo"><ToolIcon name="codex" /></span>
-          <div>
-            <p className="eyebrow">Agents</p>
-            <h2 id={headingId}>Codex connection</h2>
-          </div>
-        </div>
+    <section className="setting" aria-labelledby={headingId}>
+      <h2 id={headingId}>Codex connection</h2>
+      <div className="setting-body">
+        <p role="status" className="setting-state">
+          {state.isPending ? "Checking Codex…" : state.isError ? "Codex status is unavailable." : summaries[current!]}
+        </p>
+        <p>
+          Lets local Codex tasks read the status of projects you share. Each project also needs{" "}
+          <strong>Share status with agents</strong> turned on in its project settings.
+        </p>
         {action ? (
-          <button type="button" className={action.run === "connect" ? "button primary" : "button secondary"}
+          <button type="button" className={action.run === "connect" ? "button primary compact" : "button secondary compact"}
             disabled={update.isPending} onClick={() => update.mutate(action.run)}>
             {update.isPending ? "Working…" : action.label}
           </button>
         ) : null}
-      </div>
-      <div className="settings-body">
-        <p role="status">
-          {state.isPending ? "Checking Codex…" : state.isError ? "Codex status is unavailable." : summaries[current!]}
-        </p>
-        <p className="settings-hint">
-          Lets local Codex tasks read the status of projects you share. Each project still needs
-          <strong> Share status with agents</strong> turned on in its Overview.
-        </p>
         <ErrorNotice error={state.error ?? update.error} />
         {update.isError || current === "codex_missing" ? (
-          <p className="settings-hint">
-            Or register it yourself: <code>{manualCommand}</code>
-          </p>
+          <p>Or register it yourself: <code>{manualCommand}</code></p>
         ) : null}
       </div>
     </section>

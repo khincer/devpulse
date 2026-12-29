@@ -3,11 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { ProjectTask } from "../desktop";
 import { ErrorNotice } from "../ui";
+import { DueDate, localDate } from "./DueDate";
 import { planKey } from "./ProjectPlan";
-
-function localDate(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
   const now = new Date();
@@ -26,7 +23,7 @@ function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
       </p>
       {upcoming.length ? (
         <ul className="plan-upcoming">
-          {upcoming.map((task) => <li key={task.id}>{task.input.title} · {task.input.due_date}</li>)}
+          {upcoming.map(({ id, input }) => <li key={id}>{input.title}<DueDate value={input.due_date!} /></li>)}
         </ul>
       ) : null}
       {reminder ? (

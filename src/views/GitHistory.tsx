@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ErrorNotice } from "../ui";
+import type { GitCommitActivity } from "../bindings";
+import { CommitActivity, commitActivityKey, useCommitActivity } from "./CommitActivity";
 import { buildGitLanes, type GitLaneRow } from "./gitLanes";
 import "./GitHistory.css";
 
@@ -46,6 +48,7 @@ type GitHistoryProps = {
   project: { id: string; root_path: string; trusted: boolean };
   getHistory: (id: string, cursor: GitHistoryCursor | null) => Promise<GitHistoryPage>;
   getChanges: (id: string) => Promise<GitChanges>;
+  getActivity: (id: string) => Promise<GitCommitActivity>;
   children?: (loadedCommitIds: ReadonlySet<string>, onSelectCommit: (id: string) => void) => ReactNode;
 };
 
@@ -191,7 +194,7 @@ export function GitHistory(props: GitHistoryProps) {
   return <GitInspection key={JSON.stringify([project.id, project.root_path, project.trusted])} {...props} />;
 }
 
-function GitInspection({ project, getHistory, getChanges, children }: GitHistoryProps) {
+function GitInspection({ project, getHistory, getChanges, getActivity, children }: GitHistoryProps) {
   const client = useQueryClient();
   const heading = useId();
   const detail = useId();
@@ -214,6 +217,8 @@ function GitInspection({ project, getHistory, getChanges, children }: GitHistory
     queryFn: () => getChanges(project.id),
     retry: false,
   });
+  // Reads of one project run one at a time, so the count goes last to keep history from waiting.
+  const activity = useCommitActivity(project, getActivity);
   const commits = useMemo(() => history.data?.pages.flatMap((page) => page.commits) ?? [], [history.data]);
   const ids = useMemo(() => new Set(commits.map((commit) => commit.id)), [commits]);
   const rows = useMemo(() => buildGitLanes(commits), [commits]);
@@ -244,6 +249,7 @@ function GitInspection({ project, getHistory, getChanges, children }: GitHistory
     setSelected(null);
     void client.resetQueries({ queryKey: historyKey, exact: true });
     void changes.refetch();
+    void client.resetQueries({ queryKey: commitActivityKey(project), exact: true });
   }
 
   if (!project.trusted) {
@@ -255,6 +261,7 @@ function GitInspection({ project, getHistory, getChanges, children }: GitHistory
 
   return <div className="git-inspection">
     <BranchStrip changes={changes.data} onReload={reload} reloading={history.isFetching} />
+    <CommitActivity activity={activity} />
     {children?.(ids, selectCommit)}
     <WorkingTree changes={changes.data} pending={changes.isPending} error={changes.error} />
     <section className="panel git-history" aria-labelledby={heading}>

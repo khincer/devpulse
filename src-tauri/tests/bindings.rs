@@ -50,6 +50,7 @@ fn rust_command_contract_generates_current_typescript_bindings() {
         assert!(generated.contains(entry), "missing Terraform IPC: {entry}");
     }
     for entry in [
+        "getGitCommitActivity:",
         "getProjectActivity:",
         "getActionsRunDetail:",
         "getProjectNote:",

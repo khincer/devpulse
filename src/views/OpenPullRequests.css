@@ -6,7 +6,7 @@
 }
 
 .open-pr-row {
-  padding: .75rem 0;
+  padding: .75rem 1.1rem;
   border-block-start: 1px solid var(--line);
 }
 
@@ -46,5 +46,5 @@
 }
 
 .open-pr-badge[data-kind="required"] { color: var(--warning); }
-.open-pr-badge[data-kind="viewer"] { color: var(--accent); }
-.open-pr-pagination { margin-block-start: .5rem; }
+.open-pr-badge[data-kind="viewer"] { color: var(--text); font-weight: 600; }
+.open-pr-pagination { padding: .65rem 1.1rem; border-block-start: 1px solid var(--line); }

@@ -34,7 +34,7 @@
 .action-menu-list > button:is(:hover, :focus-visible) { background: var(--surface-high); }
 .action-menu-list > button:focus-visible { outline-offset: -2px; }
 .action-menu-list > [aria-checked="true"]::before { content: "✓" / ""; float: inline-start; margin-inline-start: -1.15rem; }
-.action-menu-list > [data-danger] { color: #f5a0a0; }
+.action-menu-list > [data-danger] { color: var(--bad); }
 
 @media (pointer: coarse) {
   .action-menu-list > button { min-block-size: 2.94rem; }

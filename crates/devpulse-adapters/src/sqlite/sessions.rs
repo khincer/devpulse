@@ -855,6 +855,72 @@ impl SessionRepository for SqliteProjectRepository {
             has_more,
         })
     }
+    async fn prompts(
+        &self,
+        p: Uuid,
+        s: Uuid,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<SessionPromptPage, SessionError> {
+        if limit == 0 || limit > 100 {
+            return Err(SessionError::InvalidInput);
+        }
+        let mut tx = self.pool.begin().await.map_err(er)?;
+        session(&mut tx, p, s).await?;
+        let after: i64 = match after {
+            Some(id) => {
+                sqlx::query_scalar("SELECT rowid FROM session_commands WHERE id=? AND session_id=?")
+                    .bind(id.to_string())
+                    .bind(s.to_string())
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(er)?
+                    .ok_or(SessionError::CursorReset)?
+            }
+            None => 0,
+        };
+        let mut prompts = sqlx::query_scalar::<_, String>("SELECT payload FROM session_commands WHERE session_id=? AND rowid>? AND json_extract(payload,'$.kind.kind') IN('start','resume') ORDER BY rowid LIMIT ?")
+            .bind(s.to_string())
+            .bind(after)
+            .bind(limit + 1)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(er)?
+            .into_iter()
+            .map(|payload| {
+                let o: SessionOperation = dec(payload)?;
+                match o.kind {
+                    CommandKind::Start { prompt } | CommandKind::Resume { prompt } => {
+                        Ok(SessionPrompt {
+                            operation_id: o.id,
+                            run_id: o.run_id,
+                            text: prompt,
+                        })
+                    }
+                    _ => Err(SessionError::Storage),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_more = prompts.len() > limit as usize;
+        prompts.truncate(limit as usize);
+        Ok(SessionPromptPage { prompts, has_more })
+    }
+    async fn titles(&self, p: Uuid) -> Result<Vec<SessionTitle>, SessionError> {
+        sqlx::query_as::<_, (String, String)>("SELECT c.session_id,substr(json_extract(c.payload,'$.kind.prompt'),1,?) FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE s.project_id=? AND json_extract(c.payload,'$.kind.kind')='start' ORDER BY c.rowid DESC")
+            .bind(SESSION_TITLE_LIMIT as i64)
+            .bind(p.to_string())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(er)?
+            .into_iter()
+            .map(|(id, title)| {
+                Ok(SessionTitle {
+                    session_id: id.parse().map_err(|_| SessionError::Storage)?,
+                    title,
+                })
+            })
+            .collect()
+    }
     async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
         sqlx::query_scalar::<_,String>("SELECT a.payload FROM session_approvals a JOIN coding_sessions s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id AND g.provider=json_extract(s.payload,'$.provider') WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation')").fetch_all(&self.pool).await.map_err(er)?.into_iter().map(dec).collect()
     }

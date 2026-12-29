@@ -108,7 +108,6 @@ export function TerraformHistory({ project, children }: { project: Project; chil
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">{project.name}</p>
           <h1>Terraform</h1>
           <p>Browse declared dependencies and preview proposed changes. Devpulse never applies them.</p>
         </div>
@@ -140,9 +139,7 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </p>
       ) : null}
 
-      <div className="split-layout">
-      <div className="split-main">{children}</div>
-      <div className="split-rail">
+      <div className="terraform-runs">
       <section className="panel" aria-labelledby="terraform-latest">
         <div className="panel-heading">
           <h2 id="terraform-latest">Latest preview</h2>
@@ -196,7 +193,7 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         </section>
       ) : null}
       </div>
-      </div>
+      {children}
     </>
   );
 }

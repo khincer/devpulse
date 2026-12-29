@@ -12,7 +12,7 @@ const counts = [
   ["conflicted", "Conflicts"], ["ahead", "Ahead"], ["behind", "Behind"],
 ] as const;
 
-function GitReport({ git }: { git: GitStatusReport }) {
+function GitReport({ git, showCounts }: { git: GitStatusReport; showCounts: boolean }) {
   const missingDivergence = git.upstream ? "Unavailable" : "n/a";
   return (
     <>
@@ -24,12 +24,12 @@ function GitReport({ git }: { git: GitStatusReport }) {
         </div>
         <code title={git.head ?? undefined}>{git.head?.slice(0, 10) ?? "No commits yet"}</code>
       </div>
-      <dl className="working-summary">
+      {showCounts ? <dl className="working-summary">
         <div><dt>Staged</dt><dd data-zero={git.staged === 0 || undefined}>{git.staged}</dd></div>
         <div><dt>Unstaged</dt><dd data-zero={git.unstaged === 0 || undefined}>{git.unstaged}</dd></div>
         <div><dt>Untracked</dt><dd data-zero={git.untracked === 0 || undefined}>{git.untracked}</dd></div>
         <div><dt>Conflicts</dt><dd data-zero={git.conflicted === 0 || undefined}>{git.conflicted}</dd></div>
-      </dl>
+      </dl> : null}
       <dl className="drift-summary">
         <div><dt>Upstream</dt><dd>{git.upstream ?? "Not configured"}</dd></div>
         <div><dt>Ahead</dt><dd>{git.divergence_known ? git.ahead : missingDivergence}</dd></div>
@@ -105,8 +105,8 @@ export function SnapshotPanel({ projectId, trusted, history, selection, onSelect
   const target = (id: string) => id === latest?.id ? "" : id;
 
   return (
-    <section className="panel snapshot-panel" aria-label="Git snapshot">
-      <div className="panel-heading"><h2>Git snapshot</h2></div>
+    <section className="panel snapshot-panel" aria-label="Snapshot history">
+      <div className="panel-heading"><h2>{trusted ? "Snapshot history" : "Saved captures"}</h2></div>
       {history.isPending ? (
         <p className="section-note" role="status">Loading snapshot history…</p>
       ) : history.isError ? (
@@ -120,7 +120,7 @@ export function SnapshotPanel({ projectId, trusted, history, selection, onSelect
             onSelect={(id) => { if (id !== current.id) onSelect({ id: target(id), pickedId: id }); }} />
           <div className="snapshot-controls">
             <p className="snapshot-viewing">
-              <strong data-historical={historical || undefined}>{historical ? "Historical snapshot" : "Latest snapshot"}</strong>
+              <strong data-historical={historical || undefined}>{historical ? "Historical snapshot" : trusted ? "Latest snapshot" : "Most recent saved capture"}</strong>
               <time dateTime={current.captured_at}>{longTime.format(new Date(current.captured_at))}</time>
             </p>
             <select aria-label="Snapshot history" value={current.id}
@@ -150,13 +150,14 @@ export function SnapshotPanel({ projectId, trusted, history, selection, onSelect
             {historical ? (
               <p className="historical-note">This is a saved state, not your current working tree.</p>
             ) : null}
-            <GitReport git={current.git} />
+            {/* StatusPanel already shows the latest counts, or explains why they are hidden. */}
+            <GitReport git={current.git} showCounts={historical} />
           </div>
         </>
       ) : (
         <div className="snapshot-empty">
           <strong>No snapshots yet</strong>
-          <p>{trusted ? "Capture a snapshot to record your branch, local changes, and upstream drift." : "Trust this folder before capturing its Git status."}</p>
+          <p>Each snapshot you capture appears here as a bar.</p>
         </div>
       )}
     </section>

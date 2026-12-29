@@ -1,45 +1,32 @@
-.project-plan nav { display: flex; gap: .5rem; }
-.project-plan nav [aria-pressed="true"] { background: var(--surface-high); border-color: var(--accent); }
-.plan-body { display: grid; justify-items: start; gap: .6rem; padding: 0 1.1rem 1.1rem; }
-.plan-body > :is(form, ul, ol, .planning-toolbar) { inline-size: 100%; }
-.plan-muted { color: var(--muted); font-size: .89rem; }
-.plan-message { color: var(--muted); font-size: .89rem; }
-/* Always takes up its line, so rows stay under the pointer after a status change. */
-.plan-body > .plan-message { min-block-size: 1.5em; }
-.task-panel > .plan-message:empty { position: absolute; }
+.plan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.plan-muted { color: var(--muted); font-size: 13px; }
+/* Shares a line with the section buttons, so a status change never moves the rows under the pointer. */
+.plan-message { color: var(--muted); font-size: 13px; line-height: 17px; }
+.plan-bar > .plan-message { flex: 1; min-inline-size: 12rem; }
+.task-panel > .plan-message { padding-inline: 1.1rem; }
+.task-panel > .plan-message:not(:empty) { padding-block-end: 12px; }
 
-.planning-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
-.plan-filters { display: flex; flex-wrap: wrap; gap: .3rem; }
-.plan-filters button {
-  min-block-size: 2.25rem;
-  padding: .35rem .7rem;
-  border: 1px solid transparent;
-  border-radius: .31rem;
-  background: none;
-  color: var(--muted);
-  font-size: .89rem;
-}
-.plan-filters button:hover { color: var(--text); background: var(--surface-high); }
-.plan-filters [aria-pressed="true"] { border-color: var(--control-line); background: var(--surface-high); color: var(--text); font-weight: 600; }
+.plan-filters { padding: 14px 1.1rem; }
 .plan-filters span { margin-inline-start: .2rem; font-variant-numeric: tabular-nums; }
-.plan-empty { display: grid; justify-items: start; gap: .75rem; padding-block: 1rem; }
+.plan-empty { display: grid; justify-items: start; gap: .75rem; padding: 14px 1.1rem 1.1rem; border-block-start: 1px solid var(--line); }
 
-.task-rows { --row-menu: 2.25rem; list-style: none; padding: 0; container-type: inline-size; border-block-start: 1px solid var(--line); }
+.task-rows { --row-menu: 2.25rem; list-style: none; padding: 0; container-type: inline-size; }
 .task-rows > li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) 7.5rem 7.5rem var(--row-menu);
   align-items: center;
   column-gap: .75rem;
-  min-block-size: 2.75rem;
-  border-block-end: 1px solid var(--line);
+  padding: 6px 1.1rem;
+  border-block-start: 1px solid var(--line);
 }
 .task-rows > li:hover { background: var(--surface-low); }
-.task-rows > [data-selected] { background: var(--surface-high); }
+.task-rows > [data-selected] { background: var(--surface-high); box-shadow: inset 0 0 0 1px var(--selected-line); }
 .task-title {
-  min-block-size: 2.75rem;
-  padding: .4rem .35rem;
+  min-block-size: 34px;
+  margin-inline-start: -.35rem;
+  padding: .3rem .35rem;
   border: 0;
-  border-radius: .25rem;
+  border-radius: 6px;
   background: none;
   color: var(--text);
   font-weight: 600;
@@ -50,7 +37,7 @@
 .task-title:hover { text-decoration: underline; text-underline-offset: .2em; }
 .task-title:focus-visible { outline-offset: -2px; }
 [data-status="done"] > .task-title { color: var(--muted); font-weight: 400; }
-.task-milestone, .task-due { color: var(--muted); font-size: .83rem; font-variant-numeric: tabular-nums; }
+.task-milestone, .task-due { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .task-due { white-space: nowrap; }
 
 .task-status {
@@ -62,13 +49,13 @@
   min-block-size: 2rem;
   padding: .2rem .6rem;
   border: 1px solid var(--control-line);
-  border-radius: .31rem;
+  border-radius: 8px;
   background: var(--surface-low);
   color: var(--text);
-  font-size: .83rem;
+  font-size: 13px;
 }
 .task-status:hover:not(:disabled), .task-status[aria-expanded="true"] { background: var(--surface-high); }
-.task-status-in_progress { color: var(--accent); }
+.task-status-in_progress { font-weight: 600; }
 .task-status-blocked { color: var(--warning); }
 .task-status-done { color: var(--muted); }
 .icon-button {
@@ -79,75 +66,81 @@
   block-size: 2.25rem;
   padding: 0;
   border: 0;
-  border-radius: .31rem;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
 }
 .icon-button:is(:hover, [aria-expanded="true"]):not(:disabled) { color: var(--text); background: var(--surface-high); }
 
-@container (max-width: 42rem) {
-  .task-rows > li { grid-template-columns: minmax(0, 1fr) 7.5rem var(--row-menu); padding-block: .3rem; }
-  .task-title { grid-area: 1 / 1 / auto / 3; }
+@container (max-width: 46rem) {
+  .task-rows > li { grid-template-columns: minmax(0, 1fr) 7.5rem var(--row-menu); row-gap: 2px; padding-block: 10px; }
+  .task-title { grid-area: 1 / 1; }
+  .task-rows > li > .action-menu:nth-child(4) { grid-area: 1 / 2; }
   .task-rows > li > .action-menu:last-child { grid-area: 1 / 3; }
-  .task-due { grid-area: 2 / 1; padding-inline-start: .35rem; }
-  .task-milestone { grid-area: 3 / 1; padding-inline-start: .35rem; }
-  .task-rows > li > .action-menu:nth-child(4) { grid-area: 2 / 2 / span 2 / -1; justify-self: end; }
+  .task-due { grid-area: 2 / 1 / auto / -1; }
+  .task-milestone { grid-area: 3 / 1 / auto / -1; }
 }
 
 .task-panel {
   inset: 0 0 0 auto;
-  inline-size: min(32rem, 100%);
+  inline-size: min(440px, 100vw - 16px);
   max-inline-size: none;
-  block-size: 100%;
+  block-size: calc(100vh - 16px);
   max-block-size: none;
-  margin: 0;
-  padding: 1.1rem;
-  border: 0;
-  border-inline-start: 1px solid var(--control-line);
+  margin: 8px;
+  padding: 0;
+  border: 1px solid var(--control-line);
+  border-radius: var(--panel-radius);
   background: var(--surface);
   color: var(--text);
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
-.task-panel[open] { display: grid; align-content: start; gap: 1.1rem; }
-.task-panel:modal { overscroll-behavior: contain; }
+.task-panel > :is(header, section, .form-fields) { padding: 14px 1.1rem; }
+.task-panel > :is(section, .form-fields, .request-error) { border-block-start: 1px solid var(--line); }
+.task-panel:modal { overscroll-behavior: contain; scroll-padding-block: 12px; }
 .task-panel::backdrop { background: rgb(0 0 0 / .6); overflow: hidden; overscroll-behavior: contain; }
 .task-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .task-panel h2 { padding-block: .4rem; }
 .task-panel h2:focus-visible { outline-offset: 2px; }
-.task-panel h3 { margin-block-end: .35rem; }
+.task-panel h3 { margin-block-end: 6px; font-size: 14px; }
 .task-details { white-space: pre-wrap; }
-.task-facts { display: grid; gap: .5rem; font-size: .89rem; }
-.task-facts > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: center; }
-.task-facts dt { color: var(--muted); }
-.task-panel-actions { display: flex; align-items: center; gap: .5rem; }
+.task-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; min-block-size: 40px; padding: 3px 1.1rem; border-block-start: 1px solid var(--line); }
+.task-facts dt { color: var(--muted); font-size: 13px; }
+.task-panel-actions { display: flex; align-items: center; gap: 8px; margin-block-start: 14px; }
 
-.planning-form fieldset { display: grid; gap: .8rem; min-inline-size: 0; margin: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .35rem; }
-.planning-form label { display: grid; gap: .4rem; }
-.planning-form p { color: var(--muted); font-size: .89rem; }
-.planning-form :is(input, textarea, select) {
-  inline-size: 100%;
-  padding: .5rem;
-  border: 1px solid var(--control-line);
-  border-radius: .25rem;
-  background: var(--surface-low);
-  color: inherit;
-  font: inherit;
-}
+.task-sessions { display: grid; gap: 12px; }
+.task-sessions h3, .task-sessions > .plan-muted { margin: 0; }
+/* Takes focus after the last running session stops, so the next item closes the extra gap instead of this being hidden. */
+.task-sessions > div:empty + * { margin-block-start: -12px; }
+.task-sessions h4 { font-size: 13px; }
+.linked-sessions { margin: 0; padding: 0; list-style: none; }
+.linked-sessions > li { padding-block: 10px; font-size: 13px; }
+.linked-sessions > li:first-child { padding-block-start: 4px; }
+.linked-sessions > li + li { border-block-start: 1px solid var(--line); }
+.linked-sessions .button { margin-block-start: 8px; margin-inline-end: 8px; }
+.session-link { display: grid; justify-items: start; gap: 8px; }
+.session-link > label { inline-size: 100%; }
 
-.planning-list { list-style: none; padding: 0; }
-.planning-list > li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem; padding-block: 1rem; border-block-start: 1px solid var(--line); }
-.planning-list > li > div { flex: 1; min-inline-size: 12rem; overflow-wrap: anywhere; }
-.roadmap-tasks { list-style: none; margin-block-start: .5rem; padding: 0; }
+.milestone-form { padding: 14px 1.1rem 1.1rem; }
+.milestone-form fieldset { max-inline-size: 440px; }
+.milestone-rows { margin: 0; padding: 0; list-style: none; }
+.milestone-rows > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 14px 1.1rem; }
+.milestone-rows > li + li, .milestone-form + .milestone-rows, .milestone-form + .section-note { border-block-start: 1px solid var(--line); }
+.milestone-summary { flex: 1; min-inline-size: min(100%, 16rem); }
+.milestone-summary h2 { font-size: 1rem; }
+.roadmap-tasks { inline-size: 100%; margin: 0; padding: 0; list-style: none; }
 .roadmap-tasks button {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: .75rem;
-  inline-size: 100%;
-  min-block-size: 2.25rem;
-  padding: .35rem .5rem;
+  inline-size: calc(100% + .7rem);
+  min-block-size: 34px;
+  margin-inline: -.35rem;
+  padding: .4rem .35rem;
   border: 0;
-  border-radius: .25rem;
+  border-radius: 6px;
   background: none;
   color: var(--text);
   text-align: start;
@@ -157,7 +150,7 @@
 .roadmap-tasks button > :last-child { flex: none; }
 
 @media (pointer: coarse) {
-  .task-status, .icon-button, .plan-filters button, .roadmap-tasks button { min-block-size: 2.94rem; }
+  .task-status, .icon-button, .roadmap-tasks button { min-block-size: 2.94rem; }
   .icon-button { inline-size: 2.94rem; block-size: 2.94rem; }
   .task-rows { --row-menu: 2.94rem; }
 }

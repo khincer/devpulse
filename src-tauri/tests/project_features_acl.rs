@@ -5,6 +5,7 @@ fn main_window_can_use_project_feature_commands() {
     for (command, permission) in [
         ("list_terraform_modules", "allow-list-terraform-modules"),
         ("remove_project", "allow-remove-project"),
+        ("get_git_commit_activity", "allow-get-git-commit-activity"),
         ("get_local_health", "allow-get-local-health"),
         ("set_local_health", "allow-set-local-health"),
     ] {

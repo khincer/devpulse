@@ -173,8 +173,8 @@ it("saves a due date and milestone without inventing a reminder", async () => {
   fireEvent.change(screen.getByLabelText("Due date"), {target: {value: "2026-12-30"}});
   await user.selectOptions(screen.getByLabelText("Milestone"), "m");
   await user.click(screen.getByRole("button", {name: "Save task"}));
-  expect(await screen.findByText(/Due 2026-12-30/)).toBeTruthy();
-  const row = screen.getByRole("button", {name: "Prepare staging"}).closest("li")!;
+  const row = (await screen.findByRole("button", {name: "Prepare staging"})).closest("li")!;
+  expect(row.querySelector("time")!.dateTime).toBe("2026-12-30");
   expect(within(row).getByText("Release")).toBeTruthy();
   expect(store.plans.p.tasks.find(t => t.id === "Prepare staging")!.input.reminder).toBeNull();
   await user.click(screen.getByRole("button", {name: "Roadmap"}));

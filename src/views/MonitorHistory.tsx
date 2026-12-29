@@ -200,7 +200,6 @@ export function MonitorHistory({ project }: { project: Project }) {
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">{project.name}</p>
           <h1>Monitoring</h1>
           <p>Check local HTTP responses and see whether Windows processes are running.</p>
         </div>
@@ -236,13 +235,9 @@ export function MonitorHistory({ project }: { project: Project }) {
               </div>
             ) : null}
             {latest.length > 0 ? (
-              <ul className="monitor-list monitor-cards">
+              <ul className="monitor-list">
                 {latest.map((record) => <MonitorRow key={monitorKey(record)} record={record} />)}
               </ul>
-            ) : history.isSuccess ? (
-              <div className="monitor-cards" aria-hidden="true">
-                {[0, 1, 2].map((slot) => <div key={slot} className="monitor-ghost" />)}
-              </div>
             ) : null}
             {history.isSuccess && !latest.length ? <p className="section-note">No saved checks yet.</p> : null}
           </section>
