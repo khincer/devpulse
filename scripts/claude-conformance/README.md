@@ -1,0 +1,49 @@
+# Claude Code conformance suite
+
+Checks the Claude Code behavior that Devpulse depends on. It runs the installed
+`claude.exe` against a mock Messages API on `127.0.0.1`, with a dummy key and an
+empty fake home. No account, model, network service or paid usage is involved.
+
+```text
+node scripts/claude-conformance/run.mjs [--claude <path>] [--case <name>]
+```
+
+Needs Windows, Node 24 and `git.exe` on `PATH`. The default CLI is
+`%USERPROFILE%\.local\bin\claude.exe`.
+
+- stdout: `{"version", "cases": [{"name", "pass", "ms"}]}`.
+- stderr: `FAIL <case>: <check>`. It never quotes prompts or file content.
+- Exit code: `0` if every case passed, `1` if one failed, `2` for an unknown case.
+
+Run it again for every new CLI version.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `run.mjs` | Launch profile, environment, cases and runner |
+| `mock-api.mjs` | Scripted streaming `/v1/messages` |
+| `approver.mjs` | MCP stand-in for the approval helper |
+| `fixture.mjs` | Project with planted configuration, fake home, outside folder |
+
+## Isolation
+
+- The CLI gets only the variables Devpulse will pass, with every home variable
+  pointing into the fake home. `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` are
+  added for the test. Node adds `LOGONSERVER`, `USERDOMAIN` and `USERNAME` on
+  Windows.
+- Fixtures are built in `.conformance-runs/` at the repository root (ignored by
+  Git) and removed after the run.
+- A launch that takes over 45 seconds has its process tree killed by ID.
+
+## The checkout must be outside your user folder
+
+The E3 control needs a default launch to load the fixture project's `CLAUDE.md`.
+That happened with fixtures on another drive and not with fixtures under the user
+folder; the reason is unknown. Under the user folder, `e3_profile_loads_no_claude_md`
+fails on its control instead of passing without proof.
+
+## Not covered
+
+`E21` (`claude auth status`) has no case. Nothing here covers a signed-in
+subscription.
