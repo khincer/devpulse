@@ -539,6 +539,9 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .status-pill[data-tone="bad"] { color: var(--bad); border-color: var(--bad-line); }
 .status-pill[data-tone="idle"] { color: var(--muted); }
 .status-pill[data-tone="warn"] { color: var(--warning); border-color: var(--warning-line); }
+.terraform-directory-field { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; inline-size: min(100%, 40rem); }
+.terraform-directory-field label { color: var(--muted); font-size: .85rem; }
+.terraform-directory-field select { flex: 1 1 14rem; min-inline-size: 0; min-block-size: 2.2rem; padding: .35rem .6rem; border: 1px solid var(--control-line); border-radius: .3rem; color: var(--text); background: var(--surface-low); font: inherit; }
 .terraform-result { display: grid; gap: .6rem; padding: .8rem 1.1rem; border-block-start: 1px solid var(--line); }
 .terraform-result p { margin: 0; color: var(--muted); font-size: .85rem; }
 .terraform-checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }

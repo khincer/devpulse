@@ -58,7 +58,10 @@ export const commands = {
 	getLocalHealth: (projectId: string, options?: InvokeOptions) => typedError<string | null, CoreError>(__TAURI_INVOKE("get_local_health", { projectId }, options)),
 	setLocalHealth: (projectId: string, url: string, expectedUrl: string | null, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("set_local_health", { projectId, url, expectedUrl }, options)),
 	listTerraformRuns: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize[], CoreError>(__TAURI_INVOKE("list_terraform_runs", { projectId }, options)),
-	previewTerraform: (projectId: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId }, options)),
+	getTerraformTarget: (projectId: string, options?: InvokeOptions) => typedError<TerraformPreviewTarget_Serialize, CoreError>(__TAURI_INVOKE("get_terraform_target", { projectId }, options)),
+	selectTerraformDirectory: (projectId: string, directory: string, options?: InvokeOptions) => typedError<TerraformPreviewTarget_Serialize, CoreError>(__TAURI_INVOKE("select_terraform_directory", { projectId, directory }, options)),
+	/**  `directory` is the working directory the window showed when the user asked for the preview. */
+	previewTerraform: (projectId: string, directory: string, options?: InvokeOptions) => typedError<TerraformRun_Serialize | null, CoreError>(__TAURI_INVOKE("preview_terraform", { projectId, directory }, options)),
 	listTerraformModules: (projectId: string, options?: InvokeOptions) => typedError<TerraformModules, CoreError>(__TAURI_INVOKE("list_terraform_modules", { projectId }, options)),
 	getTerraformTopology: (projectId: string, moduleDir: string | null, options?: InvokeOptions) => typedError<TerraformTopology, CoreError>(__TAURI_INVOKE("get_terraform_topology", { projectId, moduleDir }, options)),
 	getTerraformCheck: (projectId: string, options?: InvokeOptions) => typedError<TerraformCheckSummary | null, CoreError>(__TAURI_INVOKE("get_terraform_check", { projectId }, options)),
@@ -200,7 +203,7 @@ export type CodingSession_Serialize = {
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "terraform_directory_required" | "terraform_directory_unavailable" | "terraform_directory_changed" | "storage";
 
 export type Decision = "once" | "reject";
 
@@ -763,7 +766,12 @@ export type TerraformCheckChanged = {
 export type TerraformCheckStatus = "configuration_read" | "warnings" | "no_root_configuration" | "unavailable";
 
 export type TerraformCheckSummary = {
+	/**  The project root's own configuration. */
 	status: TerraformCheckStatus,
+	/**  Directories below the root that hold configuration, reusable modules included. */
+	nested_configurations: number,
+	/**  Some folders were not read, so more configuration may exist. */
+	scan_incomplete: boolean,
 	checked_at: string,
 };
 
@@ -782,6 +790,10 @@ export type TerraformDependency = {
 export type TerraformModules = {
 	/**  Slash-separated project-relative paths. The empty path is the project root. */
 	directories: string[],
+	/**
+	 *  Some folders were not read, because of a limit or an error. Skipping linked folders,
+	 *  generated folders, and nested repositories does not make a scan incomplete.
+	 */
 	incomplete: boolean,
 };
 
@@ -794,12 +806,46 @@ export type TerraformNodeKind = "resource" | "data_source" | "module";
 
 export type TerraformOutcome = "no_changes" | "changes" | "failed" | "timed_out" | "cli_unavailable" | "invalid_output" | "unsupported_backend";
 
+/**  Where the next preview would run. */
+export type TerraformPreviewTarget = TerraformPreviewTarget_Serialize | TerraformPreviewTarget_Deserialize;
+
+/**  Where the next preview would run. */
+export type TerraformPreviewTarget_Deserialize = {
+	/**
+	 *  Project-relative; empty for the project root. `None` until the user chooses, unless the
+	 *  project root itself holds configuration.
+	 */
+	directory?: string | null,
+	/**  The user chose this directory, rather than it being the project root by default. */
+	selected: boolean,
+	/**  The directory exists inside the project and holds Terraform configuration now. */
+	available: boolean,
+};
+
+/**  Where the next preview would run. */
+export type TerraformPreviewTarget_Serialize = {
+	/**
+	 *  Project-relative; empty for the project root. `None` until the user chooses, unless the
+	 *  project root itself holds configuration.
+	 */
+	directory: string | null,
+	/**  The user chose this directory, rather than it being the project root by default. */
+	selected: boolean,
+	/**  The directory exists inside the project and holds Terraform configuration now. */
+	available: boolean,
+};
+
 export type TerraformRun = TerraformRun_Serialize | TerraformRun_Deserialize;
 
 export type TerraformRun_Deserialize = {
 	id: string,
 	outcome: TerraformOutcome,
 	counts?: TerraformCounts | null,
+	/**
+	 *  Project-relative; empty for the project root. `None` for previews saved before
+	 *  directories could be chosen, which always used the project root.
+	 */
+	working_directory?: string | null,
 	started_at: string,
 	finished_at: string,
 };
@@ -808,6 +854,11 @@ export type TerraformRun_Serialize = {
 	id: string,
 	outcome: TerraformOutcome,
 	counts: TerraformCounts | null,
+	/**
+	 *  Project-relative; empty for the project root. `None` for previews saved before
+	 *  directories could be chosen, which always used the project root.
+	 */
+	working_directory: string | null,
 	started_at: string,
 	finished_at: string,
 };

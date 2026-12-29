@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ErrorNotice } from "../ui";
+import { directoryName, terraformTargetKey, useTerraformModules } from "./terraformDirectories";
 import "./TerraformTopology.css";
 
 const warningCopy = {
@@ -235,13 +236,8 @@ export function TerraformTopology({ project, loadTopology, discoverModules }: {
 }) {
   const id = useId();
   const [selectedDirectory, setSelectedDirectory] = useState<string>();
-  const discovery = useQuery({
-    queryKey: ["terraform-modules", project.id, project.root_path],
-    queryFn: () => discoverModules(project.id),
-    enabled: project.trusted,
-    retry: false,
-    refetchOnMount: "always",
-  });
+  const client = useQueryClient();
+  const discovery = useTerraformModules(project, discoverModules);
   const directories = discovery.data?.directories ?? [];
   const directory = selectedDirectory !== undefined && directories.includes(selectedDirectory)
     ? selectedDirectory
@@ -263,6 +259,7 @@ export function TerraformTopology({ project, loadTopology, discoverModules }: {
           <button className="button secondary" type="button" disabled={discovery.isFetching || topology.isFetching}
             onClick={() => {
               void discovery.refetch();
+              void client.invalidateQueries({ queryKey: terraformTargetKey(project), exact: true });
               if (directory !== undefined) void topology.refetch();
             }}>
             Rescan project
@@ -277,21 +274,29 @@ export function TerraformTopology({ project, loadTopology, discoverModules }: {
                 <div className="terraform-topology-field">
                   <label htmlFor={`${id}-directory`}>Module directory</label>
                   <select id={`${id}-directory`} value={directory} onChange={(event) => setSelectedDirectory(event.target.value)}>
-                    {directories.map((path) => <option key={path} value={path}>{path || "Project root"}</option>)}
+                    {directories.map((path) => <option key={path} value={path}>{directoryName(path)}</option>)}
                   </select>
                 </div>
-              ) : <span className="terraform-topology-note">{directory || "Project root"}</span>}
+              ) : null}
               {topology.isSuccess ? <DeclarationCounts nodes={topology.data.nodes} /> : null}
             </div>
           ) : null}
           {discovery.isFetching ? <p className="section-note" role="status">Finding Terraform configuration…</p> : null}
           {discovery.data?.incomplete ? (
-            <p className="section-note" role="status">Devpulse could not scan the entire project. Some modules may be missing.</p>
+            <p className="section-note" role="status">
+              <strong>Scan incomplete.</strong> Devpulse could not scan the entire project.
+              {directories.length > 0
+                ? " The directories it found are listed, and others may be missing."
+                : " It has not found any configuration so far, but some may exist."}
+            </p>
           ) : null}
           {discovery.isSuccess && !discovery.data.incomplete && directory === undefined ? (
             <p className="section-note">No Terraform configuration found.</p>
           ) : null}
           <ErrorNotice error={discovery.error} />
+          {directory !== undefined ? (
+            <p className="terraform-topology-directory">Showing <code>{directoryName(directory)}</code></p>
+          ) : null}
           {topology.isFetching ? <p className="section-note" role="status">Reading configuration…</p> : null}
           <ErrorNotice error={topology.error} />
           {topology.isSuccess && !topology.isFetching ? <TopologyResult key={directory} data={topology.data} /> : null}

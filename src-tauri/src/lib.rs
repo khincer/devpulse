@@ -101,6 +101,8 @@ fn api() -> Builder<Wry> {
             local_health::get_local_health,
             local_health::set_local_health,
             list_terraform_runs,
+            get_terraform_target,
+            select_terraform_directory,
             preview_terraform,
             terraform_topology::list_terraform_modules,
             terraform_topology::get_terraform_topology,

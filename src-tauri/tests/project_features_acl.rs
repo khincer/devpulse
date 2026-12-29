@@ -4,6 +4,11 @@ fn main_window_can_use_project_feature_commands() {
     let capability = include_str!("../capabilities/main.json");
     for (command, permission) in [
         ("list_terraform_modules", "allow-list-terraform-modules"),
+        ("get_terraform_target", "allow-get-terraform-target"),
+        (
+            "select_terraform_directory",
+            "allow-select-terraform-directory",
+        ),
         ("remove_project", "allow-remove-project"),
         ("get_git_commit_activity", "allow-get-git-commit-activity"),
         ("get_local_health", "allow-get-local-health"),

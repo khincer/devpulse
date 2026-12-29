@@ -58,14 +58,25 @@ pub enum TerraformCheckStatus {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TerraformCheckSummary {
+    /// The project root's own configuration.
     pub status: TerraformCheckStatus,
+    /// Directories below the root that hold configuration, reusable modules included.
+    pub nested_configurations: u32,
+    /// Some folders were not read, so more configuration may exist.
+    pub scan_incomplete: bool,
     pub checked_at: DateTime<Utc>,
 }
 
 impl TerraformCheckSummary {
-    pub fn new(status: TerraformCheckStatus) -> Self {
+    pub fn new(
+        status: TerraformCheckStatus,
+        nested_configurations: u32,
+        scan_incomplete: bool,
+    ) -> Self {
         Self {
             status,
+            nested_configurations,
+            scan_incomplete,
             checked_at: Utc::now(),
         }
     }

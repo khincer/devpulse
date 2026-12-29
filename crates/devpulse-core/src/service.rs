@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
 
@@ -12,7 +12,8 @@ use crate::{
     CoreError, DEPLOYMENT_CACHE_LIMIT, DeployProvider, DeploymentProvider, DeploymentRecord,
     DeploymentRepository, MONITOR_BATCH_LIMIT, MonitorProbe, MonitorRecord, MonitorRepository,
     Project, ProjectRepository, ProjectRootResolver, ProjectSnapshot, ProviderError,
-    ProviderOutcome, TerraformPlanner, TerraformRepository, TerraformRun, VcsInspector,
+    ProviderOutcome, TerraformDirectoryResolver, TerraformPlanner, TerraformPreviewTarget,
+    TerraformRepository, TerraformRun, VcsInspector,
 };
 
 pub struct ProjectService<R, V, F> {
@@ -27,17 +28,92 @@ impl<R, V, F> ProjectService<R, V, F>
 where
     R: ProjectRepository + TerraformRepository,
     V: VcsInspector,
-    F: ProjectRootResolver,
+    F: ProjectRootResolver + TerraformDirectoryResolver,
 {
     pub async fn list_terraform_runs(&self, id: Uuid) -> Result<Vec<TerraformRun>, CoreError> {
         self.project(id).await?;
         self.repository.list_terraform_runs(id).await
     }
 
+    /// Reports where a preview would run, checked against the folder as it is now.
+    pub async fn terraform_target(&self, id: Uuid) -> Result<TerraformPreviewTarget, CoreError> {
+        let project = self.trusted_project(id).await?;
+        let stored = self.repository.terraform_directory(id).await?;
+        let selected = stored.is_some();
+        let directory = stored.unwrap_or_default();
+        let available = match self
+            .folders
+            .resolve_directory(&project.root_path, &directory)
+            .await
+        {
+            Ok(_) => true,
+            Err(CoreError::TerraformDirectoryUnavailable) => false,
+            Err(error) => return Err(error),
+        };
+        Ok(TerraformPreviewTarget {
+            directory: (selected || available).then_some(directory),
+            selected,
+            available,
+        })
+    }
+
+    pub async fn select_terraform_directory(
+        &self,
+        id: Uuid,
+        directory: &str,
+    ) -> Result<TerraformPreviewTarget, CoreError> {
+        let _project = self.lock_project(id).await;
+        let project = self.trusted_project(id).await?;
+        self.folders
+            .resolve_directory(&project.root_path, directory)
+            .await?;
+        self.repository
+            .save_terraform_directory(id, directory)
+            .await?;
+        Ok(TerraformPreviewTarget {
+            directory: Some(directory.to_owned()),
+            selected: true,
+            available: true,
+        })
+    }
+
+    /// Returns the folder a preview of `directory` would use. `directory` is what the user was
+    /// shown, so it must still be the project's choice and still be usable; nothing else is
+    /// ever substituted for it.
+    pub async fn confirm_terraform_directory(
+        &self,
+        project: &Project,
+        directory: &str,
+    ) -> Result<PathBuf, CoreError> {
+        let stored = self.repository.terraform_directory(project.id).await?;
+        let selected = stored.is_some();
+        if stored.unwrap_or_default() != directory {
+            return Err(CoreError::TerraformDirectoryChanged);
+        }
+        self.folders
+            .resolve_directory(&project.root_path, directory)
+            .await
+            .map_err(|error| match error {
+                CoreError::TerraformDirectoryUnavailable if !selected => {
+                    CoreError::TerraformDirectoryRequired
+                }
+                error => error,
+            })
+    }
+
+    async fn trusted_project(&self, id: Uuid) -> Result<Project, CoreError> {
+        let project = self.project(id).await?;
+        if !project.trusted {
+            return Err(CoreError::NotTrusted);
+        }
+        Ok(project)
+    }
+
     pub async fn preview_terraform(
         &self,
         id: Uuid,
         approved_root: &Path,
+        approved_directory: &str,
         planner: &impl TerraformPlanner,
     ) -> Result<TerraformRun, CoreError> {
         let _project = self.lock_project(id).await;
@@ -45,12 +121,16 @@ where
         if !project.trusted {
             return Err(CoreError::NotTrusted);
         }
+        let directory = self
+            .confirm_terraform_directory(&project, approved_directory)
+            .await?;
         let started_at = Utc::now();
-        let preview = planner.preview(&project).await.normalized();
+        let preview = planner.preview(&project, &directory).await.normalized();
         let run = TerraformRun {
             id: Uuid::new_v4(),
             outcome: preview.outcome,
             counts: preview.counts,
+            working_directory: Some(approved_directory.to_owned()),
             started_at,
             finished_at: Utc::now().max(started_at),
         };

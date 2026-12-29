@@ -58,6 +58,8 @@
     "allow-get-local-health",
     "allow-set-local-health",
     "allow-list-terraform-runs",
+    "allow-get-terraform-target",
+    "allow-select-terraform-directory",
     "allow-preview-terraform",
     "allow-list-terraform-modules",
     "allow-get-terraform-topology",

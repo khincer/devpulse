@@ -18,7 +18,7 @@ use hcl_edit::{
 };
 use zeroize::Zeroizing;
 
-use crate::environment::open_local_file;
+use crate::{environment::open_local_file, terraform_discovery::discover_terraform_modules};
 
 const MAX_DIRECTORY_ENTRIES: usize = 4_096;
 const MAX_FILES: usize = 64;
@@ -36,6 +36,16 @@ pub enum TerraformRootStatus {
     NoRootConfiguration,
 }
 
+/// What a project-wide check found. Configuration being present says nothing about whether it
+/// is initialized or deployed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerraformInspection {
+    pub root: TerraformRootStatus,
+    /// Directories below the root that hold configuration, reusable modules included.
+    pub nested: u32,
+    pub incomplete: bool,
+}
+
 struct ModuleInspection {
     found_native_files: bool,
     topology: TerraformTopology,
@@ -50,6 +60,24 @@ pub fn inspect_terraform_root(root: &Path) -> Result<TerraformRootStatus, CoreEr
         TerraformRootStatus::ConfigurationRead
     } else {
         TerraformRootStatus::NoRootConfiguration
+    })
+}
+
+pub fn inspect_terraform_project(root: &Path) -> Result<TerraformInspection, CoreError> {
+    let modules = discover_terraform_modules(root)?;
+    let nested = modules
+        .directories
+        .iter()
+        .filter(|directory| !directory.is_empty())
+        .count();
+    Ok(TerraformInspection {
+        root: if nested < modules.directories.len() {
+            inspect_terraform_root(root)?
+        } else {
+            TerraformRootStatus::NoRootConfiguration
+        },
+        nested: nested as u32,
+        incomplete: modules.incomplete,
     })
 }
 

@@ -4,7 +4,7 @@ use devpulse_adapters::{CliDeploymentProvider, LocalTerraformPlanner};
 use devpulse_adapters::{CliToolStatus, ProjectEnvReport, inspect_project_env, inspect_toolchain};
 use devpulse_core::{
     CoreError, DeployProvider, DeploymentRecord, MonitorRecord, Project, ProjectSnapshot,
-    ProviderOutcome, SnapshotDiff, TerraformCheckSummary, TerraformRun,
+    ProviderOutcome, SnapshotDiff, TerraformCheckSummary, TerraformPreviewTarget, TerraformRun,
 };
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -312,10 +312,36 @@ pub(crate) async fn list_terraform_runs(
 
 #[tauri::command]
 #[specta::specta]
+pub(crate) async fn get_terraform_target(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+) -> Result<TerraformPreviewTarget, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
+    state.projects.terraform_target(project_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn select_terraform_directory(
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    directory: String,
+) -> Result<TerraformPreviewTarget, CoreError> {
+    let _activity = state.lock_activity(project_id).await;
+    state
+        .projects
+        .select_terraform_directory(project_id, &directory)
+        .await
+}
+
+/// `directory` is the working directory the window showed when the user asked for the preview.
+#[tauri::command]
+#[specta::specta]
 pub(crate) async fn preview_terraform(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
+    directory: String,
 ) -> Result<Option<TerraformRun>, CoreError> {
     let _preview = state
         .terraform_preview
@@ -325,14 +351,15 @@ pub(crate) async fn preview_terraform(
     if !project.trusted {
         return Err(CoreError::NotTrusted);
     }
+    let folder = state
+        .projects
+        .confirm_terraform_directory(&project, &directory)
+        .await?;
     let approved = {
         let _dialog = state.dialogs.lock().await;
         let (respond, confirmation) = oneshot::channel();
         app.dialog()
-            .message(format!(
-                "Run Terraform plan in this folder and its selected workspace? Planning can run provider and data source code, contact configured services, and acquire a state lock. Devpulse will not apply the plan.\n\n{}",
-                readable_path(&project.root_path)
-            ))
+            .message(preview_confirmation(&directory, &folder))
             .title("Preview Terraform changes")
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(
@@ -350,9 +377,26 @@ pub(crate) async fn preview_terraform(
 
     state
         .projects
-        .preview_terraform(project_id, &project.root_path, &LocalTerraformPlanner)
+        .preview_terraform(
+            project_id,
+            &project.root_path,
+            &directory,
+            &LocalTerraformPlanner,
+        )
         .await
         .map(Some)
+}
+
+fn preview_confirmation(directory: &str, folder: &std::path::Path) -> String {
+    let directory = if directory.is_empty() {
+        "Project root"
+    } else {
+        directory
+    };
+    format!(
+        "Run Terraform plan in this directory and its selected workspace? Planning can run provider and data source code, contact configured services, and acquire a state lock. Devpulse will not apply the plan.\n\nWorking directory: {directory}\n{}",
+        readable_path(folder)
+    )
 }
 
 /// Windows canonical paths start with `\\?\`, which people do not recognize as their folder.
@@ -374,7 +418,22 @@ fn readable_path(path: &std::path::Path) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::readable_path;
+    use super::{preview_confirmation, readable_path};
+
+    #[test]
+    fn preview_confirmation_names_the_exact_directory() {
+        let message = preview_confirmation(
+            "stacks/staging",
+            Path::new(r"\\?\C:\work\atlas\stacks\staging"),
+        );
+        assert!(
+            message.ends_with(
+                "\n\nWorking directory: stacks/staging\nC:\\work\\atlas\\stacks\\staging"
+            )
+        );
+        let root = preview_confirmation("", Path::new(r"C:\work\atlas"));
+        assert!(root.ends_with("\n\nWorking directory: Project root\nC:\\work\\atlas"));
+    }
 
     #[test]
     fn confirmations_name_the_folder_without_the_windows_prefix() {

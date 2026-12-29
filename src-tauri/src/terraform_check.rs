@@ -1,6 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use devpulse_adapters::TerraformRootStatus;
+use devpulse_adapters::{TerraformInspection, TerraformRootStatus};
 use devpulse_core::{CoreError, Project, TerraformCheckStatus, TerraformCheckSummary};
 use uuid::Uuid;
 
@@ -63,21 +63,28 @@ impl TerraformChecks {
         &mut self,
         project: &Project,
         key: Uuid,
-        result: Result<TerraformRootStatus, CoreError>,
+        result: Result<TerraformInspection, CoreError>,
     ) -> Option<Result<(), CoreError>> {
         let entry = self
             .entries
             .get_mut(&project.id)
             .filter(|entry| entry.eligibility == key && eligible(entry, project))?;
-        let status = match result {
-            Ok(TerraformRootStatus::ConfigurationRead) => TerraformCheckStatus::ConfigurationRead,
-            Ok(TerraformRootStatus::Warnings) => TerraformCheckStatus::Warnings,
-            Ok(TerraformRootStatus::NoRootConfiguration) => {
-                TerraformCheckStatus::NoRootConfiguration
-            }
-            Err(_) => TerraformCheckStatus::Unavailable,
-        };
-        entry.summary = Some(TerraformCheckSummary::new(status));
+        entry.summary = Some(match &result {
+            Ok(found) => TerraformCheckSummary::new(
+                match found.root {
+                    TerraformRootStatus::ConfigurationRead => {
+                        TerraformCheckStatus::ConfigurationRead
+                    }
+                    TerraformRootStatus::Warnings => TerraformCheckStatus::Warnings,
+                    TerraformRootStatus::NoRootConfiguration => {
+                        TerraformCheckStatus::NoRootConfiguration
+                    }
+                },
+                found.nested,
+                found.incomplete,
+            ),
+            Err(_) => TerraformCheckSummary::new(TerraformCheckStatus::Unavailable, 0, false),
+        });
         Some(result.map(|_| ()))
     }
 }

@@ -18,7 +18,8 @@ const graph = {
 function launch(
   loadTopology: (projectId: string, moduleDir: string | null) => Promise<TerraformTopologyData>,
   selected = project,
-  discoverModules = async () => ({ directories: [""], incomplete: false }),
+  discoverModules: () => Promise<{ directories: string[]; incomplete: boolean }>
+    = async () => ({ directories: [""], incomplete: false }),
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -120,4 +121,32 @@ it("does not show a directory picker for a single discovered module", async () =
   launch(async () => graph);
   await screen.findByRole("img");
   expect(screen.queryByLabelText("Module directory")).toBeNull();
+});
+
+it("keeps partial results usable and says that the scan is incomplete", async () => {
+  launch(async () => graph, project, async () => ({ directories: ["live/shared", "live/staging"], incomplete: true }));
+  expect(await screen.findByText(/^Scan incomplete\./)).toBeTruthy();
+  expect(await screen.findByRole("img", { name: "Configuration dependency graph" })).toBeTruthy();
+  expect(screen.getByLabelText<HTMLSelectElement>("Module directory").options).toHaveLength(2);
+});
+
+it("only claims that nothing exists after a complete scan", async () => {
+  launch(async () => graph, project, async () => ({ directories: [], incomplete: false }));
+  expect(await screen.findByText("No Terraform configuration found.")).toBeTruthy();
+  expect(screen.queryByText(/Scan incomplete/)).toBeNull();
+});
+
+it("names the selected directory above its dependency graph", async () => {
+  launch(async () => graph, project, async () => ({ directories: ["live/shared", "live/staging"], incomplete: false }));
+  const diagram = await screen.findByRole("img", { name: "Configuration dependency graph" });
+  const directory = screen.getByText("live/shared", { selector: "code" });
+  expect(directory.compareDocumentPosition(diagram) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await userEvent.setup().selectOptions(screen.getByLabelText("Module directory"), "live/staging");
+  expect(await screen.findByText("live/staging", { selector: "code" })).toBeTruthy();
+});
+
+it("says that JSON configuration was found but not read", async () => {
+  launch(async () => ({ nodes: [], dependencies: [], warnings: ["unsupported_files"] }));
+  expect(await screen.findByText("Terraform JSON and override files were not read.")).toBeTruthy();
+  expect(screen.queryByText("No declarations found")).toBeNull();
 });

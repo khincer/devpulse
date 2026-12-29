@@ -1,4 +1,4 @@
-﻿use std::{fs, path::Path};
+use std::{fs, path::Path};
 
 use devpulse_adapters::discover_terraform_modules;
 use tempfile::TempDir;
@@ -74,4 +74,73 @@ fn discovers_modules_across_directory_enumeration_batches() {
     let result = discover_terraform_modules(&root).unwrap();
     assert_eq!(result.directories, ["nested"]);
     assert!(!result.incomplete);
+}
+
+/// Mirrors a repository whose agent worktrees alone hold more entries than the old scan limit.
+#[test]
+fn a_huge_worktree_folder_does_not_hide_configuration_in_a_sibling() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let copy = root.join(".claude/worktrees/feature");
+    for folder in 0..45 {
+        let folder = copy.join(format!("src/part_{folder:02}"));
+        fs::create_dir_all(&folder).unwrap();
+        for file in 0..100 {
+            fs::write(folder.join(format!("file_{file:03}.txt")), "").unwrap();
+        }
+    }
+    fs::write(copy.join(".git"), "gitdir: elsewhere").unwrap();
+    put(
+        &root,
+        ".claude/worktrees/feature/zeta-platform/live/main.tf",
+    );
+    put(&root, "zeta-platform/live/main.tf");
+    put(&root, "zeta-platform/modules/network/main.tf");
+
+    let result = discover_terraform_modules(&root).unwrap();
+    assert_eq!(
+        result.directories,
+        ["zeta-platform/live", "zeta-platform/modules/network"]
+    );
+    assert!(!result.incomplete);
+}
+
+#[test]
+fn nested_repositories_are_excluded_without_marking_the_scan_incomplete() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    // The registered root is itself a repository.
+    fs::create_dir(root.join(".git")).unwrap();
+    put(&root, "main.tf");
+    put(&root, "clone/main.tf");
+    put(&root, "clone/deep/main.tf");
+    fs::create_dir(root.join("clone/.git")).unwrap();
+    put(&root, "worktree/!first.tf");
+    fs::write(root.join("worktree/.git"), "gitdir: elsewhere").unwrap();
+
+    let result = discover_terraform_modules(&root).unwrap();
+    assert_eq!(result.directories, [""]);
+    assert!(!result.incomplete);
+}
+
+#[test]
+fn discovers_directories_that_only_hold_json_configuration() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    put(&root, "generated/live/main.tf.json");
+    put(&root, "docs/example.json");
+    let result = discover_terraform_modules(&root).unwrap();
+    assert_eq!(result.directories, ["generated/live"]);
+    assert!(!result.incomplete);
+}
+
+/// Reads a real checkout without changing it: set DEVPULSE_DISCOVERY_ROOT and run with --ignored.
+#[test]
+#[ignore = "needs DEVPULSE_DISCOVERY_ROOT"]
+fn prints_the_configurations_in_a_local_checkout() {
+    let root = std::env::var_os("DEVPULSE_DISCOVERY_ROOT").expect("DEVPULSE_DISCOVERY_ROOT");
+    let root = fs::canonicalize(root).unwrap();
+    let started = std::time::Instant::now();
+    let result = discover_terraform_modules(&root).unwrap();
+    println!("{result:#?}\nscanned in {:?}", started.elapsed());
 }

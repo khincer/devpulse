@@ -25,7 +25,8 @@ pub use sqlite::{SharedAgentProject, SqliteProjectRepository};
 pub use terraform_discovery::{TerraformModules, discover_terraform_modules};
 pub use terraform_preview::LocalTerraformPlanner;
 pub use terraform_topology::{
-    TerraformRootStatus, inspect_terraform_root, inspect_terraform_topology,
+    TerraformInspection, TerraformRootStatus, inspect_terraform_project, inspect_terraform_root,
+    inspect_terraform_topology,
 };
 
 pub use environment::{EnvEntry, EnvFileSummary, ProjectEnvReport, inspect_project_env};

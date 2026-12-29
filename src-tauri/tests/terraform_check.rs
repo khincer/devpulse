@@ -1,10 +1,18 @@
 #[path = "../src/terraform_check.rs"]
 mod terraform_check;
 
-use devpulse_adapters::TerraformRootStatus;
+use devpulse_adapters::{TerraformInspection, TerraformRootStatus};
 use devpulse_core::{CoreError, Project, TerraformCheckStatus};
 use terraform_check::TerraformChecks;
 use uuid::Uuid;
+
+fn found(root: TerraformRootStatus) -> TerraformInspection {
+    TerraformInspection {
+        root,
+        nested: 0,
+        incomplete: false,
+    }
+}
 
 fn trusted_project() -> Project {
     Project {
@@ -25,7 +33,7 @@ fn regranting_trust_never_revives_a_queued_check_or_old_result() {
         checks.complete(
             &trusted,
             previous,
-            Ok(TerraformRootStatus::ConfigurationRead)
+            Ok(found(TerraformRootStatus::ConfigurationRead))
         ),
         Some(Ok(()))
     );
@@ -48,7 +56,7 @@ fn regranting_trust_never_revives_a_queued_check_or_old_result() {
         checks.complete(
             &trusted,
             previous,
-            Ok(TerraformRootStatus::ConfigurationRead)
+            Ok(found(TerraformRootStatus::ConfigurationRead))
         ),
         None
     );
@@ -62,7 +70,7 @@ fn a_new_folder_cannot_read_the_previous_folders_result() {
     checks.complete(
         &project,
         previous,
-        Ok(TerraformRootStatus::ConfigurationRead),
+        Ok(found(TerraformRootStatus::ConfigurationRead)),
     );
     let relocated = Project {
         root_path: "new_root".into(),
@@ -98,7 +106,27 @@ fn failed_reads_publish_an_unavailable_result_and_only_failures_back_off() {
             TerraformCheckStatus::NoRootConfiguration,
         ),
     ] {
-        assert_eq!(checks.complete(&project, key, Ok(result)), Some(Ok(())));
+        assert_eq!(
+            checks.complete(&project, key, Ok(found(result))),
+            Some(Ok(()))
+        );
         assert_eq!(checks.summary(&project).unwrap().status, status);
     }
+}
+
+#[test]
+fn a_check_keeps_the_nested_count_and_the_unfinished_scan() {
+    let mut checks = TerraformChecks::default();
+    let project = trusted_project();
+    let key = *checks.sync([&project]).keys().next().unwrap();
+    let result = TerraformInspection {
+        root: TerraformRootStatus::NoRootConfiguration,
+        nested: 4,
+        incomplete: true,
+    };
+    checks.complete(&project, key, Ok(result));
+    let summary = checks.summary(&project).unwrap();
+    assert_eq!(summary.status, TerraformCheckStatus::NoRootConfiguration);
+    assert_eq!(summary.nested_configurations, 4);
+    assert!(summary.scan_incomplete);
 }
