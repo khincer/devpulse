@@ -37,6 +37,12 @@ pub enum CoreError {
     ActivityNotConfigured,
     #[error("A Terraform preview is already in progress.")]
     TerraformBusy,
+    #[error("Choose a Terraform working directory before previewing changes.")]
+    TerraformDirectoryRequired,
+    #[error("The Terraform working directory is unavailable. Choose another directory.")]
+    TerraformDirectoryUnavailable,
+    #[error("The Terraform working directory changed. Review it and preview again.")]
+    TerraformDirectoryChanged,
     #[error("The local project database operation failed.")]
     Storage,
 }

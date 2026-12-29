@@ -182,6 +182,10 @@ fn terraform_signal(
     let summary = match check.status {
         TerraformCheckStatus::ConfigurationRead => AgentTerraformSummary::ConfigurationRead,
         TerraformCheckStatus::Warnings => AgentTerraformSummary::Warnings,
+        // The agent contract has no value for an unfinished scan, which cannot claim absence.
+        TerraformCheckStatus::NoRootConfiguration if check.scan_incomplete => {
+            AgentTerraformSummary::Warnings
+        }
         TerraformCheckStatus::NoRootConfiguration => AgentTerraformSummary::NoRootConfiguration,
         TerraformCheckStatus::Unavailable => {
             return signal(AgentAvailability::Unavailable, Some(check.checked_at), None);

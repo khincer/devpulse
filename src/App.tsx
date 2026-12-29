@@ -21,6 +21,7 @@ import { ReminderInbox, inboxKey } from "./views/ReminderInbox";
 import { terraformCheckKey } from "./views/TerraformCheck";
 import { TerraformHistory } from "./views/TerraformHistory";
 import { TerraformTopology } from "./views/TerraformTopology";
+import { terraformModulesKey, terraformTargetKey } from "./views/terraformDirectories";
 import { SettingsView } from "./views/SettingsView";
 import type { ActionsRunSelection } from "./views/actionsDiagram";
 
@@ -79,6 +80,8 @@ export function App() {
         { queryKey: ["git-changes", previous.id, previous.root_path], exact: true },
         { queryKey: ["open-pull-requests", previous.id, previous.root_path], exact: true },
         { queryKey: ["terraform-topology", previous.id, previous.root_path] },
+        { queryKey: terraformModulesKey(previous), exact: true },
+        { queryKey: terraformTargetKey(previous), exact: true },
       ];
       await Promise.all([
         client.cancelQueries({ queryKey: projectsKey, exact: true }),

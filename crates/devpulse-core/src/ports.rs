@@ -25,6 +25,14 @@ pub trait ProjectRootResolver: Send + Sync {
 }
 
 #[async_trait]
+pub trait TerraformDirectoryResolver: Send + Sync {
+    /// Returns the folder for a project-relative directory after checking that it is inside
+    /// the project, is not reached through a link, and holds Terraform configuration now.
+    /// Fails with `TerraformDirectoryUnavailable` otherwise.
+    async fn resolve_directory(&self, root: &Path, directory: &str) -> Result<PathBuf, CoreError>;
+}
+
+#[async_trait]
 pub trait VcsInspector: Send + Sync {
     async fn inspect(&self, root: &Path) -> Result<GitStatusReport, CoreError>;
 }

@@ -7,7 +7,7 @@ use std::{
 
 use devpulse_adapters::{
     GitInspector, LocalMonitorProbe, LocalProjectRoot, SqliteProjectRepository,
-    inspect_terraform_root,
+    inspect_terraform_project,
 };
 use devpulse_core::{
     CoreError, Project, ProjectRepository, ProjectService, ProjectSnapshot, RunReport, Scheduler,
@@ -275,7 +275,7 @@ impl AppState {
             return Ok(());
         }
         let root = project.root_path.clone();
-        let result = tokio::task::spawn_blocking(move || inspect_terraform_root(&root))
+        let result = tokio::task::spawn_blocking(move || inspect_terraform_project(&root))
             .await
             .map_err(|_| CoreError::InvalidProjectFolder)
             .and_then(|result| result);

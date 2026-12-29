@@ -39,6 +39,17 @@
 .terraform-ghosts { display: flex; gap: .6rem; margin-block-end: .4rem; }
 .terraform-ghosts i { inline-size: 4.4rem; block-size: 2.1rem; border: 1px dashed var(--control-line); border-radius: .5rem; }
 
+.terraform-topology-directory {
+  margin: 0;
+  padding: .7rem 1.1rem 0;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.terraform-topology-directory code { color: var(--text); }
+.terraform-topology-directory + .terraform-topology-body { border-block-start: 0; }
+
 .terraform-topology-field select {
   inline-size: 100%;
   min-block-size: 2.2rem;

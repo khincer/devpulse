@@ -58,21 +58,29 @@ const PLAN_ARGS: &[&str] = &[
 ];
 const STDOUT_LIMIT: usize = 4 * 1024 * 1024;
 
-pub(super) fn preview(root: &Path, deadline: Instant, cancelled: &AtomicBool) -> TerraformPreview {
+/// Plans in `directory`, a folder inside the project at `root`.
+pub(super) fn preview(
+    root: &Path,
+    directory: &Path,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> TerraformPreview {
     let result = (|| {
         if !local_drive(root)
-            || fs::canonicalize(root).ok().as_deref() != Some(root)
-            || !root.is_dir()
+            || !directory.starts_with(root)
+            || fs::canonicalize(directory).ok().as_deref() != Some(directory)
+            || !directory.is_dir()
         {
             return Err(TerraformOutcome::Failed);
         }
-        if !supported_backend(root) {
+        if !supported_backend(directory) {
             return Err(TerraformOutcome::UnsupportedBackend);
         }
+        // The whole project is excluded, not only the directory the plan runs in.
         let executable = terraform_executable(root).ok_or(TerraformOutcome::CliUnavailable)?;
         capture(
             &executable,
-            root,
+            directory,
             PLAN_ARGS,
             deadline,
             cancelled,

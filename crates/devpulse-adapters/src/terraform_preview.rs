@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use async_trait::async_trait;
 use devpulse_core::{Project, TerraformOutcome, TerraformPlanner, TerraformPreview};
 
@@ -9,7 +11,6 @@ use serde::{Deserialize, de::IgnoredAny};
 use std::{
     fs,
     io::{ErrorKind, Read},
-    path::Path,
 };
 #[cfg(any(windows, test))]
 use zeroize::Zeroizing;
@@ -25,7 +26,7 @@ pub struct LocalTerraformPlanner;
 
 #[async_trait]
 impl TerraformPlanner for LocalTerraformPlanner {
-    async fn preview(&self, project: &Project) -> TerraformPreview {
+    async fn preview(&self, project: &Project, directory: &Path) -> TerraformPreview {
         #[cfg(windows)]
         {
             use std::{
@@ -44,12 +45,13 @@ impl TerraformPlanner for LocalTerraformPlanner {
             const PREVIEW_LIMIT: Duration = Duration::from_secs(60);
             let deadline = Instant::now() + PREVIEW_LIMIT;
             let root = project.root_path.clone();
+            let directory = directory.to_owned();
             let cancelled = CancelOnDrop(Arc::new(AtomicBool::new(false)));
             let worker_cancelled = Arc::clone(&cancelled.0);
             tokio::time::timeout(
                 PREVIEW_LIMIT,
                 tokio::task::spawn_blocking(move || {
-                    windows::preview(&root, deadline, &worker_cancelled)
+                    windows::preview(&root, &directory, deadline, &worker_cancelled)
                 }),
             )
             .await
@@ -60,7 +62,7 @@ impl TerraformPlanner for LocalTerraformPlanner {
         }
         #[cfg(not(windows))]
         {
-            let _ = project;
+            let _ = (project, directory);
             without_counts(TerraformOutcome::CliUnavailable)
         }
     }

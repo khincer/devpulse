@@ -12,8 +12,8 @@ use std::{
 use async_trait::async_trait;
 use devpulse_core::{
     CoreError, GitStatusReport, Project, ProjectRepository, ProjectRootResolver, ProjectService,
-    ProjectSnapshot, TerraformOutcome, TerraformPlanner, TerraformPreview, TerraformRepository,
-    TerraformRun, VcsInspector,
+    ProjectSnapshot, TerraformDirectoryResolver, TerraformOutcome, TerraformPlanner,
+    TerraformPreview, TerraformRepository, TerraformRun, VcsInspector,
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -92,6 +92,14 @@ impl TerraformRepository for Store {
     async fn append_terraform_run(&self, _: Uuid, _: &TerraformRun) -> Result<(), CoreError> {
         Ok(())
     }
+
+    async fn terraform_directory(&self, _: Uuid) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+
+    async fn save_terraform_directory(&self, _: Uuid, _: &str) -> Result<(), CoreError> {
+        unreachable!("This test does not choose a Terraform directory")
+    }
 }
 
 #[derive(Default)]
@@ -104,14 +112,14 @@ struct UnexpectedPlanner;
 
 #[async_trait]
 impl TerraformPlanner for UnexpectedPlanner {
-    async fn preview(&self, _: &Project) -> TerraformPreview {
+    async fn preview(&self, _: &Project, _: &Path) -> TerraformPreview {
         panic!("A stale folder approval must not start Terraform")
     }
 }
 
 #[async_trait]
 impl TerraformPlanner for PausedPlanner {
-    async fn preview(&self, _: &Project) -> TerraformPreview {
+    async fn preview(&self, _: &Project, _: &Path) -> TerraformPreview {
         self.entered.notify_one();
         self.release.notified().await;
         TerraformPreview {
@@ -132,6 +140,13 @@ impl ProjectRootResolver for Root {
             "devpulse-project"
         };
         Ok(std::env::temp_dir().join(name))
+    }
+}
+
+#[async_trait]
+impl TerraformDirectoryResolver for Root {
+    async fn resolve_directory(&self, root: &Path, _: &str) -> Result<PathBuf, CoreError> {
+        Ok(root.to_owned())
     }
 }
 
@@ -206,7 +221,7 @@ async fn a_revocation_queued_behind_a_preview_still_precedes_later_git_launches(
     let planner = PausedPlanner::default();
 
     let (run, ()) = tokio::join!(
-        service.preview_terraform(project.id, &project.root_path, &planner),
+        service.preview_terraform(project.id, &project.root_path, "", &planner),
         async {
             planner.entered.notified().await;
             let mut revoke = std::pin::pin!(service.set_project_trust(project.id, false));
@@ -279,7 +294,7 @@ async fn preview_approval_for_an_old_root_never_launches_on_a_retrusted_root() {
 
     assert_eq!(
         service
-            .preview_terraform(original.id, &original.root_path, &UnexpectedPlanner)
+            .preview_terraform(original.id, &original.root_path, "", &UnexpectedPlanner)
             .await,
         Err(CoreError::ProjectFolderChanged),
     );

@@ -25,6 +25,8 @@ export type {
   ProviderError,
   ProjectSnapshot_Serialize as ProjectSnapshot,
   SnapshotDiff,
+  TerraformModules,
+  TerraformPreviewTarget_Serialize as TerraformPreviewTarget,
 } from "./bindings";
 
 const messages: Partial<Record<DesktopErrorCode, string>> = {
@@ -56,6 +58,9 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   startup_operation_failed: "Devpulse could not access Windows startup settings.",
   startup_registration_conflict: "Another Windows startup entry already uses the Devpulse name.",
   terraform_busy: "A Terraform preview is already open or running. Wait for it to finish.",
+  terraform_directory_required: "Choose a working directory before previewing changes.",
+  terraform_directory_unavailable: "That directory is missing, is outside the project, or no longer holds Terraform configuration. Choose another directory.",
+  terraform_directory_changed: "The preview directory changed. Check it and preview again.",
   codex_command_failed: "Codex did not accept the change. Run the command shown below yourself.",
 };
 
@@ -166,7 +171,11 @@ export const desktop = {
   setLocalHealth: (projectId: string, url: string, expectedUrl: string | null) =>
     unwrap(commands.setLocalHealth(projectId, url, expectedUrl)),
   listTerraformRuns: (projectId: string) => unwrap(commands.listTerraformRuns(projectId)),
-  previewTerraform: (projectId: string) => unwrap(commands.previewTerraform(projectId)),
+  previewTerraform: (projectId: string, directory: string) =>
+    unwrap(commands.previewTerraform(projectId, directory)),
+  getTerraformTarget: (projectId: string) => unwrap(commands.getTerraformTarget(projectId)),
+  selectTerraformDirectory: (projectId: string, directory: string) =>
+    unwrap(commands.selectTerraformDirectory(projectId, directory)),
   listTerraformModules: (projectId: string) => unwrap(commands.listTerraformModules(projectId)),
   getTerraformTopology: (projectId: string, moduleDir: string | null) =>
     unwrap(commands.getTerraformTopology(projectId, moduleDir)),

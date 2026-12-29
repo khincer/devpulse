@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { desktop } from "../desktop";
 import type { Project, TerraformRun } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
+import { directoryName, terraformTargetKey } from "./terraformDirectories";
+import { TerraformWorkingDirectory } from "./TerraformWorkingDirectory";
 
 const outcomes = {
   no_changes: { label: "No changes", detail: "Terraform did not propose any changes.", warning: false },
@@ -43,10 +45,17 @@ function duration(run: TerraformRun): string | null {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
-/** Consecutive failed or timed-out previews, counted from the newest run. */
+const runDirectory = (run: TerraformRun) => run.working_directory === null
+  ? "Project root (saved before directories could be chosen)"
+  : directoryName(run.working_directory);
+
+/** Consecutive failed or timed-out previews in the newest run's directory. */
 function failureStreak(runs: TerraformRun[]): number {
   let streak = 0;
+  // Runs saved without a directory always used the project root.
+  const directory = runs[0]?.working_directory ?? "";
   for (const run of runs) {
+    if ((run.working_directory ?? "") !== directory) continue;
     if (run.outcome !== "failed" && run.outcome !== "timed_out") break;
     streak += 1;
   }
@@ -88,11 +97,21 @@ export function TerraformHistory({ project, children }: { project: Project; chil
     queryFn: () => desktop.listTerraformRuns(project.id),
     refetchOnMount: "always",
   });
+  const target = useQuery({
+    queryKey: terraformTargetKey(project),
+    queryFn: () => desktop.getTerraformTarget(project.id),
+    enabled: project.trusted,
+    retry: false,
+    // The folder can change on disk at any time.
+    staleTime: 0,
+  });
+  const directory = target.data?.available ? target.data.directory : null;
   const previewing = useIsMutating({ mutationKey: previewKey }) > 0;
   const preview = useMutation({
     mutationKey: [...previewKey, project.id],
-    mutationFn: () => desktop.previewTerraform(project.id),
+    mutationFn: (shown: string) => desktop.previewTerraform(project.id, shown),
     onSettled: async (run) => {
+      void client.invalidateQueries({ queryKey: terraformTargetKey(project), exact: true });
       if (run === null) return;
       const filter = { queryKey, exact: true };
       await client.cancelQueries(filter);
@@ -111,8 +130,8 @@ export function TerraformHistory({ project, children }: { project: Project; chil
           <h1>Terraform</h1>
           <p>Browse declared dependencies and preview proposed changes. Devpulse never applies them.</p>
         </div>
-        <button className="button primary" type="button" disabled={!project.trusted || previewing}
-          onClick={() => preview.mutate()}>
+        <button className="button primary" type="button" disabled={!project.trusted || previewing || directory === null}
+          onClick={() => { if (directory !== null) preview.mutate(directory); }}>
           <Icon name="toolchain" size={17} />
           {previewing ? "Preview in progress…" : "Preview changes"}
         </button>
@@ -123,7 +142,7 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         <details>
           <summary>How previews work</summary>
           <p>
-            Preview uses the current workspace in this initialized folder. Terraform may contact the configured
+            Preview uses the current workspace in the initialized directory you choose, and names it before anything runs. Terraform may contact the configured
             backend and cloud services and run installed provider code. HCP Terraform remote runs are not supported.
           </p>
         </details>
@@ -135,8 +154,12 @@ export function TerraformHistory({ project, children }: { project: Project; chil
       {preview.isPending ? <p className="save-status" role="status">Waiting for confirmation or preview results…</p> : null}
       {preview.isSuccess ? (
         <p className="save-status" role="status">
-          {preview.data === null ? "Preview canceled. No Terraform command ran." : `Preview recorded: ${outcomes[preview.data.outcome].label}.`}
+          {preview.data === null ? "Preview canceled. No Terraform command ran." : `Preview recorded for ${runDirectory(preview.data)}: ${outcomes[preview.data.outcome].label}.`}
         </p>
+      ) : null}
+
+      {project.trusted ? (
+        <TerraformWorkingDirectory key={`directory:${project.root_path}`} project={project} target={target} disabled={previewing} />
       ) : null}
 
       <div className="terraform-runs">
@@ -155,6 +178,7 @@ export function TerraformHistory({ project, children }: { project: Project; chil
         {latest && outcome ? (
           <>
             <div className="terraform-result">
+              <code>{runDirectory(latest)}</code>
               <p>{outcome.detail}</p>
               {latest.outcome === "failed" ? (
                 <ul className="terraform-checklist" aria-label="Things to check">
@@ -179,12 +203,13 @@ export function TerraformHistory({ project, children }: { project: Project; chil
             <h2 id="terraform-history">Preview history</h2>
             <span className="snapshot-state">{earlier.length} {earlier.length === 1 ? "earlier preview" : "earlier previews"}</span>
           </div>
-          {streak >= 2 ? <p className="terraform-streak" role="status">{streak} failed in a row</p> : null}
+          {streak >= 2 ? <p className="terraform-streak" role="status">{streak} failed in a row in {directoryName(latest?.working_directory ?? "")}</p> : null}
           <ol className="terraform-history">
             {earlier.map((run) => (
               <li key={run.id} data-tone={tones[run.outcome]}>
                 <span className="status-dot" aria-hidden="true" />
                 <strong>{outcomes[run.outcome].label}</strong>
+                <code>{runDirectory(run)}</code>
                 {run.counts ? <ChangeCounts compact counts={run.counts} /> : null}
                 <RunTime value={run.finished_at} />
               </li>

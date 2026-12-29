@@ -22,6 +22,8 @@ vi.mock("../desktop", () => ({
     listTerraformModules: vi.fn(async () => ({ directories: [""], incomplete: false })),
     getTerraformTopology: vi.fn(),
     previewTerraform: vi.fn(),
+    getTerraformTarget: vi.fn(),
+    selectTerraformDirectory: vi.fn(),
   },
 }));
 
@@ -35,6 +37,7 @@ const prior: TerraformRun = {
   id: "prior",
   outcome: "no_changes",
   counts: { add: 0, change: 0, remove: 0, import: 0 },
+  working_directory: "",
   started_at: "2026-11-27T12:00:00Z",
   finished_at: "2026-11-27T12:00:08Z",
 };
@@ -63,7 +66,15 @@ beforeEach(() => {
   vi.mocked(desktop.listTerraformRuns).mockResolvedValue([]);
   vi.mocked(desktop.getTerraformTopology).mockResolvedValue({ nodes: [], dependencies: [], warnings: [] });
   vi.mocked(desktop.previewTerraform).mockResolvedValue(null);
+  vi.mocked(desktop.listTerraformModules).mockResolvedValue({ directories: [""], incomplete: false });
+  vi.mocked(desktop.getTerraformTarget).mockResolvedValue({ directory: "", selected: false, available: true });
 });
+
+async function previewButton() {
+  const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Preview changes" });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  return button;
+}
 
 afterEach(cleanup);
 
@@ -73,7 +84,7 @@ describe("Terraform previews", () => {
     await launch();
     await screen.findByRole("heading", { name: "Preview history" });
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent))
-      .toEqual(["Latest preview", "Preview history", "Configuration dependencies"]);
+      .toEqual(["Preview directory", "Latest preview", "Preview history", "Configuration dependencies"]);
   });
 
   it("explains the empty state and purpose without offering infrastructure changes", async () => {
@@ -114,12 +125,12 @@ describe("Terraform previews", () => {
       .mockReturnValueOnce(new Promise((resolve) => { finishStale = resolve; }))
       .mockResolvedValue([changes, prior]);
     const user = await launch();
-    await user.click(await screen.findByRole("button", { name: "Preview changes" }));
+    await user.click(await previewButton());
     const pending = await screen.findByRole<HTMLButtonElement>("button", { name: "Preview in progress…" });
     expect(pending.disabled).toBe(true);
     await user.click(pending);
     expect(desktop.previewTerraform).toHaveBeenCalledTimes(1);
-    expect(desktop.previewTerraform).toHaveBeenCalledWith(project.id);
+    expect(desktop.previewTerraform).toHaveBeenCalledWith(project.id, "");
     await act(async () => finish(changes));
     const latest = screen.getByRole("region", { name: "Latest preview" });
     expect(await within(latest).findByText("Changes proposed")).toBeTruthy();
@@ -130,7 +141,7 @@ describe("Terraform previews", () => {
   it("distinguishes declining confirmation from a failed preview", async () => {
     const user = await launch();
     await screen.findByText("No saved previews yet.");
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await user.click(await previewButton());
     expect(await screen.findByText("Preview canceled. No Terraform command ran.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(desktop.listTerraformRuns).toHaveBeenCalledTimes(1);
@@ -143,7 +154,7 @@ describe("Terraform previews", () => {
     const user = await launch();
     const latest = screen.getByRole("region", { name: "Latest preview" });
     await within(latest).findByText("No changes");
-    await user.click(screen.getByRole("button", { name: "Preview changes" }));
+    await user.click(await previewButton());
     expect(await within(latest).findByText("Unsupported backend")).toBeTruthy();
     expect(within(latest).getByText(/Run this preview from your terminal/)).toBeTruthy();
     expect(within(latest).queryByText("To add")).toBeNull();
@@ -154,7 +165,7 @@ describe("Terraform previews", () => {
     vi.mocked(desktop.listTerraformRuns).mockResolvedValue([prior]);
     vi.mocked(desktop.previewTerraform).mockRejectedValue(new Error("Devpulse could not access its local database."));
     const user = await launch();
-    await user.click(await screen.findByRole("button", { name: "Preview changes" }));
+    await user.click(await previewButton());
     expect((await screen.findByRole("alert")).textContent).toContain("local database");
     expect(within(screen.getByRole("region", { name: "Latest preview" })).getByText("No changes")).toBeTruthy();
   });
@@ -166,7 +177,7 @@ describe("Terraform previews", () => {
     let finish: (run: TerraformRun) => void = () => undefined;
     vi.mocked(desktop.previewTerraform).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const user = await launch();
-    await user.click(await screen.findByRole("button", { name: "Preview changes" }));
+    await user.click(await previewButton());
     await user.click(screen.getByRole("button", { name: other.name }));
     const latest = screen.getByRole("region", { name: "Latest preview" });
     expect(await within(latest).findByText("No changes")).toBeTruthy();
@@ -224,7 +235,7 @@ describe("Terraform previews", () => {
     ]);
     await launch();
     const history = await screen.findByRole("region", { name: "Preview history" });
-    expect(within(history).getByText("3 failed in a row")).toBeTruthy();
+    expect(within(history).getByText("3 failed in a row in Project root")).toBeTruthy();
     const tones = within(history).getAllByRole("listitem").map((item) => item.getAttribute("data-tone"));
     expect(tones).toEqual(["bad", "bad", "idle"]);
   });
@@ -235,5 +246,98 @@ describe("Terraform previews", () => {
     await launch();
     const history = await screen.findByRole("region", { name: "Preview history" });
     expect(within(history).queryByText(/failed in a row/)).toBeNull();
+  });
+});
+
+describe("Preview working directory", () => {
+  const nested = { directories: ["live/shared", "live/staging", "modules/network"], incomplete: false };
+  const picker = () => screen.findByRole<HTMLSelectElement>("combobox", { name: "Working directory" });
+  const button = () => screen.getByRole<HTMLButtonElement>("button", { name: "Preview changes" });
+
+  it("requires a choice for nested configuration and never picks the first module", async () => {
+    vi.mocked(desktop.listTerraformModules).mockResolvedValue(nested);
+    vi.mocked(desktop.getTerraformTarget).mockResolvedValue({ directory: null, selected: false, available: false });
+    vi.mocked(desktop.selectTerraformDirectory)
+      .mockResolvedValue({ directory: "live/staging", selected: true, available: true });
+    const user = await launch();
+
+    const select = await picker();
+    expect(select.selectedOptions[0].textContent).toBe("Choose a directory");
+    expect(button().disabled).toBe(true);
+    await user.selectOptions(select, "live/staging");
+    expect(desktop.selectTerraformDirectory).toHaveBeenCalledWith(project.id, "live/staging");
+    await user.click(await previewButton());
+    expect(desktop.previewTerraform).toHaveBeenCalledWith(project.id, "live/staging");
+  });
+
+  it("keeps browsing modules separate from the preview directory", async () => {
+    vi.mocked(desktop.listTerraformModules).mockResolvedValue(nested);
+    vi.mocked(desktop.getTerraformTarget)
+      .mockResolvedValue({ directory: "live/shared", selected: true, available: true });
+    const user = await launch();
+
+    const select = await picker();
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Module directory" }), "modules/network");
+    expect(select.selectedOptions[0].textContent).toBe("live/shared");
+    expect(desktop.selectTerraformDirectory).not.toHaveBeenCalled();
+    await user.click(await previewButton());
+    expect(desktop.previewTerraform).toHaveBeenCalledWith(project.id, "live/shared");
+  });
+
+  it("blocks previews when the selected directory is gone instead of falling back", async () => {
+    vi.mocked(desktop.listTerraformModules).mockResolvedValue({ directories: ["", "live/shared"], incomplete: false });
+    vi.mocked(desktop.getTerraformTarget)
+      .mockResolvedValue({ directory: "live/gone", selected: true, available: false });
+    await launch();
+
+    const select = await picker();
+    expect(select.selectedOptions[0].textContent).toBe("live/gone (unavailable)");
+    expect(screen.getByText(/live\/gone is missing or no longer holds Terraform configuration/)).toBeTruthy();
+    expect(button().disabled).toBe(true);
+  });
+
+  it("keeps a valid selection usable when an incomplete scan did not list it", async () => {
+    vi.mocked(desktop.listTerraformModules).mockResolvedValue({ directories: ["live/shared"], incomplete: true });
+    vi.mocked(desktop.getTerraformTarget)
+      .mockResolvedValue({ directory: "live/deep", selected: true, available: true });
+    await launch();
+    expect((await picker()).selectedOptions[0].textContent).toBe("live/deep");
+    await previewButton();
+  });
+
+  it("checks the directory again after the backend rejects a preview", async () => {
+    vi.mocked(desktop.listTerraformModules).mockResolvedValue(nested);
+    vi.mocked(desktop.getTerraformTarget)
+      .mockResolvedValueOnce({ directory: "live/shared", selected: true, available: true })
+      .mockResolvedValue({ directory: "live/shared", selected: true, available: false });
+    vi.mocked(desktop.previewTerraform).mockRejectedValue(new Error("Choose another directory."));
+    const user = await launch();
+    await user.click(await previewButton());
+    expect(await screen.findByText("Choose another directory.")).toBeTruthy();
+    await waitFor(() => expect(button().disabled).toBe(true));
+  });
+
+  it("does not read or offer directories for an untrusted folder", async () => {
+    vi.mocked(desktop.listProjects).mockResolvedValue([{ ...project, trusted: false }]);
+    await launch();
+    await screen.findByText("No saved previews yet.");
+    expect(screen.queryByRole("combobox", { name: "Working directory" })).toBeNull();
+    expect(desktop.getTerraformTarget).not.toHaveBeenCalled();
+    expect(desktop.listTerraformModules).not.toHaveBeenCalled();
+  });
+
+  it("labels every run with its directory and counts failures per directory", async () => {
+    const failed = (id: string, working_directory: string | null): TerraformRun =>
+      ({ ...changes, id, outcome: "failed", counts: null, working_directory });
+    vi.mocked(desktop.listTerraformRuns).mockResolvedValue([
+      failed("a", "live/staging"), failed("b", "live/shared"), failed("c", "live/staging"), failed("d", null), prior,
+    ]);
+    await launch();
+    const latest = await screen.findByRole("region", { name: "Latest preview" });
+    expect(await within(latest).findByText("live/staging")).toBeTruthy();
+    const history = screen.getByRole("region", { name: "Preview history" });
+    expect(within(history).getAllByRole("listitem").map((item) => item.querySelector("code")?.textContent))
+      .toEqual(["live/shared", "live/staging", "Project root (saved before directories could be chosen)", "Project root"]);
+    expect(within(history).getByText("2 failed in a row in live/staging")).toBeTruthy();
   });
 });

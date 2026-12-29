@@ -110,6 +110,7 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         "session_log_identity",
         "task_reminders",
         "task_session_links",
+        "terraform_directories",
         "terraform_runs",
     ];
     let tables: Vec<String> = sqlx::query_scalar(

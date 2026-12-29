@@ -537,7 +537,7 @@ impl MonitorRepository for SqliteProjectRepository {
 impl TerraformRepository for SqliteProjectRepository {
     async fn list_terraform_runs(&self, project_id: Uuid) -> Result<Vec<TerraformRun>, CoreError> {
         sqlx::query_as::<_, TerraformRunRow>(
-            "SELECT id, state, started_at, finished_at, add_count, change_count, remove_count, import_count
+            "SELECT id, state, working_directory, started_at, finished_at, add_count, change_count, remove_count, import_count
              FROM terraform_runs WHERE project_id = ? AND preview_metadata = 1
              ORDER BY started_at DESC, rowid DESC LIMIT ?",
         )
@@ -563,12 +563,13 @@ impl TerraformRepository for SqliteProjectRepository {
         let mut transaction = self.pool.begin().await.map_err(storage)?;
         sqlx::query(
             "INSERT INTO terraform_runs (id, project_id, workspace, action, state,
-                started_at, finished_at, preview_metadata, add_count, change_count, remove_count, import_count)
-             VALUES (?, ?, '', 'plan', ?, ?, ?, 1, ?, ?, ?, ?)",
+                working_directory, started_at, finished_at, preview_metadata, add_count, change_count, remove_count, import_count)
+             VALUES (?, ?, '', 'plan', ?, ?, ?, ?, 1, ?, ?, ?, ?)",
         )
         .bind(run.id.to_string())
         .bind(&project_id)
         .bind(run.outcome.as_str())
+        .bind(run.working_directory.as_deref())
         .bind(run.started_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
         .bind(run.finished_at.to_rfc3339_opts(SecondsFormat::Nanos, true))
         .bind(run.counts.map(|counts| counts.add))
@@ -591,12 +592,38 @@ impl TerraformRepository for SqliteProjectRepository {
         .map_err(storage)?;
         transaction.commit().await.map_err(storage)
     }
+
+    async fn terraform_directory(&self, project_id: Uuid) -> Result<Option<String>, CoreError> {
+        sqlx::query_scalar("SELECT directory FROM terraform_directories WHERE project_id = ?")
+            .bind(project_id.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(storage)
+    }
+
+    async fn save_terraform_directory(
+        &self,
+        project_id: Uuid,
+        directory: &str,
+    ) -> Result<(), CoreError> {
+        sqlx::query(
+            "INSERT INTO terraform_directories (project_id, directory) VALUES (?, ?)
+             ON CONFLICT(project_id) DO UPDATE SET directory = excluded.directory",
+        )
+        .bind(project_id.to_string())
+        .bind(directory)
+        .execute(&self.pool)
+        .await
+        .map_err(storage)?;
+        Ok(())
+    }
 }
 
 #[derive(sqlx::FromRow)]
 struct TerraformRunRow {
     id: String,
     state: String,
+    working_directory: Option<String>,
     started_at: String,
     finished_at: String,
     add_count: Option<u32>,
@@ -633,6 +660,7 @@ impl TryFrom<TerraformRunRow> for TerraformRun {
             id: row.id.parse().map_err(|_| CoreError::Storage)?,
             outcome: TerraformOutcome::parse(&row.state).ok_or(CoreError::Storage)?,
             counts,
+            working_directory: row.working_directory,
             started_at: timestamp(&row.started_at)?,
             finished_at: timestamp(&row.finished_at)?,
         };

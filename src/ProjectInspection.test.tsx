@@ -26,6 +26,7 @@ vi.mock("./desktop", () => ({
     listTerraformRuns: vi.fn(),
     listTerraformModules: vi.fn(async () => ({ directories: [""], incomplete: false })),
     getTerraformTopology: vi.fn(),
+    getTerraformTarget: vi.fn(),
   },
 }));
 
@@ -43,6 +44,8 @@ beforeEach(() => {
   });
   vi.mocked(desktop.onSnapshotCaptured).mockResolvedValue(vi.fn());
   vi.mocked(desktop.listTerraformRuns).mockResolvedValue([]);
+  vi.mocked(desktop.listTerraformModules).mockResolvedValue({ directories: [""], incomplete: false });
+  vi.mocked(desktop.getTerraformTarget).mockResolvedValue({ directory: "", selected: false, available: true });
 });
 
 afterEach(cleanup);

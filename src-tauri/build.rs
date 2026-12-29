@@ -53,6 +53,8 @@ fn main() {
             "get_local_health",
             "set_local_health",
             "list_terraform_runs",
+            "get_terraform_target",
+            "select_terraform_directory",
             "preview_terraform",
             "list_terraform_modules",
             "get_terraform_topology",

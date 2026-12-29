@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use devpulse_core::{CoreError, ProjectRootResolver};
+use devpulse_core::{CoreError, ProjectRootResolver, TerraformDirectoryResolver};
+
+use crate::terraform_discovery::resolve_terraform_directory;
 
 pub struct LocalProjectRoot;
 
@@ -38,5 +40,15 @@ impl ProjectRootResolver for LocalProjectRoot {
             return Err(CoreError::InvalidProjectFolder);
         }
         Ok(root)
+    }
+}
+
+#[async_trait]
+impl TerraformDirectoryResolver for LocalProjectRoot {
+    async fn resolve_directory(&self, root: &Path, directory: &str) -> Result<PathBuf, CoreError> {
+        let (root, directory) = (root.to_owned(), directory.to_owned());
+        tokio::task::spawn_blocking(move || resolve_terraform_directory(&root, &directory))
+            .await
+            .map_err(|_| CoreError::InvalidProjectFolder)?
     }
 }

@@ -1,26 +1,37 @@
 //! Slow or silent providers: every call is bounded, and Stop never waits for one.
 mod support;
 use devpulse_core::*;
-use std::{future::Future, time::Duration};
+use std::{future::Future, sync::mpsc, time::Duration};
 use support::*;
 use uuid::Uuid;
 
 type Service = SessionService<devpulse_adapters::SqliteProjectRepository, ScriptedProvider>;
 
-/// Far below the provider timeout, so waiting for a hung call fails the test.
+/// Only bounds a broken test. Slow CI disks can make honest work take many seconds.
+const STUCK: Duration = Duration::from_secs(30);
+
+/// Fails if the work waits for a hung provider call, however slow the machine is. The clock
+/// stands still meanwhile, so the provider timeout cannot fire and let such work finish.
 async fn promptly<T>(work: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(2), work)
-        .await
-        .expect("waited for a provider call that hangs")
+    tokio::time::pause();
+    // A paused clock jumps ahead when the runtime is idle, except while a blocking task runs.
+    let (release, released) = mpsc::channel::<()>();
+    tokio::task::spawn_blocking(move || released.recv_timeout(STUCK));
+    // Below the provider timeout, so this one fires first once the hold gives up.
+    let result = tokio::time::timeout(Duration::from_secs(2), work).await;
+    tokio::time::resume();
+    drop(release);
+    result.expect("waited for a provider call that hangs")
 }
 
 async fn until(ready: impl Fn() -> bool) {
-    promptly(async {
+    tokio::time::timeout(STUCK, async {
         while !ready() {
             tokio::task::yield_now().await;
         }
     })
     .await
+    .expect("the provider was never called")
 }
 
 async fn launch(f: &Fixture, service: &Service, key: Uuid) -> Result<CodingSession, SessionError> {

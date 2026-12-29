@@ -229,6 +229,8 @@ async fn status_serializes_only_allowlisted_fields_from_saved_observations() {
         get_project_status(&repo, id, acquire_activity, async || {
             Ok(Some(TerraformCheckSummary {
                 status: TerraformCheckStatus::Warnings,
+                nested_configurations: 0,
+                scan_incomplete: false,
                 checked_at: now,
             }))
         })
@@ -283,6 +285,8 @@ async fn an_unsuccessful_terraform_observation_is_unavailable_not_missing() {
         get_project_status(&repo, id, acquire_activity, async || {
             Ok(Some(TerraformCheckSummary {
                 status: TerraformCheckStatus::Unavailable,
+                nested_configurations: 0,
+                scan_incomplete: false,
                 checked_at: now,
             }))
         })
@@ -389,6 +393,8 @@ async fn stale_observations_are_not_presented_as_current() {
         get_project_status(&repo, id, acquire_activity, async || {
             Ok(Some(TerraformCheckSummary {
                 status: TerraformCheckStatus::ConfigurationRead,
+                nested_configurations: 0,
+                scan_incomplete: false,
                 checked_at: old,
             }))
         })
@@ -472,5 +478,38 @@ fn monitor(checked_at: DateTime<Utc>, status: MonitorStatus) -> MonitorRecord {
         checked_at,
         http_status: Some(503),
         latency_ms: Some(987),
+    }
+}
+
+#[tokio::test]
+async fn nested_configuration_and_unfinished_scans_fit_the_existing_agent_contract() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = SqliteProjectRepository::open(&temp.path().join("db"))
+        .await
+        .unwrap();
+    let id = add_project(&repo, temp.path(), 1, true).await;
+    let now = Utc::now();
+    for (scan_incomplete, summary) in [(false, "no_root_configuration"), (true, "warnings")] {
+        let AgentReply::GetProjectStatus(status) =
+            get_project_status(&repo, id, acquire_activity, async || {
+                Ok(Some(TerraformCheckSummary {
+                    status: TerraformCheckStatus::NoRootConfiguration,
+                    nested_configurations: 3,
+                    scan_incomplete,
+                    checked_at: now,
+                }))
+            })
+            .await
+        else {
+            panic!("expected an authorized status");
+        };
+        assert_eq!(
+            serde_json::to_value(status.terraform).unwrap(),
+            json!({
+                "availability": "current",
+                "observed_at": now.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                "summary": summary,
+            })
+        );
     }
 }

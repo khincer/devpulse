@@ -44,7 +44,7 @@ struct PausedPlanner {
 
 #[async_trait]
 impl TerraformPlanner for PausedPlanner {
-    async fn preview(&self, project: &Project) -> TerraformPreview {
+    async fn preview(&self, project: &Project, _: &Path) -> TerraformPreview {
         assert!(project.trusted);
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.entered.notify_one();
@@ -65,7 +65,7 @@ struct StaticPlanner(TerraformOutcome, Option<TerraformCounts>);
 
 #[async_trait]
 impl TerraformPlanner for StaticPlanner {
-    async fn preview(&self, _: &Project) -> TerraformPreview {
+    async fn preview(&self, _: &Project, _: &Path) -> TerraformPreview {
         TerraformPreview {
             outcome: self.0,
             counts: self.1,
@@ -87,11 +87,12 @@ async fn same_project_revocation_queues_before_another_preview_and_history_survi
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
     let project = service.register_project(temp.path()).await.unwrap();
+    std::fs::write(temp.path().join("main.tf"), "").unwrap();
     let id = project.id;
     let planner = PausedPlanner::default();
     assert_eq!(
         service
-            .preview_terraform(id, &project.root_path, &planner)
+            .preview_terraform(id, &project.root_path, "", &planner)
             .await,
         Err(CoreError::NotTrusted)
     );
@@ -99,13 +100,17 @@ async fn same_project_revocation_queues_before_another_preview_and_history_survi
 
     service.set_project_trust(id, true).await.unwrap();
     let (run, ()) = tokio::join!(
-        service.preview_terraform(id, &project.root_path, &planner),
+        service.preview_terraform(id, &project.root_path, "", &planner),
         async {
             planner.entered.notified().await;
             let mut revoke = std::pin::pin!(service.set_project_trust(id, false));
             let should_not_run = StaticPlanner(TerraformOutcome::Failed, None);
-            let mut waiting_preview =
-                std::pin::pin!(service.preview_terraform(id, &project.root_path, &should_not_run));
+            let mut waiting_preview = std::pin::pin!(service.preview_terraform(
+                id,
+                &project.root_path,
+                "",
+                &should_not_run
+            ));
             let mut waiting_monitor = std::pin::pin!(service.check_monitors(id, &UnexpectedProbe));
             std::future::poll_fn(|context| {
                 assert!(revoke.as_mut().poll(context).is_pending());
@@ -147,6 +152,7 @@ async fn preview_does_not_hold_other_projects_trust_gate() {
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
     let project = service.register_project(temp.path()).await.unwrap();
+    std::fs::write(temp.path().join("main.tf"), "").unwrap();
     let id = project.id;
     let other = temp.path().join("another-project");
     std::fs::create_dir(&other).unwrap();
@@ -156,7 +162,7 @@ async fn preview_does_not_hold_other_projects_trust_gate() {
     let planner = PausedPlanner::default();
 
     let (run, revoked) = tokio::join!(
-        service.preview_terraform(id, &project.root_path, &planner),
+        service.preview_terraform(id, &project.root_path, "", &planner),
         async {
             planner.entered.notified().await;
             let result = tokio::time::timeout(
@@ -179,6 +185,7 @@ async fn preview_records_sanitized_failures_and_allows_output_only_changes() {
     let repo = SqliteProjectRepository::open(&path).await.unwrap();
     let service = ProjectService::new(repo, NoGit, LocalProjectRoot);
     let project = service.register_project(temp.path()).await.unwrap();
+    std::fs::write(temp.path().join("main.tf"), "").unwrap();
     let id = project.id;
     service.set_project_trust(id, true).await.unwrap();
     let mut expected = Vec::new();
@@ -230,7 +237,7 @@ async fn preview_records_sanitized_failures_and_allows_output_only_changes() {
         ),
     ] {
         let run = service
-            .preview_terraform(id, &project.root_path, &StaticPlanner(outcome, counts))
+            .preview_terraform(id, &project.root_path, "", &StaticPlanner(outcome, counts))
             .await
             .unwrap();
         assert_eq!(
@@ -303,6 +310,7 @@ fn run(seconds: i64) -> TerraformRun {
         id: Uuid::new_v4(),
         outcome: TerraformOutcome::Failed,
         counts: None,
+        working_directory: Some("live".into()),
         started_at: Utc.timestamp_opt(seconds, 0).unwrap(),
         finished_at: Utc.timestamp_opt(seconds, 0).unwrap(),
     }
@@ -312,6 +320,8 @@ fn run(seconds: i64) -> TerraformRun {
 async fn phase_three_database_and_legacy_terraform_metadata_survive_additive_migration() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("devpulse.db");
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    std::fs::write(root.join("main.tf"), "").unwrap();
     let old_migrations = temp.path().join("phase-three");
     std::fs::create_dir(&old_migrations).unwrap();
     for (name, migration) in [
@@ -349,7 +359,7 @@ async fn phase_three_database_and_legacy_terraform_metadata_survive_additive_mig
         "INSERT INTO projects (id, name, root_path, trusted) VALUES (?, 'phase-three', ?, 1)",
     )
     .bind(project.to_string())
-    .bind(temp.path().to_str().unwrap())
+    .bind(root.to_str().unwrap())
     .execute(&pool)
     .await
     .unwrap();
@@ -391,7 +401,8 @@ async fn phase_three_database_and_legacy_terraform_metadata_survive_additive_mig
     let new = service
         .preview_terraform(
             project,
-            temp.path(),
+            &root,
+            "",
             &StaticPlanner(TerraformOutcome::Failed, None),
         )
         .await
@@ -418,4 +429,31 @@ async fn phase_three_database_and_legacy_terraform_metadata_survive_additive_mig
             None
         )
     );
+}
+
+#[tokio::test]
+async fn previews_saved_before_directory_selection_do_not_gain_a_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("devpulse.db");
+    let service = ProjectService::new(
+        SqliteProjectRepository::open(&path).await.unwrap(),
+        NoGit,
+        LocalProjectRoot,
+    );
+    let id = service.register_project(temp.path()).await.unwrap().id;
+    let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(path))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO terraform_runs (id, project_id, workspace, action, state, started_at, finished_at, preview_metadata)
+         VALUES (?, ?, '', 'plan', 'failed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:01Z', 1)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(id.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let runs = service.list_terraform_runs(id).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].working_directory, None);
 }

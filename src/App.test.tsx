@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { desktop } from "./desktop";
+import type { TerraformCheckSummary } from "./desktop";
 
 vi.mock("./desktop", () => ({
   desktop: {
@@ -380,6 +381,8 @@ describe("Terraform check in Overview", () => {
   const checkedAt = "2026-12-14T11:30:00Z";
   const trusted = { ...project, trusted: true };
   const section = () => screen.findByRole("region", { name: "Terraform check" });
+  const summary = (status: TerraformCheckSummary["status"], nested = 0, incomplete = false): TerraformCheckSummary =>
+    ({ status, nested_configurations: nested, scan_incomplete: incomplete, checked_at: checkedAt });
 
   it("does not read a saved result for an untrusted folder", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([project]);
@@ -406,17 +409,25 @@ describe("Terraform check in Overview", () => {
   });
 
   it.each([
-    ["configuration_read", "Configuration read"],
-    ["warnings", "Configuration warnings"],
-    ["no_root_configuration", "No root configuration"],
-    ["unavailable", "Check unavailable"],
-  ] as const)("shows %s with its check time", async (status, label) => {
+    ["configuration_read", 0, false, "Root configuration read", null],
+    ["configuration_read", 2, false, "Root configuration read", "2 nested configuration directories also found."],
+    ["configuration_read", 0, true, "Root configuration read", "Scan incomplete."],
+    ["warnings", 0, false, "Root configuration has warnings", null],
+    ["no_root_configuration", 1, false, "1 nested configuration directory found", "Detection does not mean"],
+    ["no_root_configuration", 10, false, "10 nested configuration directories found", "Detection does not mean"],
+    ["no_root_configuration", 3, true, "3 nested configuration directories found", "Scan incomplete."],
+    ["no_root_configuration", 0, true, "Scan incomplete", "configuration may still exist"],
+    ["no_root_configuration", 0, false, "No Terraform configuration found", null],
+    ["unavailable", 0, false, "Check unavailable", null],
+  ] as const)("shows %s with %i nested, incomplete %s as %s", async (status, nested, incomplete, label, detail) => {
     vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
-    vi.mocked(desktop.getTerraformCheck).mockResolvedValue({ status, checked_at: checkedAt });
+    vi.mocked(desktop.getTerraformCheck).mockResolvedValue(summary(status, nested, incomplete));
     launch();
 
     const panel = await section();
-    expect(await within(panel).findByText(label)).toBeTruthy();
+    expect(await within(panel).findByText(label, { selector: "strong" })).toBeTruthy();
+    if (detail) expect(panel.textContent).toContain(detail);
+    else expect(panel.textContent).not.toMatch(/incomplete|nested configuration/i);
     expect(panel.querySelector("time")?.getAttribute("datetime")).toBe(checkedAt);
   });
 
@@ -427,7 +438,7 @@ describe("Terraform check in Overview", () => {
     vi.mocked(desktop.getTerraformCheck).mockImplementationOnce(() => new Promise((resolve) => {
       finishStaleRead = () => resolve(null);
     }));
-    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce({ status: "warnings", checked_at: checkedAt });
+    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce(summary("warnings"));
     launch();
 
     const panel = within(await section());
@@ -436,20 +447,20 @@ describe("Terraform check in Overview", () => {
     await act(async () => notify(other.id));
     expect(desktop.getTerraformCheck).toHaveBeenCalledTimes(1);
     await act(async () => notify(project.id));
-    expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+    expect(await panel.findByText("Root configuration has warnings")).toBeTruthy();
     await act(async () => finishStaleRead());
-    expect(panel.getByText("Configuration warnings")).toBeTruthy();
+    expect(panel.getByText("Root configuration has warnings")).toBeTruthy();
   });
 
   it("does not reuse a previous result when trust is granted again", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
     vi.mocked(desktop.setProjectTrust).mockResolvedValueOnce(project).mockResolvedValueOnce(trusted);
-    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce({ status: "warnings", checked_at: checkedAt });
+    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce(summary("warnings"));
     launch();
 
     const user = userEvent.setup();
     let panel = within(await section());
-    expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+    expect(await panel.findByText("Root configuration has warnings")).toBeTruthy();
     await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Revoke trust" }));
     await screen.findByRole("button", { name: "Trust folder" });
@@ -458,7 +469,7 @@ describe("Terraform check in Overview", () => {
     expect(await panel.findByText("Trust this folder to enable background checks.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Trust folder" }));
     expect(await panel.findByText("Waiting for the first check.")).toBeTruthy();
-    expect(panel.queryByText("Configuration warnings")).toBeNull();
+    expect(panel.queryByText("Root configuration has warnings")).toBeNull();
     await waitFor(() => expect(desktop.getTerraformCheck).toHaveBeenCalledTimes(2));
   });
 
@@ -467,7 +478,7 @@ describe("Terraform check in Overview", () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
     vi.mocked(desktop.relocateProject).mockResolvedValueOnce(moved).mockResolvedValueOnce(project);
     vi.mocked(desktop.setProjectTrust).mockResolvedValueOnce(trusted);
-    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce({ status: "warnings", checked_at: checkedAt });
+    vi.mocked(desktop.getTerraformCheck).mockResolvedValueOnce(summary("warnings"));
     let finishSubscription!: (unlisten: () => void) => void;
     vi.mocked(desktop.onTerraformCheckChanged).mockResolvedValueOnce(vi.fn()).mockImplementationOnce(
       () => new Promise((resolve) => { finishSubscription = resolve; }),
@@ -476,7 +487,7 @@ describe("Terraform check in Overview", () => {
 
     const user = userEvent.setup();
     let panel = within(await section());
-    expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+    expect(await panel.findByText("Root configuration has warnings")).toBeTruthy();
     await openProjectSettings(user);
     await user.click(screen.getByRole("button", { name: "Change folder" }));
     expect(await screen.findByText(moved.root_path)).toBeTruthy();
@@ -486,38 +497,38 @@ describe("Terraform check in Overview", () => {
     panel = within(await section());
     await user.click(screen.getByRole("button", { name: "Trust folder" }));
     expect(await panel.findByText("Waiting for the first check.")).toBeTruthy();
-    expect(panel.queryByText("Configuration warnings")).toBeNull();
+    expect(panel.queryByText("Root configuration has warnings")).toBeNull();
     await act(async () => finishSubscription(vi.fn()));
   });
 
   it("refreshes on return to Overview after an update while away", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
     vi.mocked(desktop.getTerraformCheck)
-      .mockResolvedValueOnce({ status: "configuration_read", checked_at: checkedAt })
-      .mockResolvedValueOnce({ status: "warnings", checked_at: checkedAt });
+      .mockResolvedValueOnce(summary("configuration_read"))
+      .mockResolvedValueOnce(summary("warnings"));
     launch(10_000);
 
     const user = userEvent.setup();
-    expect(await within(await section()).findByText("Configuration read")).toBeTruthy();
+    expect(await within(await section()).findByText("Root configuration read")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.queryByRole("region", { name: "Terraform check" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "example-repo" }));
-    expect(await within(await section()).findByText("Configuration warnings")).toBeTruthy();
+    expect(await within(await section()).findByText("Root configuration has warnings")).toBeTruthy();
   });
 
   it("reads the latest saved result when the window regains focus", async () => {
     vi.mocked(desktop.listProjects).mockResolvedValue([trusted]);
     vi.mocked(desktop.getTerraformCheck)
-      .mockResolvedValueOnce({ status: "configuration_read", checked_at: checkedAt })
-      .mockResolvedValueOnce({ status: "warnings", checked_at: checkedAt });
+      .mockResolvedValueOnce(summary("configuration_read"))
+      .mockResolvedValueOnce(summary("warnings"));
     launch(10_000);
 
     const panel = within(await section());
-    expect(await panel.findByText("Configuration read")).toBeTruthy();
+    expect(await panel.findByText("Root configuration read")).toBeTruthy();
     try {
       await act(async () => focusManager.setFocused(false));
       await act(async () => focusManager.setFocused(true));
-      expect(await panel.findByText("Configuration warnings")).toBeTruthy();
+      expect(await panel.findByText("Root configuration has warnings")).toBeTruthy();
     } finally {
       focusManager.setFocused(undefined);
     }

@@ -32,7 +32,7 @@ pub use monitoring::{
     MONITOR_BATCH_LIMIT, MONITOR_HISTORY_LIMIT, MONITOR_NAME_LIMIT, MonitorKind, MonitorProbe,
     MonitorRecord, MonitorRepository, MonitorStatus,
 };
-pub use ports::{ProjectRepository, ProjectRootResolver, VcsInspector};
+pub use ports::{ProjectRepository, ProjectRootResolver, TerraformDirectoryResolver, VcsInspector};
 pub use pull_requests::{
     PullRequestCursor, PullRequestPage, PullRequestSummary, PullRequestUnavailable,
 };
@@ -42,7 +42,7 @@ pub use service::ProjectService;
 pub use snapshot_diff::SnapshotDiff;
 pub use terraform::{
     TERRAFORM_HISTORY_LIMIT, TerraformCounts, TerraformOutcome, TerraformPlanner, TerraformPreview,
-    TerraformRepository, TerraformRun,
+    TerraformPreviewTarget, TerraformRepository, TerraformRun,
 };
 pub use terraform_topology::{
     TerraformCheckStatus, TerraformCheckSummary, TerraformDependency, TerraformNode,

@@ -45,6 +45,8 @@ fn rust_command_contract_generates_current_typescript_bindings() {
     for entry in [
         "listTerraformRuns:",
         "previewTerraform:",
+        "getTerraformTarget:",
+        "selectTerraformDirectory:",
         "listTerraformModules:",
     ] {
         assert!(generated.contains(entry), "missing Terraform IPC: {entry}");

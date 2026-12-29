@@ -5,12 +5,34 @@ import { desktop, type Project, type TerraformCheckSummary } from "../desktop";
 export const terraformCheckKey = (projectId: string, rootPath: string) =>
   ["terraform-check", projectId, rootPath] as const;
 
-const checkLabels = {
-  configuration_read: "Configuration read",
-  warnings: "Configuration warnings",
-  no_root_configuration: "No root configuration",
-  unavailable: "Check unavailable",
-} satisfies Record<TerraformCheckSummary["status"], string>;
+const nestedDirectories = (count: number) =>
+  `${count} nested configuration ${count === 1 ? "directory" : "directories"}`;
+
+function describeCheck({ status, nested_configurations: nested, scan_incomplete: incomplete }: TerraformCheckSummary) {
+  const unread = "Scan incomplete. Some folders were not read, so more configuration may exist.";
+  switch (status) {
+    case "unavailable":
+      return { label: "Check unavailable", details: [] };
+    case "no_root_configuration":
+      if (nested > 0) {
+        return {
+          label: `${nestedDirectories(nested)} found`,
+          details: ["Detection does not mean a directory is initialized or deployed.", ...(incomplete ? [unread] : [])],
+        };
+      }
+      return incomplete
+        ? { label: "Scan incomplete", details: ["Some folders were not read, so configuration may still exist."] }
+        : { label: "No Terraform configuration found", details: [] };
+    default:
+      return {
+        label: status === "warnings" ? "Root configuration has warnings" : "Root configuration read",
+        details: [
+          ...(nested > 0 ? [`${nestedDirectories(nested)} also found.`] : []),
+          ...(incomplete ? [unread] : []),
+        ],
+      };
+  }
+}
 
 const checkTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -50,16 +72,20 @@ function TrustedCheck({ projectId, rootPath }: { projectId: string; rootPath: st
     staleTime: 0,
   });
   const result = check.data;
+  const description = result ? describeCheck(result) : undefined;
   return (
-    <p role="status">
-      {check.isError ? "Check unavailable" : result ? (
-        <>
-          <strong>{checkLabels[result.status]}</strong>
-          {" · Checked "}
-          <time dateTime={result.checked_at}>{checkTime.format(new Date(result.checked_at))}</time>
-        </>
-      ) : "Waiting for the first check."}
-    </p>
+    <>
+      <p role="status">
+        {check.isError ? "Check unavailable" : result && description ? (
+          <>
+            <strong>{description.label}</strong>
+            {" · Checked "}
+            <time dateTime={result.checked_at}>{checkTime.format(new Date(result.checked_at))}</time>
+          </>
+        ) : "Waiting for the first check."}
+      </p>
+      {check.isError ? null : description?.details.map((detail) => <p key={detail}>{detail}</p>)}
+    </>
   );
 }
 

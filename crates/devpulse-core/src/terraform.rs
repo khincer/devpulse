@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -72,6 +74,9 @@ pub struct TerraformRun {
     pub id: Uuid,
     pub outcome: TerraformOutcome,
     pub counts: Option<TerraformCounts>,
+    /// Project-relative; empty for the project root. `None` for previews saved before
+    /// directories could be chosen, which always used the project root.
+    pub working_directory: Option<String>,
     pub started_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
 }
@@ -101,9 +106,23 @@ impl TerraformPreview {
     }
 }
 
+/// Where the next preview would run.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TerraformPreviewTarget {
+    /// Project-relative; empty for the project root. `None` until the user chooses, unless the
+    /// project root itself holds configuration.
+    pub directory: Option<String>,
+    /// The user chose this directory, rather than it being the project root by default.
+    pub selected: bool,
+    /// The directory exists inside the project and holds Terraform configuration now.
+    pub available: bool,
+}
+
 #[async_trait]
 pub trait TerraformPlanner: Send + Sync {
-    async fn preview(&self, project: &Project) -> TerraformPreview;
+    /// `directory` is the absolute working directory inside the project.
+    async fn preview(&self, project: &Project, directory: &Path) -> TerraformPreview;
 }
 
 #[async_trait]
@@ -114,5 +133,14 @@ pub trait TerraformRepository: Send + Sync {
         &self,
         project_id: Uuid,
         run: &TerraformRun,
+    ) -> Result<(), CoreError>;
+
+    /// The directory the user chose for previews, if any.
+    async fn terraform_directory(&self, project_id: Uuid) -> Result<Option<String>, CoreError>;
+
+    async fn save_terraform_directory(
+        &self,
+        project_id: Uuid,
+        directory: &str,
     ) -> Result<(), CoreError>;
 }
