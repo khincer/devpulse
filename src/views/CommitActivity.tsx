@@ -1,10 +1,8 @@
 import { useId, useRef, useState, type KeyboardEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import type { GitCommitActivity, GitCommitDay } from "../bindings";
 import { ErrorNotice } from "../ui";
 import "./CommitActivity.css";
-
-export type GitCommitDay = { date: string; commits: number; complete: boolean };
-export type GitCommitActivity = { days: GitCommitDay[] };
 
 type ProjectRef = { id: string; root_path: string };
 
@@ -18,8 +16,14 @@ const weekdayName = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZ
 const monthName = new Intl.DateTimeFormat(undefined, { month: "short", timeZone: "UTC" });
 const format = (formatter: Intl.DateTimeFormat, date: string) => formatter.format(new Date(`${date}T00:00:00Z`));
 
-const levels = ["0", "1–2", "3–5", "6–9", "10+"];
-const level = (commits: number) => commits === 0 ? 0 : commits < 3 ? 1 : commits < 6 ? 2 : commits < 10 ? 3 : 4;
+/** The fewest commits for each shade. Labels and shading both come from this list. */
+const levelStarts = [0, 1, 3, 6, 10];
+const levels = levelStarts.map((start, index) => {
+  const next = levelStarts[index + 1];
+  if (next === undefined) return `${start}+`;
+  return next - start === 1 ? `${start}` : `${start}–${next - 1}`;
+});
+const level = (commits: number) => levelStarts.filter((start) => commits >= start).length - 1;
 const plural = (count: number) => `${count.toLocaleString()} ${count === 1 ? "commit" : "commits"}`;
 const isUnavailable = (day: GitCommitDay) => !day.complete && day.commits === 0;
 
@@ -96,18 +100,22 @@ function WeekTable({ weeks }: { weeks: GitCommitDay[][] }) {
   </div>;
 }
 
-export function CommitActivity({ project, load }: {
-  project: ProjectRef;
-  load: (projectId: string) => Promise<GitCommitActivity>;
-}) {
-  const heading = useId();
-  const [asTable, setAsTable] = useState(false);
-  const activity = useQuery({
+export function useCommitActivity(
+  project: ProjectRef & { trusted: boolean },
+  load: (projectId: string) => Promise<GitCommitActivity>,
+) {
+  return useQuery({
     queryKey: commitActivityKey(project),
+    enabled: project.trusted,
     queryFn: () => load(project.id),
     refetchOnWindowFocus: false,
     retry: false,
   });
+}
+
+export function CommitActivity({ activity }: { activity: UseQueryResult<GitCommitActivity> }) {
+  const heading = useId();
+  const [asTable, setAsTable] = useState(false);
   const days = activity.data?.days ?? [];
   const weeks = byWeek(days);
   const total = days.reduce((sum, day) => sum + day.commits, 0);
@@ -116,7 +124,7 @@ export function CommitActivity({ project, load }: {
     <div className="panel-heading">
       <div>
         <h2 id={heading}>Commit activity</h2>
-        {days.length > 0 && <p>{missing ? "At least " : ""}{plural(total)} in 26 weeks, all authors</p>}
+        {days.length > 0 && <p>{missing ? "At least " : ""}{plural(total)} in {weeks.length} {weeks.length === 1 ? "week" : "weeks"}, all authors</p>}
       </div>
       {days.length > 0 && <button type="button" className="button secondary" onClick={() => setAsTable(!asTable)}>
         {asTable ? "View as graph" : "View as table"}

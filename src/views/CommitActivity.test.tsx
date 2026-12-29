@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { CommitActivity, type GitCommitActivity } from "./CommitActivity";
+import type { GitCommitActivity } from "../bindings";
+import { CommitActivity, useCommitActivity } from "./CommitActivity";
 
 afterEach(cleanup);
 
@@ -20,10 +21,14 @@ function activity(counts: Record<string, number> = {}, missingThrough = ""): Git
   };
 }
 
+function Panel({ load }: { load: () => Promise<GitCommitActivity> }) {
+  return <CommitActivity activity={useCommitActivity({ id: "project", root_path: "D:/repo", trusted: true }, load)} />;
+}
+
 function show(load: () => Promise<GitCommitActivity>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}>
-    <CommitActivity project={{ id: "project", root_path: "D:/repo" }} load={load} />
+    <Panel load={load} />
   </QueryClientProvider>);
   return userEvent.setup();
 }
@@ -40,6 +45,13 @@ it("shows one labeled cell per day and a numbered legend", async () => {
   expect(screen.getByText("16 commits in 26 weeks, all authors")).toBeTruthy();
   expect(within(screen.getByRole("list", { name: "Commits per day by shade" })).getAllByRole("listitem")
     .map((item) => item.textContent)).toEqual(["0", "1–2", "3–5", "6–9", "10+"]);
+});
+
+it("shades each day by the range its legend label names", async () => {
+  const counts = [1, 2, 3, 5, 6, 9, 10];
+  show(async () => activity(Object.fromEntries(counts.map((count, index) => [`2026-12-${20 + index}`, count]))));
+  const days = await cells();
+  expect(days.slice(-9, -2).map((day) => day.dataset.level)).toEqual(["1", "1", "2", "2", "3", "3", "4"]);
 });
 
 it("moves between days with the arrow keys from a single tab stop", async () => {

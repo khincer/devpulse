@@ -10,7 +10,7 @@ use devpulse_core::{
     CoreError, GitBranch, GitChange, GitChangeKind, GitChanges, GitCommit, GitCommitActivity,
     GitHistoryCursor, GitHistoryPage,
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::git::{GitInspector, parse_status};
 
@@ -52,23 +52,33 @@ impl GitInspector {
     /// Counts commits by author date in the local time zone, over the same refs as `history`.
     pub async fn commit_activity(&self, root: &Path) -> Result<GitCommitActivity, CoreError> {
         let today = Local::now().date_naive();
-        timeout(HISTORY_DEADLINE, self.activity_ending(root, today))
+        let deadline = Instant::now() + HISTORY_DEADLINE;
+        let (tips, days) = timeout_at(deadline, self.author_days(root, today))
             .await
-            .map_err(|_| CoreError::CliTimeout)?
+            .map_err(|_| CoreError::CliTimeout)??;
+        let missing_through = if tips.shallow {
+            self.missing_through(root, &tips.revisions(), today, deadline)
+                .await
+        } else {
+            None
+        };
+        Ok(GitCommitActivity::count(today, days, missing_through))
     }
 
-    async fn activity_ending(
+    async fn author_days(
         &self,
         root: &Path,
         today: NaiveDate,
-    ) -> Result<GitCommitActivity, CoreError> {
+    ) -> Result<(Tips, Vec<NaiveDate>), CoreError> {
         let tips = self.tips(root).await?;
         let input = tips.revisions();
         if input.is_empty() {
-            return Ok(GitCommitActivity::count(today, [], None));
+            return Ok((tips, Vec::new()));
         }
-        // Git filters by commit date, which is normally the author date or later, so nothing
-        // written in the range is lost. The extra day covers the offset between local and UTC.
+        // Plain `--since` stops at the first older commit and drops everything behind it, so one
+        // wrong clock would show real work as zero. `--since-as-filter` (Git 2.37) checks each
+        // commit. It compares commit dates, which are normally the author date or later. The
+        // extra day covers the offset between local time and UTC.
         let since = GitCommitActivity::first_day(today)
             .pred_opt()
             .ok_or(FAILED)?;
@@ -83,7 +93,7 @@ impl GitInspector {
                     "--no-color",
                     "--no-patch",
                     "--format=%at",
-                    &format!("--since={since}T00:00:00Z"),
+                    &format!("--since-as-filter={since}T00:00:00Z"),
                     "--stdin",
                     "--",
                 ],
@@ -95,15 +105,28 @@ impl GitInspector {
             .lines()
             .map(|line| local_day(line.parse().map_err(|_| FAILED)?))
             .collect::<Result<Vec<_>, _>>()?;
-        let missing_through = if tips.shallow {
-            self.latest_shallow_day(root, &input).await?
-        } else {
-            None
-        };
-        Ok(GitCommitActivity::count(today, days, missing_through))
+        Ok((tips, days))
     }
 
-    /// Everything a shallow clone left out precedes one of its boundary commits.
+    /// The counts are already known here, so a failed check makes every day uncertain instead of
+    /// losing them.
+    async fn missing_through(
+        &self,
+        root: &Path,
+        input: &str,
+        today: NaiveDate,
+        deadline: Instant,
+    ) -> Option<NaiveDate> {
+        match timeout_at(deadline, self.latest_shallow_day(root, input)).await {
+            Ok(Ok(day)) => day,
+            Ok(Err(_)) | Err(_) => Some(today),
+        }
+    }
+
+    /// Everything a shallow clone left out was committed before one of its boundary commits. The
+    /// commit date is the cutoff because a rebased boundary can have an author date older than
+    /// the work it hides. Git reports boundaries as having no parents, like real root commits, so
+    /// `mark_shallow_boundaries` tells them apart.
     async fn latest_shallow_day(
         &self,
         root: &Path,
@@ -540,6 +563,16 @@ fn code(byte: u8) -> Result<Option<String>, CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unfinished_shallow_check_leaves_every_day_uncertain() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let missing = GitInspector::discover()
+            .missing_through(folder.path(), "HEAD\n", today, Instant::now())
+            .await;
+        assert_eq!(missing, Some(today));
+    }
 
     #[test]
     fn parses_nul_delimited_paths_without_breaking_tabs_and_newlines() {

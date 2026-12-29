@@ -1,7 +1,8 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ErrorNotice } from "../ui";
-import { CommitActivity, commitActivityKey, type GitCommitActivity } from "./CommitActivity";
+import type { GitCommitActivity } from "../bindings";
+import { CommitActivity, commitActivityKey, useCommitActivity } from "./CommitActivity";
 import { buildGitLanes, type GitLaneRow } from "./gitLanes";
 import "./GitHistory.css";
 
@@ -216,6 +217,8 @@ function GitInspection({ project, getHistory, getChanges, getActivity, children 
     queryFn: () => getChanges(project.id),
     retry: false,
   });
+  // Reads of one project run one at a time, so the count goes last to keep history from waiting.
+  const activity = useCommitActivity(project, getActivity);
   const commits = useMemo(() => history.data?.pages.flatMap((page) => page.commits) ?? [], [history.data]);
   const ids = useMemo(() => new Set(commits.map((commit) => commit.id)), [commits]);
   const rows = useMemo(() => buildGitLanes(commits), [commits]);
@@ -245,8 +248,8 @@ function GitInspection({ project, getHistory, getChanges, getActivity, children 
   function reload() {
     setSelected(null);
     void client.resetQueries({ queryKey: historyKey, exact: true });
-    void client.resetQueries({ queryKey: commitActivityKey(project), exact: true });
     void changes.refetch();
+    void client.resetQueries({ queryKey: commitActivityKey(project), exact: true });
   }
 
   if (!project.trusted) {
@@ -258,7 +261,7 @@ function GitInspection({ project, getHistory, getChanges, getActivity, children 
 
   return <div className="git-inspection">
     <BranchStrip changes={changes.data} onReload={reload} reloading={history.isFetching} />
-    <CommitActivity project={project} load={getActivity} />
+    <CommitActivity activity={activity} />
     {children?.(ids, selectCommit)}
     <WorkingTree changes={changes.data} pending={changes.isPending} error={changes.error} />
     <section className="panel git-history" aria-labelledby={heading}>

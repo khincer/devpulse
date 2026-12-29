@@ -118,6 +118,23 @@ async fn counts_author_days_across_every_ref_that_history_reads() {
 }
 
 #[tokio::test]
+async fn counts_commits_behind_one_with_an_old_commit_date() {
+    let dir = tempdir().unwrap();
+    let root = LocalProjectRoot.resolve(dir.path()).await.unwrap();
+    git(&root, &["init", "--quiet", "-b", "main"]);
+    commit_dated(&root, "Behind", 12, 12);
+    commit_dated(&root, "Wrong clock", 900, 900);
+    commit_dated(&root, "Tip", 5, 5);
+
+    let activity = GitInspector::discover()
+        .commit_activity(&root)
+        .await
+        .unwrap();
+    assert_eq!(commits_on(&activity, 12), (1, true));
+    assert_eq!(total(&activity), 2);
+}
+
+#[tokio::test]
 async fn marks_days_that_a_shallow_clone_cannot_know() {
     let dir = tempdir().unwrap();
     let source = dir.path().join("source");

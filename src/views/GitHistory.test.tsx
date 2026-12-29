@@ -37,14 +37,18 @@ function show(trusted = true) {
 describe("GitHistory", () => {
   it("counts commits again when Git is reloaded", async () => {
     const { getActivity } = show();
-    expect(await screen.findByText("3 commits in 26 weeks, all authors")).toBeTruthy();
+    expect(await screen.findByText("3 commits in 1 week, all authors")).toBeTruthy();
     getActivity.mockResolvedValue({ days: [{ date: "2026-12-28", commits: 4, complete: true }] });
     await userEvent.setup().click(screen.getByRole("button", { name: "Reload Git" }));
-    expect(await screen.findByText("4 commits in 26 weeks, all authors")).toBeTruthy();
+    expect(await screen.findByText("4 commits in 1 week, all authors")).toBeTruthy();
   });
 
-  it("does not count commits before the selected folder is trusted", () => {
-    expect(show(false).getActivity).not.toHaveBeenCalled();
+  it("asks for the commit count after history and changes", async () => {
+    const { getHistory, getChanges, getActivity } = show();
+    await screen.findByText("3 commits in 1 week, all authors");
+    const [count] = getActivity.mock.invocationCallOrder;
+    expect(getHistory.mock.invocationCallOrder[0]).toBeLessThan(count);
+    expect(getChanges.mock.invocationCallOrder[0]).toBeLessThan(count);
   });
 
   it("shows uncommitted paths separately and exposes parents with the keyboard", async () => {
@@ -59,9 +63,11 @@ describe("GitHistory", () => {
     expect(screen.getByText("PR commit is loaded")).toBeTruthy();
   });
 
-  it("makes no reads before the selected folder is trusted", () => {
-    const { getHistory, getChanges } = show(false);
+  it("makes no reads before the selected folder is trusted", async () => {
+    const { getHistory, getChanges, getActivity } = show(false);
     expect(screen.getByText(/Trust this folder/)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(getActivity).not.toHaveBeenCalled();
     expect(getHistory).not.toHaveBeenCalled();
     expect(getChanges).not.toHaveBeenCalled();
   });
