@@ -57,17 +57,3 @@ export function displayPath(path: string) {
   if (remainder.slice(0, 4).toUpperCase() === "UNC\\") return "\\\\" + remainder.slice(4);
   return /^[a-z]:\\/i.test(remainder) ? remainder : path;
 }
-
-export function SignalTrack({ history }: { history: number[] }) {
-  const slots = 36;
-  const visible = history.slice(0, slots).reverse();
-  return (
-    <div className="signal-track" aria-hidden="true">
-      {Array.from({ length: slots }, (_, index) => {
-        const level = visible[index - slots + visible.length];
-        const density = level === undefined ? undefined : Math.min(5, Math.ceil(level / 3));
-        return <span data-density={density} key={index} />;
-      })}
-    </div>
-  );
-}

@@ -67,8 +67,13 @@ export function useSessionActivity(projectId: string, sessionId: string) {
     if (!data || !behind || failed || loading.current) return;
     async function loadPage(from: SessionSnapshot) {
       try {
-        const page = await desktop.getSessionEvents(
-          projectId, activity.cursor ?? { ...from.cursor, after_seq: "0" }, PAGE_SIZE);
+        const requested = activity.cursor ?? { ...from.cursor, after_seq: "0" };
+        const page = await desktop.getSessionEvents(projectId, requested, PAGE_SIZE);
+        // Asking again for a page that led nowhere would never end.
+        if (!isNewerSequence(page.cursor.after_seq, requested.after_seq)
+          && isBehind({ ...activity, cursor: page.cursor, hasMore: page.has_more }, from)) {
+          throw new Error("Some activity could not be loaded.");
+        }
         const prompts = await readPrompts(projectId, sessionId, activity.prompts, page.events);
         const known = new Set(activity.events.map((event) => event.id));
         resets.current = 0;

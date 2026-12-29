@@ -89,8 +89,8 @@ Below about 820 px of canvas width, stack into one column: status panel, rail, h
   - Show **Approve once** and **Deny** in the conversation, using `replySessionApproval` with the same fresh-revision check as `ApprovalInbox`. Share that logic instead of copying it. Keep the Approvals view for requests across projects.
   - Load activity automatically instead of through **Load activity**, page long sessions, and handle a reset cursor without losing the draft. Follow new messages only when the reader is already at the bottom, and never move focus when one arrives.
   - Enter sends, Shift+Enter adds a line, and Enter during IME composition does neither. Allow drafting during a run, but send only when the session can be resumed. Keep the 8,000-character check, retry keys, consent check, and stop behavior from `CodingSessions.tsx`.
-- [ ] **Settings and onboarding:** apply shared controls to registration, empty project state, project/global settings, startup, and connection settings. Keep trust, sharing, relocation, and removal actions distinct from ordinary navigation; preserve their confirmations.
-- [ ] After each group, run its existing view tests and compare one populated and one exceptional state. Remove superseded CSS only after the last consumer has migrated.
+- [x] **Settings and onboarding:** apply shared controls to registration, empty project state, project/global settings, startup, and connection settings. Keep trust, sharing, relocation, and removal actions distinct from ordinary navigation; preserve their confirmations.
+- [x] After each group, run its existing view tests and compare one populated and one exceptional state. Remove superseded CSS only after the last consumer has migrated.
 
 ### 4. Release gates
 

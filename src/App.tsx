@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, type QueryFilters } from "@tanst
 import type { Project } from "./desktop";
 import { desktop } from "./desktop";
 import { appViews, NavigationDrawer, Sidebar, type AppView } from "./Sidebar";
-import { ErrorNotice, Icon, SignalTrack } from "./ui";
+import { ErrorNotice, Icon } from "./ui";
 import { ApprovalInbox } from "./views/ApprovalInbox";
 import { CodingSessions } from "./views/CodingSessions";
 import { DeploymentTimeline } from "./views/DeploymentTimeline";
@@ -204,7 +204,8 @@ export function App() {
   }
 
   const navigation = {
-    projects: projectList, isLoading: projects.isPending, selectedId: selected?.id, view, isAdding: registration.isPending,
+    projects: projectList, isLoading: projects.isPending, isUnavailable: projects.isError,
+    selectedId: selected?.id, view, isAdding: registration.isPending,
   };
   return (
     <>
@@ -255,11 +256,11 @@ export function App() {
             : view === "settings" ? <SettingsView project={selected} /> : projects.isPending ? (
               <p className="section-note" role="status">Loading projects…</p>
             ) : projects.isError ? (
-              <>
-                <h1>Project registry</h1>
+              <section className="welcome" aria-labelledby="registry-heading">
+                <h1 id="registry-heading">Project registry</h1>
                 <ErrorNotice error={projects.error} />
                 <button type="button" className="button secondary" onClick={() => void projects.refetch()}>Retry projects</button>
-              </>
+              </section>
             ) : selected ? view === "sessions" ? (
               <CodingSessions projectId={selected.id} sessionId={selectedSessionId}
                 onOpenPlan={() => openPlan(false)} />
@@ -314,9 +315,7 @@ export function App() {
                 setRunSelection(selection);
                 setView("deployments");
               }} /> : (
-              <section className="panel welcome" aria-labelledby="welcome-heading">
-                <div className="welcome-icon"><Icon name="folder" size={28} /></div>
-                <p className="eyebrow">{view === "overview" ? "Projects" : views.find((item) => item.id === view)?.title}</p>
+              <section className="welcome" aria-labelledby="welcome-heading">
                 <h1 id="welcome-heading">Register a project folder</h1>
                 <p>{view === "deployments"
                   ? "Choose a local project folder before importing its deployment history."
@@ -328,7 +327,6 @@ export function App() {
                   onClick={() => registration.mutate()}>
                   <Icon name="add" size={19} />{registration.isPending ? "Opening folder picker…" : "Choose project folder"}
                 </button>
-                <SignalTrack history={[]} />
               </section>
             )}
           </div>

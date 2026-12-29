@@ -3,16 +3,15 @@ import type { KeyboardEvent } from "react";
 import { StartupSetting } from "../StartupSetting";
 import { desktop } from "../desktop";
 import type { Project } from "../desktop";
-import { Icon } from "../ui";
 import { CodexConnectionSetting } from "./CodexConnectionSetting";
 import { GlobalEnvironment } from "./GlobalEnvironment";
 import { ToolchainView } from "./ToolchainView";
 
 const tabs = [
-  { id: "general", label: "General", icon: "settings" },
-  { id: "agents", label: "Agents", icon: "plug" },
-  { id: "toolchain", label: "Toolchain", icon: "toolchain" },
-  { id: "environment", label: "Environment", icon: "environment" },
+  { id: "general", label: "General" },
+  { id: "agents", label: "Agents" },
+  { id: "toolchain", label: "Toolchain" },
+  { id: "environment", label: "Environment" },
 ] as const;
 
 type TabId = typeof tabs[number]["id"];
@@ -40,7 +39,6 @@ export function SettingsView({ project }: { project?: Project }) {
     <>
       <header className="page-heading">
         <div className="heading-text">
-          <p className="eyebrow">Devpulse</p>
           <h1>Settings</h1>
           <p>Options that apply to the whole app, not to one project.</p>
         </div>
@@ -51,25 +49,21 @@ export function SettingsView({ project }: { project?: Project }) {
             ref={(element) => { buttons.current[tab.id] = element; }}
             aria-selected={tab.id === active} aria-controls={`${idPrefix}-panel`}
             tabIndex={tab.id === active ? 0 : -1} onClick={() => setActive(tab.id)}>
-            <Icon name={tab.icon} size={16} />{tab.label}
+            {tab.label}
           </button>
         ))}
       </div>
       <div role="tabpanel" id={`${idPrefix}-panel`} aria-labelledby={`${idPrefix}-${active}`} className="settings-panel">
         {active === "general" ? (
-          <section className="panel settings-startup" aria-labelledby="startup-heading">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">System</p>
-                <h2 id="startup-heading">Windows startup</h2>
-              </div>
-            </div>
+          <div className="panel">
             <StartupSetting getState={desktop.getStartupState} setEnabled={desktop.setStartupEnabled} />
-          </section>
+          </div>
         ) : null}
         {active === "agents" ? (
-          <CodexConnectionSetting getState={desktop.getCodexConnection}
-            connect={desktop.connectCodex} disconnect={desktop.disconnectCodex} />
+          <div className="panel">
+            <CodexConnectionSetting getState={desktop.getCodexConnection}
+              connect={desktop.connectCodex} disconnect={desktop.disconnectCodex} />
+          </div>
         ) : null}
         {active === "toolchain" ? <ToolchainView /> : null}
         {active === "environment" ? <GlobalEnvironment project={project} /> : null}

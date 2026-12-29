@@ -152,6 +152,21 @@ describe("Settings", () => {
   });
 });
 
+describe("Project registry", () => {
+  it("does not report a registry that cannot be read as empty", async () => {
+    vi.mocked(desktop.listProjects).mockRejectedValue(new Error("Database unavailable."));
+    launch();
+    await screen.findByText("Database unavailable.");
+    expect(screen.queryByText("No folders registered.")).toBeNull();
+    expect(screen.getByText("Folders could not be loaded.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Choose project folder" })).toBeNull();
+
+    vi.mocked(desktop.listProjects).mockResolvedValue([]);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry projects" }));
+    expect(await screen.findByText("No folders registered.")).toBeTruthy();
+  });
+});
+
 describe("Workspace navigation", () => {
   const second = { id: "second", name: "second-repo", root_path: "C:\\projects\\second-repo", trusted: false };
   const openMenu = async (user: User) => {
@@ -852,6 +867,15 @@ describe("Overview hierarchy", () => {
     await backToOverview(user);
     expect(await status()).toBeTruthy();
     expect(document.activeElement?.id).toBe("workspace");
+  });
+
+  it("keeps removal apart from the other project settings", async () => {
+    launch();
+    await openProjectSettings(userEvent.setup());
+    const group = (name: string) => screen.getByRole("region", { name }).parentElement;
+    expect(group("Folder trust")).toBe(group("Project folder"));
+    expect(group("Agent sharing")).toBe(group("Project folder"));
+    expect(group("Remove from Devpulse")).not.toBe(group("Project folder"));
   });
 
   it("returns to Overview when another project is picked from project settings", async () => {

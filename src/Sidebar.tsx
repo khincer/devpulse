@@ -13,6 +13,7 @@ export type AppView = typeof appViews[number]["id"];
 type SidebarProps = {
   projects: Project[];
   isLoading: boolean;
+  isUnavailable: boolean;
   selectedId?: string;
   view: string;
   isAdding: boolean;
@@ -48,7 +49,8 @@ export function Sidebar(props: SidebarProps) {
               </button>
             </li>
           ))}</ul>
-        ) : <p className="rail-empty">{props.isLoading ? "Loading projects…" : "No folders registered."}</p>}
+        ) : <p className="rail-empty">{props.isLoading ? "Loading projects…"
+          : props.isUnavailable ? "Folders could not be loaded." : "No folders registered."}</p>}
       </nav>
       <div className="rail-footer">
         {appViews.map((item) => (

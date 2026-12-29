@@ -15,6 +15,7 @@ const backend = vi.hoisted(() => ({
   snapshotSeq: null as number | null,
   logId: "l",
   pageFailures: [] as Error[],
+  stuck: false,
   pageCalls: 0,
   promptCalls: [] as (string | null)[],
   actionFailure: null as Error | null,
@@ -48,6 +49,7 @@ vi.mock("../desktop", () => ({ desktop: {
     const failure = backend.pageFailures.shift();
     if (failure) throw failure;
     if (cursor.log_id !== backend.logId) throw coded("Activity history changed.", "cursor_reset");
+    if (backend.stuck && backend.pageCalls < 20) return { events: [], has_more: true, cursor };
     const high = String(backend.events.length);
     const rest = backend.events.filter((item) => item.session_id === cursor.session_id && Number(item.seq) > Number(cursor.after_seq));
     const events = rest.slice(0, limit);
@@ -102,7 +104,7 @@ beforeEach(() => {
   Object.assign(backend, {
     sessions: [session("s")], titles: [{ session_id: "s", title: "First\nprompt" }],
     prompts: [{ operation_id: "o1", run_id: "r", text: "First\nprompt" }], approvals: [], events: [], grant: true,
-    snapshotSeq: null, logId: "l", pageFailures: [], pageCalls: 0, promptCalls: [], actionFailure: null, stops: [],
+    snapshotSeq: null, logId: "l", pageFailures: [], stuck: false, pageCalls: 0, promptCalls: [], actionFailure: null, stops: [],
     resumes: [], replies: [], resuming: null, holdResume: false,
   });
   record({ type: "session_created" }, "o1");
@@ -232,6 +234,17 @@ it("stops reloading when the cursor keeps being reset", async () => {
   mount();
   await screen.findByText("Activity history changed.");
   expect(backend.pageCalls).toBe(2);
+});
+
+it("stops and offers a retry when a page does not move forward", async () => {
+  say("Reply one");
+  backend.stuck = true;
+  mount();
+  await screen.findByRole("button", { name: "Retry" });
+  expect(backend.pageCalls).toBe(1);
+  backend.stuck = false;
+  await userEvent.click(button("Retry"));
+  expect(await screen.findByText("Reply one")).toBeTruthy();
 });
 
 it("follows new messages only while the reader is at the bottom", async () => {

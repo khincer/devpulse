@@ -71,6 +71,14 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - New messages scroll into view only when the reader is already at the end, and never move focus.
 - **Send** becomes **Stop** while a run is active. A draft can be written at any time and stays with its session until the user leaves Sessions.
 
+## Settings and onboarding
+
+- Each setting is a row: its name on the left, then its state, explanation, and control. Below 640 px of canvas width the name moves above them. Rows share one panel, divided by lines.
+- Project settings hold the folder, trust, and agent sharing. **Remove project** sits in its own outlined panel below them. Returning to Overview is a separate button in the heading.
+- Changing the folder, trusting it, and removing a project keep their confirmations.
+- Tools are rows with name, version, path, and authentication state. A failed check says which check failed.
+- Without a project, a view shows a heading, what a folder is needed for, and one button. It shows no sample data or placeholder charts.
+
 ## Motion
 
 Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition. The history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.

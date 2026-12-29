@@ -85,7 +85,7 @@ it("moves between tabs with the arrow keys and keeps only the selected tab in th
   expect(tabs().getByRole("tab", { name: "Environment" }).getAttribute("aria-selected")).toBe("true");
 });
 
-it("shows each tool as a card with its version, path and authentication state", async () => {
+it("shows each tool as a row with its version, path and authentication state", async () => {
   const user = show();
   await user.click(tabs().getByRole("tab", { name: "Toolchain" }));
   const summary = await screen.findByLabelText("Toolchain summary");
@@ -116,6 +116,22 @@ it("gives known tools a brand icon and unknown tools the generic one, never as r
   expect(cards[2].querySelector("[data-icon='railway']")).toBeTruthy();
   expect(cards[3].querySelector("[data-icon='generic']")).toBeTruthy();
   expect(cards[0].querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+});
+
+it("says which check failed when a tool does not report its version", async () => {
+  vi.mocked(desktop.listToolchain).mockResolvedValue([
+    { name: "vercel", path: "C:\\vercel.exe", version: null, version_state: "failed", auth_state: "not_checked" },
+  ]);
+  const user = show();
+  await user.click(tabs().getByRole("tab", { name: "Toolchain" }));
+  expect(await screen.findByText("Version: Check failed")).toBeTruthy();
+});
+
+it("names the Windows startup setting once and says where project sharing is turned on", async () => {
+  const user = show();
+  expect(await screen.findAllByRole("region", { name: "Windows startup" })).toHaveLength(1);
+  await user.click(tabs().getByRole("tab", { name: "Agents" }));
+  expect(screen.getByRole("region", { name: "Codex connection" }).textContent).toContain("in its project settings");
 });
 
 it("probes the tools again on request", async () => {
