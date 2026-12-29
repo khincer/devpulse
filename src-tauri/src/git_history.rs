@@ -28,13 +28,19 @@ pub(crate) async fn get_git_commit_activity(
     state: State<'_, AppState>,
     project_id: Uuid,
 ) -> Result<GitCommitActivity, CoreError> {
-    let _activity = state.lock_activity(project_id).await;
-    let project = state.project(project_id).await?;
-    if !project.trusted {
-        return Err(CoreError::NotTrusted);
-    }
-    GitInspector::discover()
-        .commit_activity(&project.root_path)
+    // Counting reads the whole history, so it lets shorter reads of the project go first.
+    let state = state.inner();
+    state
+        .activity
+        .run_yielding(project_id, || async move {
+            let project = state.project(project_id).await?;
+            if !project.trusted {
+                return Err(CoreError::NotTrusted);
+            }
+            GitInspector::discover()
+                .commit_activity(&project.root_path)
+                .await
+        })
         .await
 }
 

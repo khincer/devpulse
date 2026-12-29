@@ -1,8 +1,7 @@
 use std::{
-    collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Weak},
+    sync::Arc,
     time::Duration,
 };
 
@@ -25,7 +24,7 @@ use tokio::{
 use tracing_appender::non_blocking::WorkerGuard;
 use uuid::Uuid;
 
-use crate::terraform_check::TerraformChecks;
+use crate::{activity_gate::ActivityGates, terraform_check::TerraformChecks};
 #[cfg(windows)]
 use crate::{
     agent_ipc::{AgentEndpoint, AgentPipeServer, AgentReply, AgentRequest},
@@ -90,7 +89,7 @@ pub(crate) struct AppState {
     pub(crate) repository: SqliteProjectRepository,
     pub dialogs: Mutex<()>,
     pub terraform_preview: Mutex<()>,
-    activity: Mutex<HashMap<Uuid, Weak<Mutex<()>>>>,
+    pub(crate) activity: ActivityGates,
     terraform_checks: Mutex<TerraformChecks>,
     refresh: Mutex<()>,
     _logs: WorkerGuard,
@@ -139,7 +138,7 @@ impl AppState {
             repository,
             dialogs: Mutex::new(()),
             terraform_preview: Mutex::new(()),
-            activity: Mutex::new(HashMap::new()),
+            activity: ActivityGates::default(),
             terraform_checks: Mutex::default(),
             refresh: Mutex::new(()),
             _logs: guard,
@@ -167,15 +166,7 @@ impl AppState {
     }
 
     pub(crate) async fn lock_activity(&self, id: Uuid) -> OwnedMutexGuard<()> {
-        let mut gates = self.activity.lock().await;
-        gates.retain(|_, gate| gate.strong_count() > 0);
-        let gate = gates.get(&id).and_then(Weak::upgrade).unwrap_or_else(|| {
-            let gate = Arc::new(Mutex::new(()));
-            gates.insert(id, Arc::downgrade(&gate));
-            gate
-        });
-        drop(gates);
-        gate.lock_owned().await
+        self.activity.lock(id).await
     }
 
     pub(crate) async fn capture(

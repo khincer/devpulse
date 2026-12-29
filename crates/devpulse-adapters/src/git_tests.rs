@@ -53,3 +53,84 @@ fn legacy_snapshot_json_does_not_treat_untracked_divergence_as_observed() {
     let report: GitStatusReport = serde_json::from_str(legacy).unwrap();
     assert!(!report.divergence_known);
 }
+
+/// Stands in for Git 2.36 and older, which stop at an option they do not know.
+fn git_without_since_as_filter(dir: &std::path::Path) -> super::GitInspector {
+    let git = super::GitInspector::discover().executable.unwrap();
+    let git = git.to_str().unwrap();
+    #[cfg(windows)]
+    let (name, script) = (
+        "git.cmd",
+        format!(
+            "@echo off\r\nfor %%a in (%*) do echo %%a| findstr /c:\"since-as-filter\" >nul && exit /b 128\r\n\"{git}\" %*\r\n"
+        ),
+    );
+    #[cfg(not(windows))]
+    let (name, script) = (
+        "git",
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *since-as-filter*) exit 128;; esac\nexec '{git}' \"$@\"\n"
+        ),
+    );
+    let path = dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    #[cfg(not(windows))]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    super::GitInspector {
+        executable: Some(path),
+    }
+}
+
+#[tokio::test]
+async fn counts_commits_when_git_is_too_old_for_the_date_filter() {
+    use devpulse_core::ProjectRootResolver;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repository = dir.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    let root = crate::LocalProjectRoot.resolve(&repository).await.unwrap();
+    let git = |days: i64, args: &[&str]| {
+        let date = (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339();
+        let output = std::process::Command::new("git")
+            .current_dir(&root)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}");
+    };
+    git(0, &["init", "--quiet", "-b", "main"]);
+    // The middle commit has a wrong clock, which would end a plain `--since` walk too early.
+    for (days, subject) in [
+        (300, "Too old"),
+        (12, "Behind"),
+        (900, "Wrong clock"),
+        (5, "Tip"),
+    ] {
+        git(days, &["commit", "--allow-empty", "--quiet", "-m", subject]);
+    }
+
+    let old = git_without_since_as_filter(dir.path());
+    assert!(
+        old.read(&root, &["log", "--since-as-filter=2020-01-01"], None, false)
+            .await
+            .is_err()
+    );
+    let activity = old.commit_activity(&root).await.unwrap();
+    assert_eq!(activity.days.iter().map(|day| day.commits).sum::<u32>(), 2);
+    assert_eq!(
+        activity,
+        super::GitInspector::discover()
+            .commit_activity(&root)
+            .await
+            .unwrap()
+    );
+}

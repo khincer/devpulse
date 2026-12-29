@@ -1,4 +1,5 @@
 mod activity;
+mod activity_gate;
 #[cfg(windows)]
 pub mod agent_ipc;
 #[cfg(windows)]

@@ -76,36 +76,43 @@ impl GitInspector {
             return Ok((tips, Vec::new()));
         }
         // Plain `--since` stops at the first older commit and drops everything behind it, so one
-        // wrong clock would show real work as zero. `--since-as-filter` (Git 2.37) checks each
-        // commit. It compares commit dates, which are normally the author date or later. The
-        // extra day covers the offset between local time and UTC.
+        // wrong clock would show real work as zero. `--since-as-filter` checks each commit. It
+        // compares commit dates, which are normally the author date or later. The extra day
+        // covers the offset between local time and UTC.
         let since = GitCommitActivity::first_day(today)
             .pred_opt()
             .ok_or(FAILED)?;
-        let output = self
-            .read(
-                root,
-                &[
-                    "log",
-                    "--no-decorate",
-                    "--no-notes",
-                    "--no-show-signature",
-                    "--no-color",
-                    "--no-patch",
-                    "--format=%at",
-                    &format!("--since-as-filter={since}T00:00:00Z"),
-                    "--stdin",
-                    "--",
-                ],
-                Some(input.as_bytes()),
-                false,
-            )
-            .await?;
+        let filter = format!("--since-as-filter={since}T00:00:00Z");
+        let output = match self.author_times(root, &input, Some(&filter)).await {
+            // Git before 2.37 does not know the filter. Older days are then dropped when counting.
+            Err(CoreError::CliExecutionFailed) => self.author_times(root, &input, None).await?,
+            output => output?,
+        };
         let days = ascii(&output)?
             .lines()
             .map(|line| local_day(line.parse().map_err(|_| FAILED)?))
             .collect::<Result<Vec<_>, _>>()?;
         Ok((tips, days))
+    }
+
+    async fn author_times(
+        &self,
+        root: &Path,
+        input: &str,
+        filter: Option<&str>,
+    ) -> Result<Vec<u8>, CoreError> {
+        let mut args = vec![
+            "log",
+            "--no-decorate",
+            "--no-notes",
+            "--no-show-signature",
+            "--no-color",
+            "--no-patch",
+            "--format=%at",
+        ];
+        args.extend(filter);
+        args.extend(["--stdin", "--"]);
+        self.read(root, &args, Some(input.as_bytes()), false).await
     }
 
     /// The counts are already known here, so a failed check makes every day uncertain instead of
@@ -144,7 +151,7 @@ impl GitInspector {
                     "--no-color",
                     "--no-patch",
                     "--encoding=UTF-8",
-                    "--format=%H%x00%P%x00%an%x00%cI%x00%s",
+                    &commit_format("%cI"),
                     "-z",
                     "--stdin",
                     "--",
@@ -257,7 +264,7 @@ impl GitInspector {
                     "--no-color",
                     "--no-patch",
                     "--encoding=UTF-8",
-                    "--format=%H%x00%P%x00%an%x00%aI%x00%s",
+                    &commit_format("%aI"),
                     "-z",
                     &format!("--skip={offset}"),
                     &format!("--max-count={}", PAGE + 1),
@@ -421,6 +428,12 @@ fn parse_refs(output: &[u8]) -> Result<Vec<GitBranch>, CoreError> {
             }))
         })
         .collect()
+}
+
+/// The fields that `parse_commits` reads, in order. `date` becomes `GitCommit::date`: the author
+/// date for history, and the commit date where a shallow clone's cutoff is needed.
+fn commit_format(date: &str) -> String {
+    format!("--format=%H%x00%P%x00%an%x00{date}%x00%s")
 }
 
 fn parse_commits(output: &[u8]) -> Result<Vec<GitCommit>, CoreError> {
