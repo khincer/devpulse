@@ -38,10 +38,12 @@
   --accent-tint: #17222e;
   --panel-radius: 14px;
   --layout-gap: 1rem;
+  scrollbar-color: var(--control-line) transparent;
   --mono: "Cascadia Mono", "Consolas", monospace;
 }
 
-* { box-sizing: border-box; }
+/* Thin bars in the control outline color, which is at least 3:1 on every surface. */
+* { box-sizing: border-box; scrollbar-width: thin; }
 
 body { margin: 0; min-inline-size: 18rem; font-size: 14px; }
 
@@ -91,8 +93,6 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .settings-tabs button { position: relative; flex: none; min-block-size: 42px; padding: 0 13px; border: 0; background: none; color: var(--muted); white-space: nowrap; }
 .settings-tabs button:is(:hover, :focus-visible, [aria-selected="true"]) { color: var(--text); }
 .settings-tabs button:focus-visible { outline-offset: -3px; }
-/* A border survives forced colors, and drawing it apart keeps the tab the same size. */
-.settings-tabs [aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 2px solid var(--accent); }
 .settings-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--layout-gap); align-content: start; }
 
 /* One setting per row: its name on the left, then its state, explanation, and control. */
@@ -117,11 +117,18 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
   .tool-row > :is(code, .tool-help) { grid-area: 2 / 2 / auto / -1; }
 }
 
-.view-tabs { position: sticky; inset-block-start: 0; z-index: 2; display: flex; overflow: auto hidden; padding-inline: 12px; border-block-end: 1px solid var(--line); background: var(--workspace); }
-.view-tab { flex: none; min-block-size: 46px; padding: 0 13px; border: 0; border-block-end: 2px solid transparent; background: none; color: var(--muted); white-space: nowrap; }
+.view-tabs { container: tabs / inline-size; position: sticky; inset-block-start: 0; z-index: 2; display: flex; overflow: auto hidden; padding-inline: 12px; border-block-end: 1px solid var(--line); background: var(--workspace); }
+.view-tab { position: relative; flex: none; min-block-size: 46px; padding: 0 13px; border: 0; background: none; color: var(--muted); white-space: nowrap; }
 .view-tab:is(:hover, :focus-visible) { color: var(--text); }
-.view-tab[aria-current] { border-block-end-color: var(--text); color: var(--text); font-weight: 600; }
+.view-tab[aria-current] { color: var(--text); font-weight: 600; }
+/* A border survives forced colors, and drawing it apart keeps the tab the same size. */
+.view-tab[aria-current]::after, .settings-tabs [aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 2px solid var(--text); }
+.settings-tabs [aria-selected="true"]::after { border-color: var(--accent); }
 .view-tab:focus-visible { outline-offset: -2px; }
+/* The tabs are already in view, so focusing one must not move the content under them. */
+.view-tab { scroll-margin-block-start: -56px; }
+/* All eight tabs fit at the smallest window size. */
+@container tabs (max-width: 680px) { .view-tab { padding-inline: 6px; font-size: 13px; } }
 
 /* Main column plus a side rail; stacks when the canvas, not the window, is narrow. */
 .split-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 28cqi, 380px); gap: var(--layout-gap); align-items: start; }
@@ -130,6 +137,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 
 /* Overview reacts to its own width, because the sidebar takes part of a wide window. */
 .overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; container: overview / inline-size; }
+.overview .page-heading { flex-wrap: nowrap; align-items: start; }
 .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 28cqi, 380px); grid-template-rows: auto auto 1fr; gap: 16px; align-items: start; }
 .overview-layout > * { grid-column: 1; }
 .overview-layout > .overview-rail { grid-area: 1 / 2 / span 3; }
@@ -157,7 +165,6 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
   .overview-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
 @container overview (max-width: 600px) {
-  .overview .page-heading { flex-wrap: nowrap; align-items: start; }
   .overview .copy-path { flex-wrap: nowrap; }
   .copy-path .path { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .copy-path .text-button { flex: none; }
@@ -202,7 +209,8 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .add-icon:is(:hover, :focus-visible) { border-color: var(--control-line); background: var(--surface-high); color: var(--text); }
 .add-icon:disabled { opacity: .55; }
 
-.workspace { min-inline-size: 0; overflow-y: auto; }
+/* Keeps a focused control, with its outline, clear of the fixed tabs and the bottom edge. */
+.workspace { min-inline-size: 0; overflow-y: auto; scroll-padding-block: 56px 12px; }
 .workspace-content { container: view / inline-size; display: grid; gap: var(--layout-gap); align-content: start; padding: clamp(1rem, 2.35vw, 2rem); }
 .page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; }
 .heading-text { min-inline-size: 0; }
@@ -420,7 +428,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
   border: 2px solid var(--workspace);
   background: var(--ok);
 }
-.provider-icon[data-tone="off"] { border: 1px dashed var(--line); color: #7a7a7a; }
+.provider-icon[data-tone="off"] { border: 1px dashed var(--line); color: var(--muted); }
 .provider-icon[data-tone="off"]::after { background: #4a4a4a; }
 .provider-icon[data-tone="warn"] { border-color: var(--warning-line); color: var(--warning); }
 .provider-icon[data-tone="warn"]::after { background: var(--warning); }
@@ -512,7 +520,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .monitor-health-form input {
   width: 100%;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: .5rem;
   padding: .55rem .65rem;
   color: inherit;
@@ -588,7 +596,11 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 }
 
 @media (forced-colors: active) {
-  .rail-action[aria-current] { outline: 1px solid Highlight; }
+  /* Selected items are outlined in Highlight, so focus needs its own color and weight. */
+  :focus-visible { outline: 3px solid CanvasText; }
+  .rail-action[aria-current]:not(:focus-visible) { outline: 1px solid Highlight; }
+  /* Fills and shadows are removed here, and every transparent border shows. */
+  :is(.choice-group > *, .session-choice, .env-segment *, .env-files *, .git-commit)[aria-pressed="true"]:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -3px; }
   .snapshot-bar, .snapshot-track-empty, .snapshot-bar::before, .snapshot-bar::after, .snapshot-track-legend i { forced-color-adjust: none; }
   .snapshot-track-empty { background: GrayText; }
   .snapshot-bar, .snapshot-bar:hover, .snapshot-bar[data-latest]::before, .snapshot-track-legend i[data-key="latest"] { background: CanvasText; }

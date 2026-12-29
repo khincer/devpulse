@@ -98,7 +98,7 @@
 }
 .task-panel > :is(header, section, .form-fields) { padding: 14px 1.1rem; }
 .task-panel > :is(section, .form-fields, .request-error) { border-block-start: 1px solid var(--line); }
-.task-panel:modal { overscroll-behavior: contain; }
+.task-panel:modal { overscroll-behavior: contain; scroll-padding-block: 12px; }
 .task-panel::backdrop { background: rgb(0 0 0 / .6); overflow: hidden; overscroll-behavior: contain; }
 .task-panel > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .task-panel h2 { padding-block: .4rem; }

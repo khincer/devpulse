@@ -235,6 +235,7 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
 
   const environments = latestByEnvironment(records);
   const outcomes = refresh.data ?? [];
+  const noneLinked = outcomes.length === providerChoices.length && outcomes.every(({ error }) => error === "not_configured");
 
   return (
     <>
@@ -265,7 +266,7 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
         }} />
       )}
 
-      <div className="split-layout">
+      <div className={records.length ? "split-layout" : undefined}>
         <div className="split-main">
           <section className="panel deployment-panel" aria-labelledby="deployment-history">
             <h2 id="deployment-history" className="visually-hidden">Deployment history</h2>
@@ -345,13 +346,14 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
             {history.isSuccess && rows.length === 0 && (
               <p className="section-note">
                 {provider || state ? "No deployments match these filters."
-                  : project.trusted ? "No saved deployments for this day. Refresh history to check providers."
-                    : "No saved deployments for this day."}
+                  : noneLinked && !records.length ? "No deployment provider is linked to this project."
+                    : project.trusted && !outcomes.length ? "No saved deployments for this day. Refresh history to check providers."
+                      : "No saved deployments for this day."}
               </p>
             )}
           </section>
         </div>
-        <div className="split-rail">
+        {records.length > 0 && <div className="split-rail">
           {environments.length > 0 && (
             <section className="panel" aria-labelledby="deployment-environments">
               <div className="panel-heading"><h2 id="deployment-environments">Latest by environment</h2></div>
@@ -369,8 +371,8 @@ export function DeploymentTimeline({ project, runSelection, onDismissRun }: {
               </ul>
             </section>
           )}
-          {history.isSuccess ? <SummaryTiles label="Deployments, last 7 days" tiles={weekTiles(records)} /> : null}
-        </div>
+          <SummaryTiles label="Deployments, last 7 days" tiles={weekTiles(records)} />
+        </div>}
       </div>
       {details && <DeploymentDrawer record={details} onDismiss={dismiss} />}
     </>

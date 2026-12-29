@@ -235,6 +235,7 @@ export function App() {
             <nav className="view-tabs" aria-label="Workspace sections" ref={tabs}>
               {views.map((item) => (
                 <button type="button" className="view-tab"
+                  onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
                   aria-current={view === item.id ? "page"
                     : view === "project-settings" && item.id === "overview" ? "true" : undefined}
                   key={item.id} onClick={() => {

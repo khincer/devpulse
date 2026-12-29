@@ -74,7 +74,7 @@ pub(crate) async fn remove_project(
             .message(format!(
                 "Remove {} from Devpulse? This permanently deletes its saved history, notes, tasks, reminders and sessions from Devpulse. The folder and its files are not changed.\n\n{}",
                 project.name,
-                project.root_path.display()
+                readable_path(&project.root_path)
             ))
             .title("Remove project")
             .kind(MessageDialogKind::Warning)
@@ -141,7 +141,7 @@ pub(crate) async fn set_project_trust(
     app.dialog()
         .message(format!(
             "Allow Devpulse to run project tools and configured local health checks for this folder? Review its contents first.\n\n{}",
-            project.root_path.display()
+            readable_path(&project.root_path)
         ))
         .title("Trust this project folder")
         .kind(MessageDialogKind::Warning)
@@ -331,7 +331,7 @@ pub(crate) async fn preview_terraform(
         app.dialog()
             .message(format!(
                 "Run Terraform plan in this folder and its selected workspace? Planning can run provider and data source code, contact configured services, and acquire a state lock. Devpulse will not apply the plan.\n\n{}",
-                project.root_path.display()
+                readable_path(&project.root_path)
             ))
             .title("Preview Terraform changes")
             .kind(MessageDialogKind::Warning)
@@ -353,4 +353,41 @@ pub(crate) async fn preview_terraform(
         .preview_terraform(project_id, &project.root_path, &LocalTerraformPlanner)
         .await
         .map(Some)
+}
+
+/// Windows canonical paths start with `\\?\`, which people do not recognize as their folder.
+fn readable_path(path: &std::path::Path) -> String {
+    let path = path.display().to_string();
+    let Some(rest) = path.strip_prefix(r"\\?\") else {
+        return path;
+    };
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return format!(r"\\{share}");
+    }
+    if rest.as_bytes().get(1) == Some(&b':') {
+        return rest.to_owned();
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::readable_path;
+
+    #[test]
+    fn confirmations_name_the_folder_without_the_windows_prefix() {
+        for (path, shown) in [
+            (r"\\?\C:\work\atlas-api", r"C:\work\atlas-api"),
+            (
+                r"\\?\UNC\server\share\atlas-api",
+                r"\\server\share\atlas-api",
+            ),
+            (r"C:\work\atlas-api", r"C:\work\atlas-api"),
+            (r"\\?\Volume{0}\atlas-api", r"\\?\Volume{0}\atlas-api"),
+        ] {
+            assert_eq!(readable_path(Path::new(path)), shown);
+        }
+    }
 }

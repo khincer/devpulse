@@ -30,7 +30,7 @@
 .conversation-title > p { color: var(--muted); font-size: 13px; }
 .session-picker, .conversation-heading > .conversation-kind { display: none; }
 
-.transcript { position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; border-block: 1px solid var(--line); }
+.transcript { position: relative; overflow-y: auto; scroll-padding-block: 12px; overscroll-behavior: contain; padding: 20px 24px; border-block: 1px solid var(--line); }
 .transcript:focus-visible { outline-offset: -3px; }
 .transcript > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 0; list-style: none; }
 .transcript > .text-button { margin-block-end: 14px; }

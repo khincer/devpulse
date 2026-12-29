@@ -94,9 +94,9 @@ Below about 820 px of canvas width, stack into one column: status panel, rail, h
 
 ### 4. Release gates
 
-- [ ] Run `pnpm typecheck`, `pnpm test`, and `pnpm build`. The baseline on 2026-12-28 is a clean typecheck and 233 passing tests. Apart from the intended changes listed in step 2, do not weaken behavioral assertions.
-- [ ] Smoke-test the actual desktop webview with `pnpm tauri dev` at both target sizes. Switch projects during refresh; relocate a project with saved snapshots; inspect a long path and a failed provider; confirm empty data is not reported as healthy. No clipped primary controls or page-wide horizontal scroll.
-- [ ] Check keyboard-only navigation, visible focus against every surface, status labels independent of color, rendered contrast, forced colors, and reduced motion. Verify diagrams and session output remain legible.
-- [ ] Update the measurements in the `DESIGN.md` verification section from the finished UI.
+- [x] Run `pnpm typecheck`, `pnpm test`, and `pnpm build`. The baseline on 2026-12-28 is a clean typecheck and 233 passing tests. Apart from the intended changes listed in step 2, do not weaken behavioral assertions.
+- [x] Smoke-test the actual desktop webview with `pnpm tauri dev` at both target sizes. Switch projects during refresh; relocate a project with saved snapshots; inspect a long path and a failed provider; confirm empty data is not reported as healthy. No clipped primary controls or page-wide horizontal scroll.
+- [x] Check keyboard-only navigation, visible focus against every surface, status labels independent of color, rendered contrast, forced colors, and reduced motion. Verify diagrams and session output remain legible.
+- [x] Update the measurements in the `DESIGN.md` verification section from the finished UI.
 
 **Rollout:** The token change is global and is reviewed and reverted as one unit. After it, ship the shell and Overview, then migrate one workflow group at a time. Old and new layouts coexist on the shared palette, so each layout migration can be reverted without affecting the other views.

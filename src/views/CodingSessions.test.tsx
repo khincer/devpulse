@@ -16,6 +16,7 @@ const backend = vi.hoisted(() => ({
   logId: "l",
   pageFailures: [] as Error[],
   stuck: false,
+  trailingPage: false,
   pageCalls: 0,
   promptCalls: [] as (string | null)[],
   actionFailure: null as Error | null,
@@ -53,7 +54,8 @@ vi.mock("../desktop", () => ({ desktop: {
     const high = String(backend.events.length);
     const rest = backend.events.filter((item) => item.session_id === cursor.session_id && Number(item.seq) > Number(cursor.after_seq));
     const events = rest.slice(0, limit);
-    const has_more = rest.length > limit;
+    // Some pages end exactly at the last event and still announce another, empty one.
+    const has_more = rest.length > limit || (backend.trailingPage && events.length > 0);
     return { events, has_more, cursor: { ...cursor, after_seq: has_more ? events[events.length - 1].seq : high, as_of_seq: high } };
   },
   getSessionPrompts: async (_p: string, _s: string, after: string | null) => {
@@ -104,7 +106,7 @@ beforeEach(() => {
   Object.assign(backend, {
     sessions: [session("s")], titles: [{ session_id: "s", title: "First\nprompt" }],
     prompts: [{ operation_id: "o1", run_id: "r", text: "First\nprompt" }], approvals: [], events: [], grant: true,
-    snapshotSeq: null, logId: "l", pageFailures: [], stuck: false, pageCalls: 0, promptCalls: [], actionFailure: null, stops: [],
+    snapshotSeq: null, logId: "l", pageFailures: [], stuck: false, trailingPage: false, pageCalls: 0, promptCalls: [], actionFailure: null, stops: [],
     resumes: [], replies: [], resuming: null, holdResume: false,
   });
   record({ type: "session_created" }, "o1");
@@ -245,6 +247,17 @@ it("stops and offers a retry when a page does not move forward", async () => {
   backend.stuck = false;
   await userEvent.click(button("Retry"));
   expect(await screen.findByText("Reply one")).toBeTruthy();
+});
+
+it("finishes without a retry when the last page is empty and the session is caught up", async () => {
+  for (let index = 0; index < 99; index += 1) say(`Reply ${index}`);
+  backend.trailingPage = true;
+  mount();
+  await screen.findByText("Reply 98");
+  await loaded();
+  expect(backend.pageCalls).toBe(2);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("follows new messages only while the reader is at the bottom", async () => {

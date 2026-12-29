@@ -147,6 +147,7 @@ it("says when no tools were reported", async () => {
   const user = show();
   await user.click(tabs().getByRole("tab", { name: "Toolchain" }));
   expect(await screen.findByText("No tools were reported.")).toBeTruthy();
+  expect(screen.queryByLabelText("Toolchain summary")).toBeNull();
 });
 
 it("lists environment names with a count and filters them as the user types", async () => {

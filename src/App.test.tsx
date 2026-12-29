@@ -246,6 +246,20 @@ describe("Workspace navigation", () => {
     expect(within(bar).getByText("Settings")).toBeTruthy();
   });
 
+  it("brings a tab that receives focus fully into view", async () => {
+    const reveal = vi.fn();
+    Element.prototype.scrollIntoView = reveal;
+    try {
+      launch();
+      const tab = await screen.findByRole("button", { name: "Environment" });
+      reveal.mockClear();
+      act(() => tab.focus());
+      expect(reveal.mock.contexts).toEqual([tab]);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   it("brings the current tab into view when it changes", async () => {
     const reveal = vi.fn();
     Element.prototype.scrollIntoView = reveal;

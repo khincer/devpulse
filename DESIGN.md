@@ -85,4 +85,25 @@ Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is 
 
 ## Verification
 
-Contrast calculated from the tokens, lowest value across all five surfaces: primary text 10.93:1, supporting text 5.58:1, accent 6.58:1, healthy 7.14:1, warning 7.22:1, error 5.96:1, and control border 3.29:1. Ink on accent is 10.23:1. The release step replaces these with measurements from the finished UI.
+Measured on 2026-12-29 in the finished UI, in 30 view states at 1200 × 800 and 600 × 500.
+
+| What | Lowest contrast |
+| --- | --- |
+| Primary text | 12.7:1 |
+| Supporting text | 6.48:1 |
+| Accent text | 9.21:1 |
+| Ink on accent | 10.23:1 |
+| Healthy | 8.0:1 |
+| Warning | 8.4:1 |
+| Error | 7.21:1 |
+| Modified files | 7.26:1 |
+| Control border | 3.82:1 |
+| Destructive button border | 3.5:1 |
+
+The outline of a selected sidebar row is 2.49:1, so selection also uses a fill and heavier text.
+
+- Every control can be reached with the keyboard, and its focus ring is fully visible.
+- Every status has a word. No status, selection, or change depends on color alone.
+- With forced colors, a selected item has a system highlight outline, the current tab an underline, and keyboard focus a thicker ring in the text color.
+- With reduced motion, nothing animates.
+- In the desktop window at both sizes, no view scrolls sideways and no button is cut off. All eight tabs fit at 600 px.

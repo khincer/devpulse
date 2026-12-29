@@ -232,6 +232,29 @@ describe("deployment timeline", () => {
     expect(screen.getByText("Sign in to the provider CLI and try again.")).toBeTruthy();
   });
 
+  it("says no provider is linked instead of showing zero deployments", async () => {
+    vi.mocked(desktop.listDeployments).mockResolvedValue([]);
+    vi.mocked(desktop.refreshDeployments).mockResolvedValue(
+      (["gh", "vercel", "railway", "aws"] as const).map((provider) => ({ provider, imported: 0, error: "not_configured" })),
+    );
+    const user = await openTimeline();
+    await screen.findByText("No saved deployments for this day. Refresh history to check providers.");
+    expect(screen.queryByText("Successful")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Refresh history" }));
+    expect(await screen.findByText("No deployment provider is linked to this project.")).toBeTruthy();
+  });
+
+  it("does not ask for another refresh after the providers answered", async () => {
+    vi.mocked(desktop.listDeployments).mockResolvedValue([]);
+    vi.mocked(desktop.refreshDeployments).mockResolvedValue([
+      { provider: "gh", imported: 0, error: null },
+      { provider: "aws", imported: 0, error: "not_configured" },
+    ]);
+    const user = await openTimeline();
+    await user.click(await screen.findByRole("button", { name: "Refresh history" }));
+    expect(await screen.findByText("No saved deployments for this day.")).toBeTruthy();
+  });
+
   it("summarises the latest deployment of each environment beside the history", async () => {
     const production = { ...deployment, environment: "production" };
     const olderProduction = {

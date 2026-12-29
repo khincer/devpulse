@@ -13,7 +13,7 @@ const simulation = vi.hoisted(() => ({
   usedStops: new Set<string>(), startError: null as Error | null,
 }));
 vi.mock("../desktop", () => ({desktop: {
-  listProjects: async () => [{id: "p", name: "Fixture", root_path: "D:/fixture", trusted: simulation.trusted}],
+  listProjects: async () => [{id: "p", name: "Fixture", root_path: "\\\\?\\D:\\fixture", trusted: simulation.trusted}],
   getSessionGrant: async () => simulation.enabled ? {project_id: "p", generation: "g", root: "D:/fixture"} : null,
   setSessionEnabled: async (_p: string, enabled: boolean) => {simulation.enabled = enabled;},
   listCodingSessions: async (_p: string, task: string | null) => simulation.sessions.filter(s => !task || s.task === task),
@@ -82,7 +82,7 @@ it("requires separate project opt-in and a reviewed prompt before starting", asy
   await user.click(screen.getByRole("button", {name: "Enable simulated sessions"}));
   await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
   await user.click(start);
-  expect(screen.getByText("Folder: D:/fixture")).toBeTruthy();
+  expect(screen.getByText("Folder: D:\\fixture")).toBeTruthy();
   expect(simulation.sessions).toHaveLength(0);
   await user.type(screen.getByLabelText("Initial prompt"), "Review the staging blocker");
   await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));

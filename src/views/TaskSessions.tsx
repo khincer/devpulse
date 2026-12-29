@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CodingSession } from "../desktop";
 import { asError } from "../desktopError";
-import { ErrorNotice } from "../ui";
+import { ErrorNotice, displayPath } from "../ui";
 import { useFocusReturn } from "./focusReturn";
 import { useRetainedKeys } from "./retainedKeys";
 import { isSettled } from "./sessionReplay";
@@ -154,7 +154,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
         }}>
           <fieldset disabled={busy}>
             <legend>Review simulated session</legend>
-            <p>Folder: {project?.root_path}</p>
+            <p>Folder: {project && displayPath(project.root_path)}</p>
             <label>Initial prompt
               <textarea rows={4} autoFocus required value={prompt} onChange={(event) => setPrompt(event.target.value)} />
             </label>
