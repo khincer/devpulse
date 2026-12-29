@@ -18,7 +18,7 @@ mod commands;
 mod git_history;
 mod local_health;
 #[cfg(windows)]
-mod process_job;
+pub mod process_job;
 mod project_notes;
 mod project_planning;
 mod pull_requests;
