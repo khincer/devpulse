@@ -111,7 +111,8 @@
 
 .task-sessions { display: grid; gap: 12px; }
 .task-sessions h3, .task-sessions > .plan-muted { margin: 0; }
-.task-sessions > div:empty { display: none; }
+/* Takes focus after the last running session stops, so the next item closes the extra gap instead of this being hidden. */
+.task-sessions > div:empty + * { margin-block-start: -12px; }
 .task-sessions h4 { font-size: 13px; }
 .linked-sessions { margin: 0; padding: 0; list-style: none; }
 .linked-sessions > li { padding-block: 10px; font-size: 13px; }

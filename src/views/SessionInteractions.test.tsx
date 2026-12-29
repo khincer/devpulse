@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -224,6 +225,27 @@ it("does not let an earlier stop hide why a later start failed", async () => {
   await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
   await screen.findByText("The folder is not available.");
   expect(screen.queryByText("You stopped this start before it finished.")).toBeNull();
+});
+
+it("keeps focus in the panel after the last running session is stopped", async () => {
+  // jsdom focuses hidden elements, so the real styles decide whether a browser could.
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/views/ProjectPlan.css", "utf8");
+  document.head.append(style);
+  try {
+    simulation.enabled = true;
+    simulation.sessions = [{id: "only", run_id: "r", task: "t", state: "running", outcome: "none"}];
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(<QueryClientProvider client={client}><TaskSessions projectId="p" taskId="t" /></QueryClientProvider>);
+    await userEvent.click(await screen.findByRole("button", {name: "Stop session only"}));
+    await screen.findByText(/interrupted.*cancelled.*only/);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    const focused = document.activeElement!;
+    expect(focused.childElementCount).toBe(0);
+    expect(getComputedStyle(focused).display).not.toBe("none");
+  } finally {
+    style.remove();
+  }
 });
 
 it("does not move focus away from where the user went during a start", async () => {

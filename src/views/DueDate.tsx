@@ -7,9 +7,10 @@ export function localDate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-/** A saved calendar date. The year appears on request, or once the day alone could be read as another year's. */
+/** A saved calendar date. The year appears on request, or once the day alone could be read as another year's. An unreadable value is shown as saved. */
 export function CalendarDate({ value, withYear }: { value: string; withYear?: boolean }) {
   const date = new Date(`${value}T00:00`);
+  if (Number.isNaN(date.getTime())) return <>{value}</>;
   const format = withYear || Math.abs(date.getTime() - Date.now()) > halfYear ? dayWithYear : day;
   return <time dateTime={value}>{format.format(date)}</time>;
 }

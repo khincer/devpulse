@@ -36,6 +36,10 @@ it("never calls a finished task overdue", () => {
   expect(show("2026-12-20", true).textContent).toMatch(/^Due /);
 });
 
+it("shows a date it cannot read as saved instead of failing", () => {
+  expect(show("2026-13-45").textContent).toContain("2026-13-45");
+});
+
 it("adds the year when the day alone could be read as the wrong one", () => {
   for (const value of ["2027-12-30", "2025-12-30"]) expect(show(value).textContent).toContain(value.slice(0, 4));
 });
