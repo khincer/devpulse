@@ -292,7 +292,7 @@ describe("Preview working directory", () => {
 
     const select = await picker();
     expect(select.selectedOptions[0].textContent).toBe("live/gone (unavailable)");
-    expect(screen.getByText(/live\/gone is missing or no longer holds Terraform configuration/)).toBeTruthy();
+    expect(screen.getByText(/live\/gone is missing, no longer holds Terraform configuration, or has a path too long/)).toBeTruthy();
     expect(button().disabled).toBe(true);
   });
 

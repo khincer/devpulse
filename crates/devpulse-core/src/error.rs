@@ -41,6 +41,10 @@ pub enum CoreError {
     TerraformDirectoryRequired,
     #[error("The Terraform working directory is unavailable. Choose another directory.")]
     TerraformDirectoryUnavailable,
+    #[error(
+        "The Terraform working directory path is too long for Windows. Choose another directory."
+    )]
+    TerraformDirectoryTooLong,
     #[error("The Terraform working directory changed. Review it and preview again.")]
     TerraformDirectoryChanged,
     #[error("The local project database operation failed.")]

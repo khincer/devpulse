@@ -28,7 +28,8 @@ pub trait ProjectRootResolver: Send + Sync {
 pub trait TerraformDirectoryResolver: Send + Sync {
     /// Returns the folder for a project-relative directory after checking that it is inside
     /// the project, is not reached through a link, and holds Terraform configuration now.
-    /// Fails with `TerraformDirectoryUnavailable` otherwise.
+    /// Fails with `TerraformDirectoryUnavailable` otherwise, or with
+    /// `TerraformDirectoryTooLong` if Windows could not run a process there.
     async fn resolve_directory(&self, root: &Path, directory: &str) -> Result<PathBuf, CoreError>;
 }
 

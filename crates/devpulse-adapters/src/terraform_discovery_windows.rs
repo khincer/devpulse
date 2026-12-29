@@ -80,14 +80,7 @@ pub(super) fn visit_entries(
                 .collect();
             if units != [b'.' as u16] && units != [b'.' as u16, b'.' as u16] {
                 let name = OsString::from_wide(&units);
-                let kind =
-                    if attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE) != 0 {
-                        EntryKind::Skip
-                    } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-                        EntryKind::Directory
-                    } else {
-                        EntryKind::File
-                    };
+                let kind = entry_kind(attributes);
                 if !visit(Ok((name, kind))) {
                     return Ok(());
                 }
@@ -97,5 +90,35 @@ pub(super) fn visit_entries(
             }
             bytes = bytes.get(next..).ok_or_else(invalid_data)?;
         }
+    }
+}
+
+fn entry_kind(attributes: u32) -> EntryKind {
+    let link = attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    if attributes & FILE_ATTRIBUTE_DEVICE != 0
+        || (link && attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
+    {
+        EntryKind::Skip
+    } else if link {
+        EntryKind::Link
+    } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        EntryKind::Directory
+    } else {
+        EntryKind::File
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_file_links_are_reported_as_links() {
+        let link = FILE_ATTRIBUTE_REPARSE_POINT;
+        assert!(entry_kind(link) == EntryKind::Link);
+        assert!(entry_kind(link | FILE_ATTRIBUTE_DIRECTORY) == EntryKind::Skip);
+        assert!(entry_kind(link | FILE_ATTRIBUTE_DEVICE) == EntryKind::Skip);
+        assert!(entry_kind(FILE_ATTRIBUTE_DIRECTORY) == EntryKind::Directory);
+        assert!(entry_kind(0) == EntryKind::File);
     }
 }

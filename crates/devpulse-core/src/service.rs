@@ -47,7 +47,9 @@ where
             .await
         {
             Ok(_) => true,
-            Err(CoreError::TerraformDirectoryUnavailable) => false,
+            Err(
+                CoreError::TerraformDirectoryUnavailable | CoreError::TerraformDirectoryTooLong,
+            ) => false,
             Err(error) => return Err(error),
         };
         Ok(TerraformPreviewTarget {

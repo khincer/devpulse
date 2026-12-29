@@ -115,7 +115,8 @@ pub struct TerraformPreviewTarget {
     pub directory: Option<String>,
     /// The user chose this directory, rather than it being the project root by default.
     pub selected: bool,
-    /// The directory exists inside the project and holds Terraform configuration now.
+    /// The directory exists inside the project, holds Terraform configuration now, and has a
+    /// path short enough to run Terraform in.
     pub available: bool,
 }
 

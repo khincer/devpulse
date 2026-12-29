@@ -328,6 +328,22 @@ it("leaves the card in its lane and shows the error when a move fails", async ()
   expect(laneTitles("To do 2")).toEqual(["Write docs", "Ship build"]);
 });
 
+it("has already returned focus when a failed move shows its error", async () => {
+  smallPlan();
+  store.failure = "The database is busy.";
+  await mount();
+  // Focus that moves any later could take a key press meant for another control.
+  let focused: Element | null | undefined;
+  const observer = new MutationObserver(() => {
+    if (focused === undefined && screen.queryByRole("alert")) focused = document.activeElement;
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  drag("Write docs", "Done 0");
+  await screen.findByRole("alert");
+  observer.disconnect();
+  expect(focused).toBe(button("Write docs"));
+});
+
 it("moves focus within the lane after a task is deleted from its drawer", async () => {
   smallPlan();
   const { user } = await mount();
