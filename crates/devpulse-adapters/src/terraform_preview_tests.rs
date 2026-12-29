@@ -154,7 +154,8 @@ fn native_capture_preserves_exit_status_discards_stderr_and_caps_stdout() {
     let root = root.path().canonicalize().unwrap();
     let app = native_fixture();
     let cancelled = AtomicBool::new(false);
-    let deadline = || Instant::now() + Duration::from_secs(10);
+    // Only bounds a broken fixture: PowerShell can start slowly on a cold CI runner.
+    let deadline = || Instant::now() + Duration::from_secs(60);
     let args = [
         "-NoProfile",
         "-NonInteractive",
