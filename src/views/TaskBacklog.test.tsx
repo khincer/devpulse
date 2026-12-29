@@ -54,7 +54,8 @@ async function mount() {
 it("keeps rows compact and moves descriptions, reminders and sessions into the panel", async () => {
   const user = await mount();
   const row = rows()[0];
-  for (const text of ["Write docs", "To do", "Due 2026-12-30", "Beta"]) expect(within(row).getByText(text)).toBeTruthy();
+  for (const text of ["Write docs", "To do", "Beta"]) expect(within(row).getByText(text)).toBeTruthy();
+  expect(row.querySelector("time")!.dateTime).toBe("2026-12-30");
   expect(screen.queryByText("Cover the installer.")).toBeNull();
   expect(screen.queryByRole("region", { name: "Task coding sessions" })).toBeNull();
   expect(screen.queryByText("Delete task")).toBeNull();
@@ -62,8 +63,21 @@ it("keeps rows compact and moves descriptions, reminders and sessions into the p
   await user.click(button("Write docs"));
   const panel = screen.getByRole("dialog", { name: "Write docs" });
   expect(within(panel).getByText("Cover the installer.")).toBeTruthy();
+  expect(panel.querySelector("time")!.textContent).toContain("2026");
   expect(within(panel).getByText(/America\/Managua/)).toBeTruthy();
   expect(within(panel).getByRole("region", { name: "Task coding sessions" })).toBeTruthy();
+});
+
+it("offers one primary action per section, in the page heading", async () => {
+  const user = await mount();
+  const primary = () => [...document.querySelectorAll(".button.primary")].map((item) => item.textContent);
+  const heading = screen.getByRole("heading", { name: "Plan" }).closest("header")!;
+  expect(within(heading).getByRole("button", { name: "Add task" })).toBeTruthy();
+  expect(primary()).toEqual(["Add task"]);
+  await user.click(button("Roadmap"));
+  expect(within(heading).getByRole("button", { name: "Add milestone" })).toBeTruthy();
+  expect(primary()).toEqual(["Add milestone"]);
+  expect(screen.getByRole("heading", { level: 2, name: "Beta" })).toBeTruthy();
 });
 
 it("changes only the status from the row, keeping order, and returns focus", async () => {

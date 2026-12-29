@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { TaskInput, TaskStatus, ProjectPlan as Plan, ProjectTask, MilestoneInput, ProjectMilestone } from "../desktop";
-import { ErrorNotice } from "../ui";
+import { ErrorNotice, Icon } from "../ui";
 import { ActionMenu, MoreIcon } from "./ActionMenu";
+import { CalendarDate, DueDate } from "./DueDate";
 import { StatusMenu } from "./StatusMenu";
 import { TaskPanel } from "./TaskPanel";
 import { milestoneLabel, milestoneStates, statusLabel, taskStatuses } from "./taskStatus";
@@ -155,64 +156,66 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
     else closePanel();
   }
 
-  const feedback = <>
+  const problem = query.error || error ? <div className="request-error">
     <ErrorNotice error={query.error ?? error} />
-    {query.isError || error ? <button type="button" className="button secondary" disabled={busy} onClick={() => void reload()}>
-      {panel || milestone ? "Reload plan and discard draft" : "Reload plan"}</button> : null}
-    <p role="status" className="plan-message">{message}</p>
-  </>;
+    <button type="button" className="button secondary" disabled={busy} onClick={() => void reload()}>
+      {panel || milestone ? "Reload plan and discard draft" : "Reload plan"}</button>
+  </div> : null;
+  const status = <p role="status" className="plan-message">{message}</p>;
   const panelTask = panel?.task ? tasks.find(t => t.id === panel.task?.id) ?? panel.task : null;
 
-  return <section className="panel project-plan">
-    <header className="panel-heading">
-      <div>
+  return <>
+    <header className="page-heading">
+      <div className="heading-text">
         <h1>Plan</h1>
         <p>Tasks and milestones saved on this device.</p>
       </div>
-      <nav aria-label="Plan sections" ref={sections}>
-        <button type="button" className="button secondary" aria-pressed={tab === "tasks"} onClick={() => setTab("tasks")}>Tasks</button>
-        <button type="button" className="button secondary" aria-pressed={tab === "roadmap"} onClick={() => setTab("roadmap")}>Roadmap</button>
-      </nav>
+      {!query.data ? null : tab === "tasks" ? <button type="button" className="button primary" disabled={busy} ref={addTask}
+        onClick={event => openPanel(null, true, event.currentTarget)}><Icon name="add" />Add task</button>
+        : <button type="button" className="button primary" disabled={busy} onClick={event => {
+          opener.current = event.currentTarget;
+          setOriginalMilestone(null);
+          setMilestone({ ...emptyMilestone, position: milestones.length });
+        }}><Icon name="add" />Add milestone</button>}
     </header>
-    <div className="plan-body">
-    {query.isPending ? <p role="status">Loading plan…</p> : null}
-    {panel ? null : feedback}
-    {query.data && (tab === "tasks" ? <>
-      <div className="planning-toolbar">
-        <div className="plan-filters" role="group" aria-label="Status filter" ref={filterGroup}>
+    <div className="plan-bar">
+      <nav className="choice-group" aria-label="Plan sections" ref={sections}>
+        <button type="button" aria-pressed={tab === "tasks"} onClick={() => setTab("tasks")}>Tasks</button>
+        <button type="button" aria-pressed={tab === "roadmap"} onClick={() => setTab("roadmap")}>Roadmap</button>
+      </nav>
+      {panel ? null : status}
+    </div>
+    {problem && !panel ? <div className="panel">{problem}</div> : null}
+    {query.isPending ? <p role="status" className="panel section-note">Loading plan…</p> : null}
+    {query.data && (tab === "tasks" ? <div className="panel">
+      {!tasks.length ? <p className="section-note">No tasks yet.</p> : <>
+        <div className="choice-group plan-filters" role="group" aria-label="Status filter" ref={filterGroup}>
           {filters.map(value => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
             {value === "all" ? "All" : statusLabel[value]} <span>{count(value)}</span>
           </button>)}
         </div>
-        <button type="button" className="button primary" disabled={busy} ref={addTask}
-          onClick={event => openPanel(null, true, event.currentTarget)}>Add task</button>
-      </div>
-      {!tasks.length ? <p>No tasks yet.</p> : !visible.length ? <div className="plan-empty">
-        <p>No tasks match this filter</p>
-        <button type="button" className="button secondary" onClick={() => {
-          focusNext.current = [activeFilter];
-          setFilter("all");
-        }}>Clear filter</button>
-      </div> : <ul className="task-rows" aria-label="Tasks">{visible.map(t => {
+        {!visible.length ? <div className="plan-empty">
+          <p>No tasks match this filter</p>
+          <button type="button" className="button secondary" onClick={() => {
+            focusNext.current = [activeFilter];
+            setFilter("all");
+          }}>Clear filter</button>
+        </div> : <ul className="task-rows" aria-label="Tasks">{visible.map(t => {
         const linked = milestones.find(m => m.id === t.input.milestone_id)?.input.title;
         return <li key={t.id} id={`task-${t.id}`} data-status={t.input.status} data-selected={selectedTaskId === t.id || undefined}>
           <button type="button" id={`task-open-${t.id}`} className="task-title" aria-haspopup="dialog"
             onClick={event => openPanel(t, false, event.currentTarget)}>{t.input.title}</button>
           <span className="task-milestone">{linked ? <><span className="visually-hidden">Milestone: </span><span>{linked}</span></> : null}</span>
-          <span className="task-due">{t.input.due_date ? `Due ${t.input.due_date}` : ""}</span>
+          <span className="task-due">{t.input.due_date ? <DueDate value={t.input.due_date} done={t.input.status === "done"} /> : null}</span>
           <StatusMenu task={t} disabled={busy} onChange={(status, trigger) => void changeStatus(t, status, trigger)} />
           <ActionMenu className="icon-button" label={`More actions for ${t.input.title}`} disabled={busy} items={[
             { label: "Edit task", onSelect: trigger => openPanel(t, true, trigger) },
             { label: "Delete task", danger: true, onSelect: trigger => deleteTask(t, trigger) },
           ]}><MoreIcon /></ActionMenu>
         </li>;
-      })}</ul>}</> : <>
-      <button type="button" className="button primary" disabled={busy} onClick={event => {
-        opener.current = event.currentTarget;
-        setOriginalMilestone(null);
-        setMilestone({ ...emptyMilestone, position: milestones.length });
-      }}>Add milestone</button>
-      {milestone && <form className="planning-form" onSubmit={e => {
+      })}</ul>}</>}
+    </div> : <div className="panel">
+      {milestone && <form className="form-fields milestone-form" onSubmit={e => {
         e.preventDefault();
         void run(() => desktop.saveProjectMilestone(projectId, originalMilestone?.id ?? null, originalMilestone?.revision ?? null, milestone), closeMilestone);
       }}>
@@ -226,38 +229,43 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
           </label>
           <label>Position<input type="number" min="0" value={milestone.position} onChange={e => setMilestone({ ...milestone, position: Number(e.target.value) })} />
           </label>
-          <button className="button primary" type="submit">Save milestone</button> <button type="button" className="button secondary" onClick={closeMilestone}>Cancel</button>
+          <div className="form-actions">
+            <button className="button primary" type="submit">Save milestone</button>
+            <button type="button" className="button secondary" onClick={closeMilestone}>Cancel</button>
+          </div>
         </fieldset>
       </form>}
-      {!milestones.length ? <p>No milestones yet.</p> : <ol className="planning-list">{[...milestones].sort((a, b) => a.input.position - b.input.position || a.id.localeCompare(b.id)).map(m => {
+      {!milestones.length ? <p className="section-note">No milestones yet.</p> : <ol className="milestone-rows">{[...milestones].sort((a, b) => a.input.position - b.input.position || a.id.localeCompare(b.id)).map(m => {
         const linked = tasks.filter(t => t.input.milestone_id === m.id);
         return <li key={m.id}>
-          <div>
-            <strong>{m.input.title}</strong>
-            <p className="plan-muted">{milestoneLabel[m.input.state]} · {linked.filter(t => t.input.status === "done").length}/{linked.length} tasks done {m.input.target_date ? `· Target ${m.input.target_date}` : ""}</p>
-            {linked.length ? <ul className="roadmap-tasks">{linked.map(t => <li key={t.id}>
-              <button type="button" aria-haspopup="dialog" onClick={event => openPanel(t, false, event.currentTarget)}>
-                <span>{t.input.title}</span> <span className="plan-muted">{statusLabel[t.input.status]}</span>
-              </button>
-            </li>)}</ul> : null}
+          <div className="milestone-summary">
+            <h2>{m.input.title}</h2>
+            <p className="plan-muted">{milestoneLabel[m.input.state]} · {linked.filter(t => t.input.status === "done").length}/{linked.length} tasks done{m.input.target_date ? <> · Target <CalendarDate value={m.input.target_date} /></> : null}</p>
           </div>
-          <button type="button" className="button secondary" disabled={busy} onClick={event => {
-            opener.current = event.currentTarget;
-            setOriginalMilestone(m);
-            setMilestone(m.input);
-          }}>Edit {m.input.title}</button>
-          <button type="button" className="button secondary" disabled={busy} onClick={() => {
-            if (window.confirm("Delete milestone? Linked tasks will be kept."))
-              void run(() => desktop.deleteProjectMilestone(projectId, m.id, m.revision), () => { focusNext.current = []; });
-          }}>Delete milestone</button>
+          <div className="row-actions">
+            <button type="button" className="button secondary compact" disabled={busy} aria-label={`Edit ${m.input.title}`} onClick={event => {
+              opener.current = event.currentTarget;
+              setOriginalMilestone(m);
+              setMilestone(m.input);
+            }}>Edit</button>
+            <button type="button" className="button secondary compact" disabled={busy} onClick={() => {
+              if (window.confirm("Delete milestone? Linked tasks will be kept."))
+                void run(() => desktop.deleteProjectMilestone(projectId, m.id, m.revision), () => { focusNext.current = []; });
+            }}>Delete milestone</button>
+          </div>
+          {linked.length ? <ul className="roadmap-tasks">{linked.map(t => <li key={t.id}>
+            <button type="button" aria-haspopup="dialog" onClick={event => openPanel(t, false, event.currentTarget)}>
+              <span>{t.input.title}</span> <span className="plan-muted">{statusLabel[t.input.status]}</span>
+            </button>
+          </li>)}</ul> : null}
         </li>;
-      })}</ol>}</>)}
-    </div>
+      })}</ol>}
+    </div>)}
     {panel ? <TaskPanel key={`${panel.task?.id ?? "new"}/${panel.version}`} projectId={projectId} task={panelTask}
-      startEditing={panel.editing} milestones={milestones} busy={busy} feedback={feedback}
+      startEditing={panel.editing} milestones={milestones} busy={busy} feedback={<>{problem}{status}</>}
       onSave={(original: ProjectTask | null, input: TaskInput) => run(async () =>
         store(await desktop.saveProjectTask(projectId, original?.id ?? null, original?.revision ?? null, input)))}
       onStatus={(task, status) => void changeStatus(task, status)}
       onDelete={task => deleteTask(task)} onInvalid={setError} onClose={closePanel} onOpenSession={onOpenSession} /> : null}
-  </section>;
+  </>;
 }

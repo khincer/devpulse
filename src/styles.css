@@ -211,6 +211,23 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .button.secondary:hover:not(:disabled) { background: var(--surface-high); }
 .button.secondary:active:not(:disabled) { background: var(--surface-pressed); }
 .button:disabled { opacity: .62; }
+/* Repeated actions inside a row or a side panel. */
+.button.compact { min-block-size: 34px; padding: .35rem .7rem; }
+.row-actions, .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* One choice out of a few: quiet until chosen, then gray with an outline and weight. */
+.choice-group { display: flex; flex-wrap: wrap; gap: 4px; }
+.choice-group > button { min-block-size: 34px; padding: .35rem .7rem; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font-size: 13px; }
+.choice-group > button:hover { background: var(--surface-high); color: var(--text); }
+.choice-group > [aria-pressed="true"] { border-color: var(--control-line); background: var(--surface-high); color: var(--text); font-weight: 600; }
+
+/* One column, with each label directly above its control. */
+.form-fields fieldset { display: grid; gap: 14px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.form-fields legend { padding: 0; margin-block-end: 12px; font-weight: 600; }
+.form-fields label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
+.form-fields p { color: var(--muted); font-size: 13px; }
+.form-fields :is(input, textarea, select) { inline-size: 100%; min-inline-size: 0; min-block-size: 38px; padding: .45rem .6rem; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); color: var(--text); font: inherit; font-size: 14px; }
+.form-fields textarea { resize: vertical; }
 
 .panel-heading p:not(.eyebrow) { color: var(--muted); font-size: .89rem; }
 .button.danger { border-color: var(--alert-line); background: transparent; color: var(--bad); }
@@ -305,7 +322,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .notice { padding: .65rem .8rem; border-radius: .35rem; border: 1px solid var(--line); }
 .notice.error { border-color: var(--alert-line); background: var(--alert-tint); color: var(--warning); }
 .save-status { color: var(--muted); font-size: .88rem; }
-.request-error { padding: .9rem; display: grid; justify-items: start; gap: .55rem; }
+.request-error { padding: .9rem 1.1rem; display: grid; justify-items: start; gap: .55rem; }
 
 .welcome { display: grid; align-content: start; justify-items: start; gap: .7rem; position: relative; min-block-size: 19.3rem; padding: clamp(1.1rem, 4vw, 2.1rem) clamp(1.05rem, 4vw, 2.1rem) 4.6rem; }
 .welcome-icon { width: 3.15rem; height: 3.15rem; border-radius: .48rem; color: var(--muted); background: var(--surface-low); margin-block-end: .23rem; }
@@ -645,3 +662,7 @@ code { font-family: var(--mono); font-size: .89em; overflow-wrap: anywhere; }
 .actions-job-list ol li:not([data-active]) strong { font-weight: 400; }
 .actions-job-list strong { overflow-wrap: anywhere; }
 .actions-job-list li span { display: inline-flex; align-items: center; gap: .25rem; color: var(--muted); }
+
+@media (pointer: coarse) {
+  .button.compact, .choice-group > button, .form-fields :is(input, textarea, select) { min-block-size: 2.94rem; }
+}

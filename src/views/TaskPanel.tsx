@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ProjectMilestone, ProjectTask, TaskInput, TaskStatus } from "../desktop";
 import { ActionMenu, MoreIcon } from "./ActionMenu";
+import { CalendarDate } from "./DueDate";
 import { useFocusReturn } from "./focusReturn";
 import { localReminder, reminderChoices } from "./planningTime";
 import { StatusMenu } from "./StatusMenu";
@@ -115,9 +116,9 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
       </header>
       {feedback}
       {draft ? (
-        <form className="planning-form" onSubmit={(event) => void submit(event)}>
+        <form className="form-fields" onSubmit={(event) => void submit(event)}>
           <fieldset disabled={busy}>
-            <legend>{draft.original ? "Edit task" : "New task"}</legend>
+            <legend className={draft.original ? undefined : "visually-hidden"}>{draft.original ? "Edit task" : "New task"}</legend>
             <label>Task title
               <input ref={titleInput} required value={draft.input.title} onChange={(event) => update({ title: event.target.value })} />
             </label>
@@ -151,7 +152,7 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
               </label>
             ) : null}
             <p>Due dates do not create reminders. Clear the reminder time to cancel it. Marking a task done also clears its reminder.</p>
-            <div className="task-panel-actions">
+            <div className="form-actions">
               <button className="button primary" type="submit">{busy ? "Saving…" : "Save task"}</button>
               <button className="button secondary" type="button" onClick={finishEditing}>Cancel</button>
             </div>
@@ -166,7 +167,7 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
                 onStatus(task, status);
               }} />
             </dd></div>
-            <div><dt>Due date</dt><dd>{task.input.due_date ?? "None"}</dd></div>
+            <div><dt>Due date</dt><dd>{task.input.due_date ? <CalendarDate value={task.input.due_date} withYear /> : "None"}</dd></div>
             <div><dt>Milestone</dt><dd>{milestones.find((item) => item.id === task.input.milestone_id)?.input.title ?? "None"}</dd></div>
             <div><dt>Reminder</dt><dd>
               {task.input.reminder ? `${new Date(task.input.reminder.at).toLocaleString()} (${task.input.reminder.zone})` : "None"}
@@ -175,9 +176,8 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
           <section>
             <h3>Description</h3>
             <p className={task.input.details ? "task-details" : "plan-muted"}>{task.input.details || "No description."}</p>
-          </section>
-          <div className="task-panel-actions">
-            <button type="button" className="button secondary" ref={editButton} disabled={busy} onClick={() => {
+            <div className="task-panel-actions">
+            <button type="button" className="button secondary compact" ref={editButton} disabled={busy} onClick={() => {
               focusNext.current = "title";
               setDraft(draftOf(task));
             }}>Edit task</button>
@@ -187,7 +187,8 @@ export function TaskPanel({ projectId, task, startEditing, milestones, busy, fee
                 onDelete(task);
               },
             }]}><MoreIcon /></ActionMenu>
-          </div>
+            </div>
+          </section>
         </>
       ) : null}
       {task ? (

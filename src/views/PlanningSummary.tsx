@@ -3,13 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { ProjectTask } from "../desktop";
 import { ErrorNotice } from "../ui";
+import { DueDate, localDate } from "./DueDate";
 import { planKey } from "./ProjectPlan";
-
-function localDate(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-const dueDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
   const now = new Date();
@@ -28,18 +23,7 @@ function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
       </p>
       {upcoming.length ? (
         <ul className="plan-upcoming">
-          {upcoming.map(({ id, input }) => {
-            const late = input.due_date! < today;
-            return (
-              <li key={id}>
-                {input.title}
-                <span className={late ? "warning-text" : undefined}>
-                  {late ? "Overdue, " : "Due "}
-                  <time dateTime={input.due_date!}>{dueDay.format(new Date(`${input.due_date}T00:00`))}</time>
-                </span>
-              </li>
-            );
-          })}
+          {upcoming.map(({ id, input }) => <li key={id}>{input.title}<DueDate value={input.due_date!} /></li>)}
         </ul>
       ) : null}
       {reminder ? (

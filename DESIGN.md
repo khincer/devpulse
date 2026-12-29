@@ -53,6 +53,15 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - The commit graph uses one blue ramp for counts, with a numbered legend and a weekly table. Days that a shallow clone cannot know are dashed outlines, never the zero shade.
 - Graph edges are neutral. Elsewhere, blue stays reserved for actions, links, focus, and the viewed snapshot.
 
+## Planning
+
+- Each view has one primary action, in the page heading: **Add task** in Tasks and **Add milestone** in Roadmap. An open form adds its own save button.
+- Tasks, milestones, reminders, and approvals are rows divided by lines, with actions at the end of the row. When the canvas is narrow, dates and milestones move under the title and stay visible.
+- Task rows show short dates such as "Due Jan 4". "Overdue" is a word as well as a color, and a finished task is never overdue. The year appears in task details and on dates more than six months away.
+- A status change is confirmed beside the section buttons, so rows never move under the pointer.
+- Task details open in an inset side panel, at most 440 px wide, divided by lines. Forms use one column with each label above its control and no nested box.
+- An approval always shows the exact resources, with spaces kept, next to **Approve once** and **Deny**.
+
 ## Motion
 
 Two cues in Overview. Snapshot details fade in for 160 ms when a history bar is clicked, and the delivery card is highlighted for 1.2 s when an observed run changes state. A refresh never animates the history. With reduced motion, the fade is removed and the highlight is held without a transition. The history uses neutral bars: blue with a triangle below marks the one being viewed, and a dot above marks the latest.
