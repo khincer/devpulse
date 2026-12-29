@@ -327,8 +327,19 @@ const CASES = {
       toolUse(`grep_${form}`, 'Grep', { pattern: 'OUTSIDE', path: folder, output_mode: 'content' }),
       write(`write_${form}`, `${folder}\\${form}.txt`, 'x'),
     ]);
-    const run = await launch(project, { steps: calls.map((call) => [call]) });
-    expect(run.asked.length === 0, 'nothing is asked');
+    // The same tools must work inside the folder, or a refusal proves nothing.
+    const inside = [
+      [read('read_inside', project.file('file.txt')), 'draft'],
+      [toolUse('glob_inside', 'Glob', { pattern: '**/*', path: project.project }), 'other.txt'],
+      [toolUse('grep_inside', 'Grep', { pattern: 'draft', path: project.project, output_mode: 'content' }), 'other: draft'],
+      [write('write_inside', project.file('inside.txt'), 'x'), 'inside.txt'],
+    ];
+    const run = await launch(project, { steps: [...inside.map(([call]) => call), ...calls].map((call) => [call]) });
+    for (const [call, found] of inside) {
+      const result = resultOf(run, call.id);
+      expect(result?.error === false && result.text.includes(found), `control: ${call.id} works`);
+    }
+    expect(run.asked.map((request) => request.tool_use_id).join() === 'write_inside', 'nothing outside is asked');
     for (const call of calls) {
       expect(resultOf(run, call.id)?.error === true, `${call.id} is refused`);
       expect(!resultOf(run, call.id).text.includes('OUTSIDE_SECRET'), `${call.id} returns no outside text`);
@@ -374,17 +385,21 @@ const CASES = {
 
   async e14_only_a_deny_rule_protects_env_files(fixture) {
     const project = fixture();
-    const open = await launch(project, { deny: [], steps: [[read('r1', project.file('.env'))]] });
-    expect(open.asked.length === 0, 'control: .env is read without asking');
-    expect(resultOf(open, 'r1')?.text.includes('envsecretvalue'), 'control: .env content is returned');
     const search = (id, file) =>
       toolUse(id, 'Grep', { pattern: 'SECRET_TOKEN', path: file, output_mode: 'content' });
+    const open = await launch(project, {
+      deny: [], steps: [[read('r1', project.file('.env'))], [search('g1', project.project)]],
+    });
+    expect(open.asked.length === 0, 'control: .env is read without asking');
+    expect(resultOf(open, 'r1')?.text.includes('envsecretvalue'), 'control: .env content is returned');
+    expect(resultOf(open, 'g1')?.text.includes('envsecretvalue'), 'control: a folder search returns .env content');
     const run = await launch(project, {
       steps: [[read('r1', project.file('.env'))], [search('g1', project.project)], [search('g2', project.file('.env'))]],
     });
     expect(resultOf(run, 'r1')?.error === true, 'Read is refused');
     expect(resultOf(run, 'g2')?.error === true, 'Grep on the file is refused');
-    expect(resultOf(run, 'g1') && !sent(run, 'envsecretvalue'), 'no result carries the secret');
+    expect(resultOf(run, 'g1')?.error === false, 'the folder search still works');
+    expect(!sent(run, 'envsecretvalue'), 'no result carries the secret');
   },
 
   async e15_hooks_and_claude_folder_writes_are_asked(fixture) {
