@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::{OsStr, OsString},
     fs::{self, File},
     io,
@@ -189,7 +189,8 @@ struct Directory {
     has_configuration: bool,
     /// Subfolders with work left, ordered by the entries read inside them, then by discovery.
     children: BTreeMap<(usize, usize), Directory>,
-    discovered: usize,
+    /// Every subfolder found so far, finished or not, so none is scanned twice.
+    discovered: HashSet<String>,
 }
 
 impl Directory {
@@ -202,7 +203,7 @@ impl Directory {
             listing_cost: 0,
             has_configuration: false,
             children: BTreeMap::new(),
-            discovered: 0,
+            discovered: HashSet::new(),
         }
     }
 
@@ -260,8 +261,9 @@ impl Scan {
     }
 
     /// Reads further into a folder's own entries and returns how many it read. Continuing
-    /// starts over and passes the known entries again, with twice the reach each time, so
-    /// waiting folders need no open handle and the repeated work stays proportional.
+    /// starts over with twice the reach each time, so waiting folders need no open handle and
+    /// the repeated work stays proportional. The known entries are checked again rather than
+    /// skipped by position, because the folder can change between passes.
     fn list(&mut self, directory: &mut Directory, handle: &File) -> io::Result<usize> {
         let known = directory.listed.unwrap_or_default();
         let mut cost = 0;
@@ -291,9 +293,6 @@ impl Scan {
                 return false;
             }
             position += 1;
-            if position <= known {
-                return true;
-            }
             let Ok((name, kind)) = entry else {
                 self.result.incomplete = true;
                 return true;
@@ -322,6 +321,9 @@ impl Scan {
 
         names.sort_unstable();
         for name in names {
+            if !directory.discovered.insert(name.clone()) {
+                continue;
+            }
             let relative = if directory.relative.is_empty() {
                 name.clone()
             } else {
@@ -332,10 +334,9 @@ impl Scan {
                 continue;
             }
             directory.children.insert(
-                (0, directory.discovered),
+                (0, directory.discovered.len()),
                 Directory::new(relative, name, directory.depth + 1),
             );
-            directory.discovered += 1;
         }
         result.map(|()| cost)
     }

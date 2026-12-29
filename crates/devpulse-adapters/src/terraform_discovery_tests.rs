@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use tempfile::TempDir;
 
-use super::{TerraformModules, discover_within};
+use super::{Directory, Scan, TURN, TerraformModules, discover_within, open_root};
 
 fn fill(directory: &Path, files: usize) {
     fs::create_dir_all(directory).unwrap();
@@ -88,6 +88,52 @@ fn a_nested_repository_larger_than_the_limit_is_still_an_exclusion() {
     fs::write(copy.join(".git"), "gitdir: elsewhere").unwrap();
     put(root.path(), "live/main.tf");
     let result = discover(&root, 100);
+    assert_eq!(result.directories, ["live"]);
+    assert!(!result.incomplete);
+}
+
+/// Changes the project after the scan has read the first part of its root.
+fn discover_during(root: &TempDir, change: impl FnOnce(&Path)) -> TerraformModules {
+    let ancestry = open_root(&fs::canonicalize(root.path()).unwrap()).unwrap();
+    let handle = ancestry.last().unwrap();
+    let mut scan = Scan {
+        remaining: 4_000,
+        result: TerraformModules::default(),
+    };
+    let mut directory = Directory::new(String::new(), String::new(), 0);
+    scan.list(&mut directory, handle).unwrap();
+    assert!(
+        directory.listed.is_some(),
+        "the root must need another pass"
+    );
+    change(root.path());
+    while !directory.finished() {
+        scan.advance(&mut directory, handle, TURN);
+    }
+    scan.result
+}
+
+#[test]
+fn a_file_removed_during_a_scan_does_not_hide_a_later_configuration() {
+    let root = TempDir::new().unwrap();
+    fill(root.path(), TURN);
+    put(root.path(), "live/main.tf");
+    let result = discover_during(&root, |root| {
+        fs::remove_file(root.join("file_0000.txt")).unwrap();
+    });
+    assert_eq!(result.directories, ["live"]);
+    assert!(!result.incomplete);
+}
+
+#[test]
+fn a_file_added_during_a_scan_does_not_list_a_configuration_twice() {
+    let root = TempDir::new().unwrap();
+    fill(root.path(), TURN - 1);
+    put(root.path(), "live/main.tf");
+    fs::write(root.path().join("zzz.txt"), "").unwrap();
+    let result = discover_during(&root, |root| {
+        fs::write(root.join("added.txt"), "").unwrap();
+    });
     assert_eq!(result.directories, ["live"]);
     assert!(!result.incomplete);
 }
