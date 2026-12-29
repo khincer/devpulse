@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { TaskInput, TaskStatus, ProjectPlan as Plan, ProjectTask, MilestoneInput, ProjectMilestone } from "../desktop";
@@ -55,7 +55,8 @@ function PlanEditor({ projectId, selectedTaskId, startWithNewTask, onOpenSession
   const focusNext = useRef<FocusTarget[] | null>(null);
   const activeFilter: FocusTarget = () => filterGroup.current?.querySelector<HTMLElement>("[aria-pressed=true]");
 
-  useEffect(() => {
+  // Runs before the page paints, so focus cannot move after the user has gone on to another control.
+  useLayoutEffect(() => {
     if (busy || panel || milestone || !focusNext.current) return;
     const targets = [...focusNext.current, () => addTask.current,
       () => sections.current?.querySelector<HTMLElement>("[aria-pressed=true]")];
