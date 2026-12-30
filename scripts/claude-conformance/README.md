@@ -65,6 +65,21 @@ whether the file or the request is spelled that way.
 permission calls in the output: if the helper cannot be started again, the edit fails but the
 run still ends as a success.
 
+## What the policy relies on
+
+`src-tauri/src/claude_policy.rs` offers a change only if its request says exactly what is
+written. These cases compare the bytes on disk:
+
+- `an_edit_keeps_windows_line_breaks`: the request uses `\n`, and the file keeps `\r\n`. The CLI
+  looks only at the start of the file: its first `\r\n` must end within 4,096 characters.
+- `an_edit_can_change_every_line_break`: otherwise, and in files with mixed line breaks, an edit
+  can rewrite line breaks far away from it. The request does not say so.
+- `a_write_sets_the_line_breaks_it_is_given`: also over a file that had others.
+- `trailing_spaces_are_removed_before_asking`: except in Markdown. The request already has the
+  text that is written.
+- `an_edit_can_differ_from_its_request`: removing text can also remove the line break after it,
+  or leave some matches; straight quotes match curly ones; a byte order mark stays.
+
 ## Not covered
 
 `E21` (`claude auth status`) has no case. Nothing here covers a signed-in

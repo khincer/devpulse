@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { startMockApi, toolUse } from './mock-api.mjs';
 import { HOOK_EVENTS, buildPlantedProgram, createFixture, removeFixtures } from './fixture.mjs';
 
@@ -218,6 +218,34 @@ const sent = (run, token) => run.requests.some((request) => request.raw.includes
 const succeeded = (run) => run.code === 0 && run.result?.subtype === 'success' && run.result.is_error === false;
 const serverNames = (run) => (run.init?.mcp_servers ?? []).map((server) => server.name).sort();
 
+/**
+ * Applies one allowed change to each file, in one run, and compares the exact bytes on disk.
+ * `change` is what the model asks for: `[old, new, all]` for Edit or `[content]` for Write.
+ * `asked` is the same as the permission request shows it, if the CLI has changed it.
+ */
+async function expectBytes(project, rows) {
+  const input = (file, change) => (change.length === 1
+    ? { file_path: file, content: change[0] }
+    : { file_path: file, old_string: change[0], new_string: change[1], replace_all: change[2] ?? false });
+  const steps = rows.flatMap(({ name, before, change }, i) => {
+    const file = project.file(name);
+    if (before !== undefined) fs.writeFileSync(file, before);
+    const call = toolUse(`c${i}`, change.length === 1 ? 'Write' : 'Edit', input(file, change));
+    return before === undefined ? [[call]] : [[read(`r${i}`, file)], [call]];
+  });
+  const run = await launch(project, { steps });
+  expect(succeeded(run), 'the run succeeds');
+  rows.forEach(({ name, before, change, asked = change, after }, i) => {
+    // Otherwise a change that never ran could pass.
+    expect(after !== before, `control: ${name} must change`);
+    const requests = run.asked.filter((request) => request.tool_use_id === `c${i}`);
+    expect(requests.length === 1 && resultOf(run, `c${i}`)?.error === false, `${name}: asked once and applied`);
+    expect(isDeepStrictEqual(requests[0].input, input(project.file(name), asked)), `${name}: the requested text`);
+    expect(fs.readFileSync(project.file(name)).equals(Buffer.from(after)), `${name}: the bytes on disk`);
+  });
+  return run;
+}
+
 const CASES = {
   async default_launch_runs_planted_hooks(fixture) {
     const project = fixture();
@@ -345,6 +373,76 @@ const CASES = {
     expect(path.isAbsolute(edited.input.file_path), 'the path is absolute');
     expect(written.input.content === content, 'the 200,000-character input arrives complete');
     expect(project.read('big.txt') === content, 'the large file is written');
+  },
+
+  async an_edit_keeps_windows_line_breaks(fixture) {
+    const project = fixture('windows');
+    const before = 'one\r\ntwo\r\none\r\n';
+    const late = (length) => `${'x'.repeat(length)}\r\ntwo\r\n`;
+    await expectBytes(project, [
+      { name: 'lines.txt', before, change: ['one\ntwo', '1\n2\n3'], after: '1\r\n2\r\n3\r\none\r\n' },
+      { name: 'word.txt', before, change: ['two', '2'], after: 'one\r\n2\r\none\r\n' },
+      { name: 'all.txt', before, change: ['one\n', '1\n2\n', true], after: '1\r\n2\r\ntwo\r\n1\r\n2\r\n' },
+      { name: 'end.txt', before: 'one\r\ntwo', change: ['one\ntwo', '1\n2'], after: '1\r\n2' },
+      { name: 'removed.txt', before, change: ['two\n', ''], after: 'one\r\none\r\n' },
+      // The last length at which the first line break is still noticed.
+      { name: 'late.txt', before: late(4094), change: ['two', '2\n3'], after: `${'x'.repeat(4094)}\r\n2\r\n3\r\n` },
+    ]);
+    const refused = await launch(project, {
+      steps: [[read('r1', project.file('word.txt'))], [edit('e1', project.file('word.txt'), 'one\r\n2', 'x')]],
+    });
+    expect(resultOf(refused, 'e1')?.error === true && refused.asked.length === 0,
+      'text to replace with Windows line breaks is not found');
+  },
+
+  /** No request says that these edits change line breaks elsewhere in the file. */
+  async an_edit_can_change_every_line_break(fixture) {
+    const x = 'x'.repeat(4095);
+    await expectBytes(fixture('rewrite'), [
+      { name: 'late.txt', before: `${x}\r\ntwo\r\nthree\r\n`, change: ['two', '2'], after: `${x}\n2\nthree\n` },
+      { name: 'mixed.txt', before: 'one\r\ntwo\nthree\n', change: ['one', '1'], after: '1\ntwo\nthree\n' },
+      { name: 'equal.txt', before: 'one\r\ntwo\n', change: ['one', '1'], after: '1\ntwo\n' },
+    ]);
+  },
+
+  async a_write_sets_the_line_breaks_it_is_given(fixture) {
+    const project = fixture('write');
+    // Other files of the project do not matter.
+    for (let i = 0; i < 20; i += 1) fs.writeFileSync(project.file(`other${i}.txt`), 'a\r\nb\r\n');
+    await expectBytes(project, [
+      { name: 'new.txt', change: ['a\nb\n'], after: 'a\nb\n' },
+      { name: 'new-windows.txt', change: ['a\r\nb\r\n'], after: 'a\r\nb\r\n' },
+      { name: 'windows.txt', before: 'one\r\ntwo\r\n', change: ['a\nb\n'], after: 'a\nb\n' },
+      { name: 'plain.txt', before: 'one\ntwo\n', change: ['a\nb\n'], after: 'a\nb\n' },
+      { name: 'unix.txt', before: 'one\ntwo\n', change: ['a\r\nb\r\n'], after: 'a\r\nb\r\n' },
+    ]);
+  },
+
+  /** Whether they are removed or not, the request says what is written. */
+  async trailing_spaces_are_removed_before_asking(fixture) {
+    const before = 'one\ntwo\n';
+    const change = ['one', '1  \n2\t'];
+    await expectBytes(fixture(), [
+      { name: 'a.txt', before, change, asked: ['one', '1\n2'], after: '1\n2\ntwo\n' },
+      { name: 'a.md', before, change, after: '1  \n2\t\ntwo\n' },
+      { name: 'a.mdx', before, change, after: '1  \n2\t\ntwo\n' },
+      { name: 'old.txt', before: 'one  \ntwo\n', change: ['one  \n', '1\n'], after: '1\ntwo\n' },
+      { name: 'over.txt', before, change: ['a \nb\t'], asked: ['a\nb'], after: 'a\nb' },
+      { name: 'over.md', before, change: ['a \nb\t'], after: 'a \nb\t' },
+      { name: 'new.txt', change: ['a \n\tb\t\n'], asked: ['a\n\tb\n'], after: 'a\n\tb\n' },
+      { name: 'new.md', change: ['a  \nb\n'], after: 'a  \nb\n' },
+    ]);
+  },
+
+  /** What is applied is not always what the request says. */
+  async an_edit_can_differ_from_its_request(fixture) {
+    await expectBytes(fixture('differ'), [
+      { name: 'removed.txt', before: 'one two\nthree\n', change: ['two', ''], after: 'one three\n' },
+      { name: 'removed-some.txt', before: 'two one\ntwo\n', change: ['two', '', true], after: 'two one\n' },
+      { name: 'quotes.txt', before: 'say \u201chi\u201d\n', change: ['say "hi"', 'say "yo"'], after: 'say \u201cyo\u201d\n' },
+      { name: 'mark.txt', before: '\ufeffone\n', change: ['one', '1'], after: '\ufeff1\n' },
+      { name: 'mark-write.txt', before: '\ufeffone\n', change: ['1\n'], after: '\ufeff1\n' },
+    ]);
   },
 
   async e6_only_a_valid_allow_applies_the_edit(fixture) {
