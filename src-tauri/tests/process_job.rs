@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use std::{path::Path, time::Duration};
+use std::{io::Read, path::Path, sync::mpsc, thread, time::Duration};
 
 use devpulse_desktop::process_job::ProcessJob;
 use tempfile::TempDir;
@@ -46,6 +46,14 @@ async fn written(file: &Path) {
         }
     };
     timeout(START_LIMIT, appeared).await.unwrap();
+}
+
+/// Whether every process holding the other end of `output` is gone within the exit limit.
+fn closes(mut output: impl Read + Send + 'static) -> bool {
+    let (closed, end_of_file) = mpsc::channel();
+    // A thread, so that a process left behind fails the test instead of hanging it.
+    thread::spawn(move || closed.send(output.read_to_end(&mut Vec::new()).is_ok()));
+    end_of_file.recv_timeout(EXIT_LIMIT) == Ok(true)
 }
 
 async fn end(job: &ProcessJob, mut child: Child) {
@@ -99,7 +107,14 @@ async fn a_failed_assignment_leaves_no_process() {
     let holder = full.spawn(program(&folder, "stay", &ready)).unwrap();
     written(&ready).await;
 
-    assert!(full.spawn(program(&folder, "mark", &marker)).is_err());
+    let (output, held) = std::io::pipe().unwrap();
+    let mut refused = program(&folder, "mark", &marker);
+    // Only the refused process keeps this end once `spawn` returns.
+    refused.stdout(held);
+
+    assert!(full.spawn(refused).is_err());
+
+    assert!(closes(output), "the refused process is still there");
 
     assert_eq!(full.active().unwrap(), 1);
     end(&full, holder).await;

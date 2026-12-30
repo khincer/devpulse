@@ -76,7 +76,8 @@ impl ProcessJob {
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .spawn()?;
         if let Err(error) = self.admit(&child) {
-            // Windows may have ended it already, as it does beyond a process limit.
+            // A refused process stays suspended, even one beyond a process limit. Only
+            // this ends it.
             let _ = child.start_kill();
             return Err(error);
         }
@@ -164,10 +165,17 @@ fn resume(process_id: u32) -> io::Result<()> {
     // SAFETY: OpenThread returned a new owned handle.
     let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
     // SAFETY: The thread handle is live and may resume the thread.
-    if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
-        return Err(io::Error::last_os_error());
+    let suspensions = unsafe { ResumeThread(thread.as_raw_handle()) };
+    // The count before this call is 1 only for the thread we created suspended, now running.
+    // At 0 it was never suspended, so code may have run outside the job, or it is a thread
+    // other software added. Above 1 it is still suspended.
+    match suspensions {
+        1 => Ok(()),
+        u32::MAX => Err(io::Error::last_os_error()),
+        count => Err(io::Error::other(format!(
+            "the new process's thread had a suspend count of {count}, not 1"
+        ))),
     }
-    Ok(())
 }
 
 fn succeeded(result: i32) -> io::Result<()> {
