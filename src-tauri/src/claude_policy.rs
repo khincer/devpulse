@@ -1,10 +1,11 @@
 //! Decides which requests of Claude can be shown to the user completely. The rest is denied:
 //! whatever cannot be shown exactly as Claude Code would apply it is never offered.
 //!
-//! Claude Code reads and writes the file itself, after the answer. How it treats line breaks, a
-//! byte order mark or an empty text is not documented, so a change whose result depends on
-//! that is denied too.
+//! Claude Code reads and writes the file itself, after the answer. The cases of
+//! `scripts/claude-conformance` that compare bytes record what it writes. A change is denied if
+//! the result would differ from the request, or was not recorded.
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, Read},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -42,6 +43,7 @@ const HIDDEN: &str = "The change contains text that cannot be displayed.";
 const TOO_LARGE: &str = "The change is too large to show in full. Make smaller edits.";
 const FILE: &str = "Devpulse could not read this file safely.";
 const LINES: &str = "Devpulse cannot show how this change treats line breaks.";
+const BREAKS: &str = "Write would change the line breaks of this file. Use Edit.";
 const MISSING: &str = "This file does not exist.";
 const EMPTY: &str = "The text to replace is empty. Use Write to create a file.";
 const UNCHANGED: &str = "This edit changes nothing.";
@@ -54,6 +56,9 @@ const NO_DEADLINE: &str = "Devpulse could not limit how long this request waits.
 
 /// The largest file that is read, in bytes.
 const FILE_LIMIT: u64 = 4 * 1024 * 1024;
+/// In a file with Windows line breaks, the first must end within this many bytes. Claude Code
+/// looks at as many characters. If it finds none there, it changes every one in the file.
+const BREAK_SEARCH: usize = 4096;
 /// Files and folders that control Claude, Git or an agent, besides those that hold secrets.
 const CONTROL_NAMES: [&str; 6] = [
     ".git",
@@ -194,6 +199,9 @@ fn present_write(root: &Path, write: Write) -> Result<Change, &'static str> {
     let mut target = inspect(root, &parts)?;
     let before = target.text.take();
     if let Some(current) = &before {
+        if current.contains('\r') {
+            return Err(BREAKS);
+        }
         check_text(&[current, write.content])?;
     }
     let (action, risk) = match before {
@@ -235,29 +243,31 @@ fn check_text(texts: &[&str]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// How many places the edit changes, if its result is certain.
+/// The text as Claude Code compares it with a request, with `\n` as the only line break. Fails
+/// if an edit would also change line breaks elsewhere in the file.
+fn comparable(text: &str) -> Result<Cow<'_, str>, &'static str> {
+    if !text.contains('\r') {
+        return Ok(text.into());
+    }
+    let mixed = text.replace("\r\n", "").contains(['\r', '\n']);
+    let first = text.find("\r\n").ok_or(LINES)?;
+    if mixed || first + 2 > BREAK_SEARCH {
+        return Err(LINES);
+    }
+    Ok(text.replace("\r\n", "\n").into())
+}
+
+/// How many places the edit changes, if its result is certain. Line breaks in the new text
+/// become those of the file.
 fn count_matches(text: &str, edit: &Edit) -> Result<usize, &'static str> {
     let old = edit.old_string;
-    if text.contains('\r') {
-        // Claude Code may unify mixed line breaks, and may convert those of the new text.
-        let mixed = text.replace("\r\n", "").contains(['\r', '\n']);
-        if mixed || old.contains('\n') || edit.new_string.contains('\n') {
-            return Err(LINES);
-        }
-    }
+    let text = comparable(text)?;
     let first = text.find(old).ok_or(ABSENT)?;
     if !edit.replace_all && text.rfind(old) != Some(first) {
         return Err(AMBIGUOUS);
     }
-    // Claude Code may remove the line break after removed text as well.
-    let before_line_break = |(at, _): (usize, &str)| {
-        let rest = &text[at + old.len()..];
-        rest.starts_with('\n') || rest.starts_with("\r\n")
-    };
-    if edit.new_string.is_empty()
-        && !old.ends_with('\n')
-        && text.match_indices(old).any(before_line_break)
-    {
+    // Claude Code would also remove the line break, and leave the matches that have none.
+    if edit.new_string.is_empty() && !old.ends_with('\n') && text.contains(&format!("{old}\n")) {
         return Err(REMOVAL);
     }
     Ok(text.matches(old).count())

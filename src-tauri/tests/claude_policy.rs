@@ -28,6 +28,9 @@ const HIDDEN: &str = "The change contains text that cannot be displayed.";
 const TOO_LARGE: &str = "The change is too large to show in full. Make smaller edits.";
 const FILE: &str = "Devpulse could not read this file safely.";
 const LINES: &str = "Devpulse cannot show how this change treats line breaks.";
+const ABSENT: &str = "The text to replace is not in the file exactly as given.";
+const AMBIGUOUS: &str =
+    "The text to replace is in the file more than once. Include more of the text around it.";
 
 struct Project {
     dir: TempDir,
@@ -187,14 +190,11 @@ fn an_edit_without_one_certain_place_is_refused() {
     let project = Project::new();
     project.add("a.txt", "one two one aaa\n");
     let path = project.path("a.txt");
-    let absent = "The text to replace is not in the file exactly as given.";
-    let ambiguous =
-        "The text to replace is in the file more than once. Include more of the text around it.";
-    project.refuses(&edit(&path, "three", "x"), absent);
-    project.refuses(&edit_all(&path, "three", "x"), absent);
-    project.refuses(&edit(&path, "one", "x"), ambiguous);
+    project.refuses(&edit(&path, "three", "x"), ABSENT);
+    project.refuses(&edit_all(&path, "three", "x"), ABSENT);
+    project.refuses(&edit(&path, "one", "x"), AMBIGUOUS);
     // Overlapping matches also leave the place open.
-    project.refuses(&edit(&path, "aa", "x"), ambiguous);
+    project.refuses(&edit(&path, "aa", "x"), AMBIGUOUS);
     let empty = "The text to replace is empty. Use Write to create a file.";
     project.refuses(&edit(&path, "", "x"), empty);
     project.refuses(&project.edit("new.txt", "", "x"), empty);
@@ -530,25 +530,45 @@ fn files_that_run_code_are_marked() {
     assert_eq!(detail.risks, both);
 }
 
+/// The conformance suite shows that such a file keeps its line breaks.
+#[test]
+fn an_edit_of_a_file_with_windows_line_breaks_is_shown() {
+    let project = Project::new();
+    project.add("a.txt", "one\r\ntwo\r\none\r\n");
+    let path = project.path("a.txt");
+    for (old, new) in [("two", "2"), ("one\ntwo", "1\n2\n3"), ("two\n", "")] {
+        let (_, detail) = project.shows(&edit(&path, old, new));
+        assert_eq!((detail.before.as_deref(), &*detail.after), (Some(old), new));
+        assert_eq!(detail.risks, []);
+    }
+    let (shown, _) = project.shows(&edit_all(&path, "one\n", "1\n"));
+    assert_eq!(shown.action, "Edit a file, replacing 2 matches");
+    project.refuses(&edit(&path, "one\n", "1\n"), AMBIGUOUS);
+    project.refuses(&edit(&path, "one\none", "1"), ABSENT);
+
+    // Claude Code notices the line breaks at the start of the file only.
+    let late = |length| format!("{}\r\ntwo\r\n", "x".repeat(length));
+    project.add("a.txt", late(4094));
+    project.shows(&edit(&path, "two", "2\n3"));
+    project.add("a.txt", late(4095));
+    project.refuses(&edit(&path, "two", "2"), LINES);
+}
+
 #[test]
 fn line_breaks_that_cannot_be_shown_are_refused() {
     let project = Project::new();
     project.add("windows.txt", "one\r\ntwo\r\n");
-    project.shows(&project.edit("windows.txt", "one", "1"));
-    for (old, new) in [
-        ("one\ntwo", "1"),
-        ("one", "1\n2"),
-        ("one\r\ntwo", "1"),
-        ("one", "1\r\n"),
-    ] {
+    for (old, new) in [("one\r\ntwo", "1"), ("one", "1\r\n"), ("one", "1\r")] {
         project.refuses(&project.edit("windows.txt", old, new), LINES);
     }
-    project.refuses(&project.write("windows.txt", "one\n"), LINES);
+    let changed = "Write would change the line breaks of this file. Use Edit.";
+    project.refuses(&project.write("windows.txt", "one\n"), changed);
+    project.refuses(&project.write("windows.txt", "one\r\n"), LINES);
     project.refuses(&project.write("new.txt", "one\r\n"), LINES);
-    for mixed in ["one\r\ntwo\n", "one\ntwo\r", "one\r\r\n"] {
+    for mixed in ["one\r\ntwo\n", "one\ntwo\r", "one\r\r\n", "one\r"] {
         project.add("mixed.txt", mixed);
         project.refuses(&project.edit("mixed.txt", "one", "1"), LINES);
-        project.refuses(&project.write("mixed.txt", "one"), LINES);
+        project.refuses(&project.write("mixed.txt", "one"), changed);
     }
 }
 
