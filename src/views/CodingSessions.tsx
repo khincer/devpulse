@@ -30,13 +30,17 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
   const [stopped, setStopped] = useState(false);
   const view = useRef<HTMLDivElement>(null);
   const messages = useRef<HTMLDivElement>(null);
-  const closed = useRef(false);
+  const conversation = useRef<HTMLElement>(null);
+  const closed = useRef<"cancelled" | "started" | null>(null);
   const stops = useSessionStops(projectId, messages);
 
-  // The button that opened the form was replaced by it, so focus goes to the one that is shown now.
+  // A new session is what to read next. Otherwise focus goes back to the button that opened the form, or to the
+  // one that is shown in its place now.
   useEffect(() => {
     if (creating || !closed.current) return;
-    closed.current = false;
+    const how = closed.current;
+    closed.current = null;
+    if (how === "started") return conversation.current?.focus();
     for (const opener of view.current?.querySelectorAll<HTMLElement>("[data-new-session]") ?? []) {
       // Focusing a hidden button does nothing.
       opener.focus();
@@ -61,8 +65,8 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
     setStopped(false);
     setCreating(true);
   }
-  function close() {
-    closed.current = true;
+  function close(how: "cancelled" | "started") {
+    closed.current = how;
     setCreating(false);
   }
 
@@ -75,10 +79,10 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
             <ErrorNotice error={stops.error} />
             {stopped ? <p role="status">You stopped this start before it finished.</p> : null}
           </div>
-          <NewSession projectId={projectId} stops={stops} offerStop onStopped={setStopped} onCancel={close}
+          <NewSession projectId={projectId} stops={stops} offerStop onStopped={setStopped} onCancel={() => close("cancelled")}
             onStarted={(session) => {
               setSelected(session.id);
-              close();
+              close("started");
             }} />
         </div>
       </>
@@ -137,7 +141,7 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
         </ul>
         <p>Each session starts from a task in <button type="button" className="text-button" onClick={onOpenPlan}>Plan</button>.</p>
       </aside>
-      <section className="conversation" aria-label="Conversation">
+      <section className="conversation" aria-label="Conversation" ref={conversation} tabIndex={-1}>
         <select className="session-picker" aria-label="Session" value={selected}
           onChange={(event) => setSelected(event.target.value)}>
           {listed ? null : <option value={selected}>{title(selected)}</option>}

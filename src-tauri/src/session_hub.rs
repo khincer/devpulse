@@ -30,6 +30,14 @@ pub enum Target {
     Session(Uuid),
 }
 
+/// What is certain after [`SessionHub::end_project`].
+pub struct EndedProject {
+    /// `Ok` if no provider has consent any more.
+    pub consent: Result<(), SessionError>,
+    /// `Ok` if every session is known to have stopped.
+    pub stopped: Result<(), SessionError>,
+}
+
 pub struct SessionHub<R> {
     repository: R,
     /// At most one for each provider.
@@ -205,8 +213,8 @@ impl<R: SessionRepository> SessionHub<R> {
     }
 
     /// Withdraws every consent for a project and stops its sessions.
-    pub async fn end_project(&self, project_id: Uuid) -> Result<(), SessionError> {
-        let mut result = Ok(());
+    pub async fn end_project(&self, project_id: Uuid) -> EndedProject {
+        let mut consent = Ok(());
         for service in &self.services {
             // First, so that nothing can start while the others stop.
             let provider = service.provider.kind();
@@ -214,10 +222,11 @@ impl<R: SessionRepository> SessionHub<R> {
                 self.repository
                     .set_grant(project_id, provider, false, String::new(), 0);
             if let Err(error) = withdrawn.await {
-                result = Err(error);
+                consent = Err(error);
             }
         }
-        self.stop_project(project_id).await.and(result)
+        let stopped = self.stop_project(project_id).await;
+        EndedProject { consent, stopped }
     }
 
     /// Whether a project has a session that may be running, also if that cannot be read.

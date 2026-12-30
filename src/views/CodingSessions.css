@@ -24,6 +24,7 @@
 .session-state[data-tone="bad"] { color: var(--bad); }
 
 .conversation { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; }
+.conversation:focus-visible { outline-offset: -3px; }
 .conversation-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-inline-size: 0; padding: 12px 24px; }
 .conversation-title { min-inline-size: 0; }
 .conversation-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -74,7 +75,8 @@
 .new-session-panel > div:not(:empty):first-child { margin-block-end: 14px; }
 .new-session { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px; max-inline-size: 560px; }
 .new-session > fieldset { inline-size: 100%; }
-.new-session legend:focus-visible { outline-offset: 2px; }
+.new-session > fieldset > .button { justify-self: start; }
+.new-session :is(legend, h3):focus-visible { outline-offset: 2px; }
 .provider-choice { display: grid; gap: 8px; }
 .new-session .provider-choice > legend { margin-block-end: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }
 .new-session .provider-choice label { display: flex; align-items: center; gap: 9px; inline-size: fit-content; color: var(--text); font-size: 14px; font-weight: 600; }

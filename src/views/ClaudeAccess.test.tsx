@@ -11,6 +11,7 @@ const backend = vi.hoisted(() => ({
   checks: 0,
   release: null as (() => void) | null,
   hold: false,
+  broken: false,
   granted: false,
   outdated: false,
   refusal: null as Error | null,
@@ -21,9 +22,11 @@ vi.mock("../desktop", () => ({ desktop: {
   getClaudeReadiness: async () => {
     backend.checks += 1;
     if (backend.hold) await new Promise<void>((resolve) => { backend.release = resolve; });
+    if (backend.broken) throw new Error("The desktop backend is unavailable.");
     return backend.readiness;
   },
   getSessionGrant: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
     if (backend.outdated) throw Object.assign(new Error("What you agree to has changed."), { code: "disclosure_outdated" });
     return backend.granted ? { project_id: "p", provider: "claude", generation: "g", root: "D:/demo" } : null;
   },
@@ -39,7 +42,7 @@ vi.mock("../desktop", () => ({ desktop: {
 
 beforeEach(() => Object.assign(backend, {
   readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" },
-  checks: 0, release: null, hold: false, granted: false, outdated: false, refusal: null, ignored: false, consents: [],
+  checks: 0, release: null, hold: false, broken: false, granted: false, outdated: false, refusal: null, ignored: false, consents: [],
 }));
 afterEach(cleanup);
 
@@ -51,6 +54,7 @@ function Harness() {
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>);
+  return client;
 }
 const allow = () => screen.findByRole("button", { name: "Allow Claude in this project" });
 const status = () => screen.getByRole("status").textContent;
@@ -59,7 +63,8 @@ it.each<[ClaudeReadiness["state"], string | null, string]>([
   ["not_installed", null, "Claude Code isn't installed. Install it, then check again."],
   ["unsupported_install", null, "Devpulse needs the native Claude Code for Windows."],
   ["not_signed_in", "2.1.350", "Claude Code isn't signed in. Run claude auth login in a terminal, then check again."],
-  ["unsupported_sign_in", "2.1.350", "Devpulse uses only a Claude subscription sign-in, so it won't use this API key."],
+  ["unsupported_sign_in", "2.1.350",
+    "Devpulse uses only a Claude subscription sign-in, so it won't use the current one. Run claude auth login in a terminal, then check again."],
   ["version_not_verified", "2.2.0",
     "Claude Code 2.2.0 hasn't been verified with Devpulse yet. Verified version: 2.1.350."],
   ["untrusted_executable", null,
@@ -134,6 +139,45 @@ it.each([
   expect((await screen.findByRole("alert")).textContent).toBe(message);
   expect(screen.queryByText(/Claude is on for this project/)).toBeNull();
   expect(await allow()).toBeTruthy();
+});
+
+it("reports a check that fails after it was asked for again", async () => {
+  backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350" };
+  mount();
+  const again = await screen.findByRole("button", { name: "Check again" });
+  backend.broken = true;
+  await userEvent.click(again);
+  expect((await screen.findByRole("alert")).textContent).toBe("The desktop backend is unavailable.");
+  expect(screen.queryByText(/isn't installed/)).toBeNull();
+  backend.broken = false;
+  backend.readiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350" };
+  await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await allow();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps outdated terms and their button in place while the consent is read again", async () => {
+  backend.outdated = true;
+  const client = mount();
+  const button = await allow();
+  button.focus();
+  let removed = false;
+  const observer = new MutationObserver(() => { removed ||= !button.isConnected; });
+  observer.observe(document.body, { childList: true, subtree: true });
+  await client.invalidateQueries({ queryKey: ["session-grant"] });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  observer.disconnect();
+  expect(removed).toBe(false);
+  expect(document.activeElement).toBe(button);
+});
+
+it("says before turning Claude off that its running sessions stop", async () => {
+  backend.granted = true;
+  mount();
+  const button = await screen.findByRole("button", { name: "Turn off Claude for this project" });
+  const warning = screen.getByText("Turning Claude off also stops its running sessions in this project.");
+  expect(warning.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(button.getAttribute("aria-describedby")).toBe(warning.id);
 });
 
 it("can withdraw consent even when Claude can't be used", async () => {

@@ -21,9 +21,16 @@ const backend = vi.hoisted(() => ({
   hold: false,
   stops: [] as string[],
   noTasks: false,
+  ran: false,
+  onStart: null as (() => void) | null,
+  projects: null as Promise<void> | null,
+  list: null as Promise<void> | null,
 }));
 vi.mock("../desktop", () => ({ desktop: {
-  listProjects: async () => [{ id: "p", name: "Demo", root_path: "\\\\?\\D:\\demo", trusted: backend.trusted }],
+  listProjects: async () => {
+    await backend.projects;
+    return [{ id: "p", name: "Demo", root_path: "\\\\?\\D:\\demo", trusted: backend.trusted }];
+  },
   getProjectPlan: async () => ({ milestones: [], tasks: backend.noTasks ? [] : [
     { id: "t", input: { title: "Fix the login form" } }, { id: "u", input: { title: "Write the changelog" } },
   ] }),
@@ -34,10 +41,11 @@ vi.mock("../desktop", () => ({ desktop: {
     if (enabled) backend.grants.add(provider); else backend.grants.delete(provider);
     return enabled ? { provider } : null;
   },
-  listCodingSessions: async () => structuredClone(backend.sessions),
+  listCodingSessions: async () => { await backend.list; return structuredClone(backend.sessions); },
   listSessionTitles: async () => backend.sessions.map(({ id }) => ({ session_id: id, title: `Title of ${id}` })),
   startCodingSession: async (_p: string, task: string, provider: string, key: string, prompt: string) => {
     backend.starts.push({ task, provider, key, prompt });
+    backend.onStart?.();
     const id = `s${backend.starts.length}`;
     const session = { id, run_id: `r-${id}`, provider, root: "D:/demo", state: "starting", outcome: "none" } as CodingSession;
     if (backend.hold) {
@@ -57,12 +65,15 @@ vi.mock("../desktop", () => ({ desktop: {
     backend.release?.();
   },
   getSessionSnapshot: async (_p: string, id: string) => ({
-    session: backend.sessions.find((item) => item.id === id) ?? { id, state: "idle", outcome: "failed" }, approvals: [],
+    session: backend.sessions.find((item) => item.id === id) ?? { id, root: "D:/demo", state: "idle", outcome: "failed" }, approvals: [],
     cursor: { log_id: "l", session_id: id, schema_version: 3, after_seq: "0", as_of_seq: "0" },
   }),
   getSessionEvents: async (_p: string, cursor: unknown) => ({
     cursor, has_more: false,
-    events: backend.refused ? [{ id: "e", payload: { type: "error_reported", message: backend.refused } }] : [],
+    events: [
+      ...backend.ran ? [{ id: "r", payload: { type: "state_changed", state: "running", outcome: "none" } }] : [],
+      ...backend.refused ? [{ id: "e", payload: { type: "error_reported", message: backend.refused } }] : [],
+    ],
   }),
   getSessionPrompts: async () => ({ prompts: [], has_more: false }),
   listSessionApprovals: async () => [],
@@ -72,7 +83,7 @@ beforeEach(() => {
   Object.assign(backend, {
     trusted: true, readiness: { ...ready, state: "gate_closed", version: null }, checks: 0,
     grants: new Set(["fake"]), consents: [], starts: [], sessions: [], failure: null, refused: null, release: null,
-    hold: false, stops: [], noTasks: false,
+    hold: false, stops: [], noTasks: false, ran: false, onStart: null, projects: null, list: null,
   });
 });
 afterEach(cleanup);
@@ -252,6 +263,181 @@ it("says what to do when the project has no tasks", async () => {
   await openFromSessions();
   expect(await screen.findByText(/This project has no tasks yet/)).toBeTruthy();
   expect(screen.queryByLabelText("Initial prompt")).toBeNull();
+});
+
+async function reviewClaude() {
+  backend.readiness = ready;
+  backend.grants.add("claude");
+  const client = await openFromTask();
+  await userEvent.click(await screen.findByRole("radio", { name: "Claude" }));
+  await review();
+  return client;
+}
+
+it("checks Claude Code again after a refused start and says what changed", async () => {
+  await reviewClaude();
+  expect(backend.checks).toBe(1);
+  backend.refused = "The installed version of Claude Code was not checked for Devpulse, so it was not started.";
+  backend.onStart = () => { backend.readiness = { ...ready, state: "version_not_verified", version: "2.2.0" }; };
+  await userEvent.click(button("Start session"));
+  expect(await screen.findByText(/Claude Code 2.2.0 hasn't been verified/)).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(backend.refused);
+  expect(document.body.textContent).not.toContain("Claude Code 2.1.350");
+  expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Check again" })).toHaveLength(1);
+  expect(backend.checks).toBe(2);
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+
+  Object.assign(backend, { readiness: ready, refused: null, onStart: null });
+  await userEvent.click(button("Check again"));
+  expect((await prompt()).value).toBe("Find the bug");
+  expect(button("Review").disabled).toBe(false);
+});
+
+it("hides the old version while it checks, and keeps offering another check", async () => {
+  await reviewClaude();
+  backend.refused = "Claude is already working in this project.";
+  let answer = (_: ClaudeReadiness) => {};
+  backend.onStart = () => {
+    backend.readiness = new Promise<ClaudeReadiness>((resolve) => { answer = resolve; }) as unknown as ClaudeReadiness;
+  };
+  await userEvent.click(button("Start session"));
+  await screen.findByText("Checking Claude Code…");
+  expect(facts()).toMatchObject({ Version: "Checking…", Prompt: "Find the bug" });
+  expect(button("Start session").matches(":disabled")).toBe(true);
+  expect(button("Checking…").disabled).toBe(true);
+  await act(async () => answer({ ...ready, version: "2.1.351" }));
+  await waitFor(() => expect(facts()).toMatchObject({ Version: "Claude Code 2.1.351" }));
+  expect(button("Check again").disabled).toBe(false);
+  expect(screen.getByRole("alert").textContent).toBe(backend.refused);
+  await waitFor(() => expect(document.activeElement).toBe(button("Start session")));
+  expect(backend.checks).toBe(2);
+});
+
+it("does not check Claude Code because of a simulation or a lost response", async () => {
+  await openFromTask();
+  await review();
+  backend.refused = "The simulator is missing.";
+  await userEvent.click(button("Start session"));
+  await screen.findByText("The simulator is missing.");
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  cleanup();
+  backend.refused = null;
+  backend.checks = 0;
+  await reviewClaude();
+  backend.failure = new Error("The reply was lost.");
+  await userEvent.click(button("Start session"));
+  await screen.findByText("The reply was lost.");
+  expect(backend.checks).toBe(1);
+});
+
+it("opens a session that ran and then failed instead of calling it not started", async () => {
+  Object.assign(backend, { ran: true, refused: "The run failed." });
+  const open = vi.fn();
+  wrap(<TaskSessions projectId="p" taskId="t" onOpenSession={open} />);
+  await screen.findByText("No linked sessions.");
+  await userEvent.click(button("New session"));
+  await review();
+  await userEvent.click(button("Start session"));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("s1"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Review session")).toBeNull();
+});
+
+it.each(["prompt", "task", "provider"])("uses a new key when the %s changed after a lost response", async (change) => {
+  backend.readiness = ready;
+  backend.grants.add("claude");
+  await openFromSessions();
+  await userEvent.selectOptions(await screen.findByLabelText("Task"), "Fix the login form");
+  await screen.findByRole("radio", { name: "Claude" });
+  await review();
+  backend.failure = new Error("The reply was lost.");
+  await userEvent.click(button("Start session"));
+  await screen.findByText("The reply was lost.");
+  await userEvent.click(button("Back"));
+  if (change === "prompt") await userEvent.type(await prompt(), " now");
+  else if (change === "task") await userEvent.selectOptions(screen.getByLabelText("Task"), "Write the changelog");
+  else await userEvent.click(screen.getByRole("radio", { name: "Claude" }));
+  backend.failure = null;
+  await userEvent.click(button("Review"));
+  await userEvent.click(button("Start session"));
+  await waitFor(() => expect(backend.starts).toHaveLength(2));
+  expect(backend.starts[1].key).not.toBe(backend.starts[0].key);
+});
+
+it("removes the review step when consent is withdrawn meanwhile", async () => {
+  const client = await reviewClaude();
+  expect(button("Start session")).toBeTruthy();
+  backend.grants.delete("claude");
+  await act(() => client.invalidateQueries({ queryKey: ["session-grant"] }));
+  expect(await screen.findByRole("button", { name: "Allow Claude in this project" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+  expect(screen.queryByText("Review session")).toBeNull();
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+});
+
+it("says before disabling simulated sessions that running ones stop", async () => {
+  await openFromTask();
+  const disable = await screen.findByRole("button", { name: "Disable simulated sessions" });
+  const warning = screen.getByText("Turning them off also stops the running ones in this project.");
+  expect(disable.getAttribute("aria-describedby")).toBe(warning.id);
+});
+
+it("keeps focus in the form while the project loads or is not trusted", async () => {
+  let loaded = () => {};
+  backend.projects = new Promise((resolve) => { loaded = resolve; });
+  await openFromSessions();
+  expect(document.activeElement?.textContent).toBe("New session");
+  expect(screen.getByText("Loading project…")).toBeTruthy();
+  await act(async () => loaded());
+  await screen.findByLabelText("Task");
+  await waitFor(() => expect(document.activeElement?.tagName).toBe("LEGEND"));
+  cleanup();
+  Object.assign(backend, { trusted: false, projects: null });
+  await openFromSessions();
+  await screen.findByText(/Trust this folder/);
+  expect(document.activeElement?.textContent).toBe("New session");
+});
+
+it("moves focus to the opened conversation after a start from Sessions", async () => {
+  await openFromSessions();
+  await userEvent.selectOptions(await screen.findByLabelText("Task"), "Fix the login form");
+  await review();
+  await userEvent.click(button("Start session"));
+  const conversation = await screen.findByRole("region", { name: "Conversation" });
+  await waitFor(() => expect(document.activeElement).toBe(conversation));
+});
+
+it("offers to stop only the start of this form", async () => {
+  backend.hold = true;
+  const client = await openFromSessions();
+  await userEvent.selectOptions(await screen.findByLabelText("Task"), "Fix the login form");
+  await review();
+  await userEvent.click(button("Start session"));
+  // Another provider's session appears at the same moment.
+  backend.sessions.unshift({ ...backend.sessions[0], id: "other", run_id: "r-other", provider: "claude" });
+  backend.sessions.pop();
+  await act(() => client.invalidateQueries({ queryKey: ["coding-sessions"] }));
+  expect(screen.queryByRole("button", { name: "Stop this start" })).toBeNull();
+  await act(async () => backend.release?.());
+});
+
+it("does not offer to stop a session that it cannot tell from its own start", async () => {
+  let listed = () => {};
+  backend.list = new Promise((resolve) => { listed = resolve; });
+  // A session that is already running, but that the form does not know of yet.
+  backend.sessions = [{ id: "old", run_id: "r-old", provider: "fake", root: "D:/demo", state: "running", outcome: "none" } as CodingSession];
+  const client = wrap(<CodingSessions projectId="p" sessionId="old" onOpenPlan={vi.fn()} />);
+  await userEvent.click(screen.getAllByRole("button", { name: "New session" })[0]);
+  await userEvent.selectOptions(await screen.findByLabelText("Task"), "Fix the login form");
+  await review();
+  backend.hold = true;
+  await userEvent.click(button("Start session"));
+  await act(async () => listed());
+  await screen.findByText(/This can take up to 20 seconds/);
+  await waitFor(() => expect(client.isFetching({ queryKey: ["coding-sessions"] })).toBe(0));
+  expect(screen.queryByRole("button", { name: "Stop this start" })).toBeNull();
+  await act(async () => backend.release?.());
 });
 
 it("can stop a slow start from Sessions", async () => {

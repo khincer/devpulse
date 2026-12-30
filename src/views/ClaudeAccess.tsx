@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { ClaudeReadiness } from "../desktop";
@@ -25,7 +25,7 @@ function explain({ state, version, verified_version: verified }: ClaudeReadiness
     case "not_signed_in":
       return <>Claude Code isn't signed in. Run <code>claude auth login</code> in a terminal, then check again.</>;
     case "unsupported_sign_in":
-      return "Devpulse uses only a Claude subscription sign-in, so it won't use this API key.";
+      return <>Devpulse uses only a Claude subscription sign-in, so it won't use the current one. Run <code>claude auth login</code> in a terminal, then check again.</>;
     case "version_not_verified":
       return `${version ? `Claude Code ${version}` : "This version of Claude Code"} hasn't been verified with Devpulse yet. Verified version: ${verified}.`;
     case "untrusted_executable":
@@ -43,6 +43,11 @@ function explain({ state, version, verified_version: verified }: ClaudeReadiness
   }
 }
 
+/** Whether the latest check finished and found that Claude can be used. A failed one keeps its older answer. */
+export function isClaudeReady(check: ReturnType<typeof useClaudeReadiness>) {
+  return check.isSuccess && !check.isFetching && check.data.state === "ready";
+}
+
 /** Says whether Claude can be used in a project, and asks for consent once it can. */
 export function ClaudeAccess({ check, consent, onAct }: {
   check: ReturnType<typeof useClaudeReadiness>;
@@ -50,19 +55,22 @@ export function ClaudeAccess({ check, consent, onAct }: {
   /** Called with the used control before it is disabled. */
   onAct?: (control: HTMLElement) => void;
 }) {
-  const problem = check.data && explain(check.data);
-  const ready = !check.isFetching && check.data?.state === "ready";
+  const id = useId();
+  const problem = check.isSuccess ? explain(check.data) : null;
+  const ready = isClaudeReady(check);
   const status = check.isFetching ? "Checking Claude Code…"
     : problem ? problem
     : consent.isLoading ? "Loading the consent for this project…"
     : consent.enabled ? "Claude is on for this project."
-    : consent.outdated ? consent.outdated.message
+    : check.isError ? null
+    : consent.outdated ? consent.outdated
     : consent.isKnown ? "Read this before you allow Claude in this project." : null;
 
   return (
     <>
       <p role="status">{status}</p>
-      {problem ? (
+      <ErrorNotice error={check.isFetching ? null : check.error} />
+      {problem || check.isError ? (
         <button type="button" className="button secondary compact" disabled={check.isFetching} onClick={(event) => {
           onAct?.(event.currentTarget);
           void check.refetch();
@@ -84,10 +92,14 @@ export function ClaudeAccess({ check, consent, onAct }: {
         </>
       ) : null}
       {consent.enabled ? (
-        <button type="button" className="button secondary compact" disabled={consent.saving} onClick={(event) => {
-          onAct?.(event.currentTarget);
-          void consent.change(false);
-        }}>Turn off Claude for this project</button>
+        <>
+          <p id={id}>Turning Claude off also stops its running sessions in this project.</p>
+          <button type="button" className="button secondary compact" aria-describedby={id} disabled={consent.saving}
+            onClick={(event) => {
+              onAct?.(event.currentTarget);
+              void consent.change(false);
+            }}>Turn off Claude for this project</button>
+        </>
       ) : null}
       <ErrorNotice error={consent.error} />
     </>

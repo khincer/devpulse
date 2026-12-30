@@ -92,12 +92,18 @@ pub(crate) async fn remove_project(
     }
     let _activity = state.lock_activity(project_id).await;
     // Removal is refused below as long as a session is not known to have stopped.
-    if state.sessions.end_project(project_id).await.is_err() {
+    let ended = state.sessions.end_project(project_id).await;
+    if ended.consent.is_err() {
+        tracing::warn!("Session consent could not be withdrawn before the project's removal");
+    }
+    if ended.stopped.is_err() {
         tracing::warn!("Session stop could not be confirmed before the project's removal");
     }
     crate::coding_sessions::changed(&app, project_id);
     let removed = state.projects.remove_project(project_id).await;
-    removed.map(|()| true).map_err(project_removal::refused)
+    removed
+        .map(|()| true)
+        .map_err(|error| project_removal::refused(error, ended.consent.is_ok()))
 }
 
 async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {

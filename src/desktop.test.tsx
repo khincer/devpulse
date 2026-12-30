@@ -28,8 +28,11 @@ it("does not invent a code when the backend never answered", async () => {
 it("says that sessions were turned off when a project could not be removed after that", async () => {
   for (const code of ["project_sessions_active", "project_removal_failed"]) {
     const error = await desktop.removeProject(code).catch((reason: unknown) => reason);
-    expect((error as Error).message).toMatch(/wasn't removed.*turned sessions off for this project/);
+    expect((error as Error).message).toMatch(/wasn't removed.*Sessions are now turned off for this project/);
   }
+  const unsure = await desktop.removeProject("project_removal_unconfirmed").catch((reason: unknown) => reason);
+  expect((unsure as Error).message).toMatch(/wasn't removed.*couldn't confirm that sessions were turned off/);
+  expect((unsure as Error).message).not.toMatch(/now turned off/);
 });
 
 it("asks for consent without naming one provider", async () => {

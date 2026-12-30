@@ -12,11 +12,13 @@ pub(crate) fn question(name: &str, folder: &str, active: bool) -> String {
     )
 }
 
-/// The error of a removal that failed after the project's sessions were turned off. Other errors
-/// can also come from before that, so the window could not tell what has changed.
-pub(crate) fn refused(error: CoreError) -> CoreError {
+/// The error of a removal that failed after Devpulse tried to turn the project's sessions off.
+/// The window says that they are off, so it must know whether that is certain: `withdrawn`.
+pub(crate) fn refused(error: CoreError, withdrawn: bool) -> CoreError {
     match error {
-        CoreError::ProjectSessionsActive | CoreError::ProjectNotFound => error,
+        CoreError::ProjectNotFound => error,
+        _ if !withdrawn => CoreError::ProjectRemovalUnconfirmed,
+        CoreError::ProjectSessionsActive => error,
         _ => CoreError::ProjectRemovalFailed,
     }
 }

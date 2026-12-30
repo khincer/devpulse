@@ -112,7 +112,12 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
         ) : null}
       </div>
       {open ? (
-        <NewSession projectId={projectId} taskId={taskId} stops={stops} onStopped={setStopped} onStarted={close}
+        <NewSession projectId={projectId} taskId={taskId} stops={stops} onStopped={setStopped}
+          onStarted={(session) => {
+            close();
+            // It ran and failed before its answer arrived, so its activity says more than this list.
+            if (session.outcome === "failed") onOpenSession?.(session.id);
+          }}
           onCancel={close} onDraftChange={onDraftChange} />
       ) : null}
       <div className="form-fields session-link">

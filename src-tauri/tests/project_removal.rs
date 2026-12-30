@@ -20,10 +20,14 @@ fn the_question_says_that_active_sessions_are_stopped_only_if_there_are_any() {
 }
 
 #[test]
-fn a_refusal_after_sessions_were_turned_off_never_reads_like_an_earlier_one() {
+fn a_refusal_says_that_sessions_are_off_only_if_that_is_certain() {
     use CoreError::*;
-    assert_eq!(refused(ProjectSessionsActive), ProjectSessionsActive);
-    assert_eq!(refused(ProjectNotFound), ProjectNotFound);
-    // The window says that sessions were turned off for this one only.
-    assert_eq!(refused(Storage), ProjectRemovalFailed);
+    assert_eq!(refused(ProjectSessionsActive, true), ProjectSessionsActive);
+    assert_eq!(refused(Storage, true), ProjectRemovalFailed);
+    for error in [ProjectSessionsActive, Storage] {
+        assert_eq!(refused(error, false), ProjectRemovalUnconfirmed);
+    }
+    for withdrawn in [true, false] {
+        assert_eq!(refused(ProjectNotFound, withdrawn), ProjectNotFound);
+    }
 }

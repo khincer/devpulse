@@ -652,7 +652,8 @@ async fn removing_a_project_ends_its_sessions_and_lets_none_start_meanwhile() {
     let start = app.start_with(0, Simulation, Uuid::new_v4(), "Explain");
     let remove = async {
         reached.notified().await;
-        app.hub.end_project(project).await.unwrap();
+        let ended = app.hub.end_project(project).await;
+        assert_eq!((ended.consent, ended.stopped), (Ok(()), Ok(())));
         go.notify_one();
     };
     let (started, ()) = tokio::join!(start, remove);
@@ -661,6 +662,22 @@ async fn removing_a_project_ends_its_sessions_and_lets_none_start_meanwhile() {
     assert_eq!(app.consent(Claude).await, None);
     assert!(!app.hub.has_active(project).await);
     app.world.repo.remove_project(project).await.unwrap();
+}
+
+#[tokio::test]
+async fn ending_a_project_tells_a_failed_stop_from_consent_that_was_not_withdrawn() {
+    let (simulation, first) = scripted(false);
+    let app = App::new(1, |_| vec![first, scripted(true).1]).await;
+    app.start(0, Simulation, "Explain").await;
+    simulation.script(|s| s.fail_before = true);
+    let ended = app.hub.end_project(app.project(0)).await;
+    assert_eq!(ended.consent, Ok(()));
+    assert_eq!(ended.stopped, Err(SessionError::Unavailable));
+    assert_eq!(app.consent(Simulation).await, None);
+
+    // Nothing can be stored for a project that does not exist.
+    let ended = app.hub.end_project(Uuid::new_v4()).await;
+    assert_eq!(ended.consent, Err(SessionError::NotFound));
 }
 
 // Replies
