@@ -75,7 +75,7 @@
 .new-session-panel > div:not(:empty):first-child { margin-block-end: 14px; }
 .new-session { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 10px; max-inline-size: 560px; }
 .new-session > fieldset { inline-size: 100%; }
-.new-session > fieldset > .button { justify-self: start; }
+.new-session :is(fieldset, .provider-choice) > .button { justify-self: start; }
 .new-session :is(legend, h3):focus-visible { outline-offset: 2px; }
 .provider-choice { display: grid; gap: 8px; }
 .new-session .provider-choice > legend { margin-block-end: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }

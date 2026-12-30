@@ -73,6 +73,8 @@ export function NewSession(props: NewSessionProps) {
   const check = useClaudeReadiness(trusted);
   // Until the gate is known to be open, nothing on screen says that Claude exists.
   const offersClaude = Boolean(check.data && check.data.state !== "gate_closed");
+  // Stays while it is checked again, so that the button keeps its place.
+  const firstCheckFailed = !check.data && check.errorUpdateCount > 0;
   const consents: Record<SessionProviderKind, SessionConsent> = {
     fake: useSessionConsent(projectId, "fake", trusted),
     claude: useSessionConsent(projectId, "claude", trusted && offersClaude),
@@ -81,7 +83,8 @@ export function NewSession(props: NewSessionProps) {
   const [choice, setChoice] = useState<SessionProviderKind>("fake");
   const [chosenTask, setChosenTask] = useState(taskId ?? "");
   const [prompt, setPrompt] = useState("");
-  const [reviewing, setReviewing] = useState(false);
+  /** The provider whose session is being reviewed. */
+  const [reviewing, setReviewing] = useState<SessionProviderKind | null>(null);
   /** The runs that existed before the pending start, or null if they were not known. */
   const [starting, setStarting] = useState<{ known: ReadonlySet<string> | null } | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -94,12 +97,12 @@ export function NewSession(props: NewSessionProps) {
   const consent = consents[provider];
   const checking = provider === "claude" && (rechecking || check.isFetching);
   // A check that runs during the review keeps the step open, but nothing can start until it is done.
-  const usable = trusted && consent.enabled && (provider === "fake" || isClaudeReady(check) || (reviewing && checking));
+  const usable = trusted && consent.enabled && (provider === "fake" || isClaudeReady(check) || (reviewing === "claude" && checking));
   const tasks = plan.data?.tasks ?? [];
   const task = tasks.find((item) => item.id === chosenTask);
   const tooLong = promptTooLong(prompt);
   const complete = usable && Boolean(task) && Boolean(prompt.trim()) && !tooLong;
-  const review = reviewing && complete;
+  const review = reviewing === provider && complete;
   const busy = starting !== null || consents.fake.saving || consents.claude.saving;
 
   const heading = useRef<HTMLElement>(null);
@@ -131,7 +134,7 @@ export function NewSession(props: NewSessionProps) {
   function act(control: HTMLElement) {
     returnFocusTo(control);
     clearError();
-    setReviewing(false);
+    setReviewing(null);
   }
   function clearError() {
     setError(null);
@@ -142,7 +145,7 @@ export function NewSession(props: NewSessionProps) {
   async function recheck() {
     setRechecking(true);
     const { data, isSuccess } = await check.refetch();
-    if (!isSuccess || data.state !== "ready") setReviewing(false);
+    if (!isSuccess || data.state !== "ready") setReviewing((current) => current === "claude" ? null : current);
     setRechecking(false);
   }
 
@@ -202,7 +205,7 @@ export function NewSession(props: NewSessionProps) {
     if (!complete) return;
     if (review) return void start((event.nativeEvent as SubmitEvent).submitter);
     clearError();
-    setReviewing(true);
+    setReviewing(provider);
   }
 
   const known = starting?.known;
@@ -272,7 +275,14 @@ export function NewSession(props: NewSessionProps) {
               <div className="provider-choice">
                 <strong>{providers.fake.name}</strong>
                 <p>{providers.fake.about}</p>
-                {check.isPending ? <p role="status">Checking which agents are available…</p> : null}
+                {check.isFetching ? <p role="status">Checking which agents are available…</p> : null}
+                <ErrorNotice error={check.error} />
+                {firstCheckFailed ? (
+                  <button type="button" className="button secondary compact" disabled={check.isFetching} onClick={(event) => {
+                    returnFocusTo(event.currentTarget);
+                    void check.refetch();
+                  }}>{check.isFetching ? "Checking…" : "Check again"}</button>
+                ) : null}
               </div>
             )}
             <div className="provider-access" ref={access} tabIndex={-1} role="group" aria-label={`${name} access`}>
@@ -316,7 +326,7 @@ export function NewSession(props: NewSessionProps) {
               <button type="submit" key="start" className="button primary" disabled={checking}>{starting ? "Starting…" : "Start session"}</button>
               <button type="button" className="button secondary" onClick={() => {
                 clearError();
-                setReviewing(false);
+                setReviewing(null);
               }}>Back</button>
             </>
           ) : usable && (taskId || tasks.length > 0) ? (

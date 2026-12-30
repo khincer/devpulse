@@ -10,6 +10,7 @@ const ready: ClaudeReadiness = { state: "ready", version: "2.1.350", verified_ve
 const backend = vi.hoisted(() => ({
   trusted: true,
   readiness: null as ClaudeReadiness | null,
+  readinessFailure: null as Error | null,
   checks: 0,
   grants: new Set<string>(),
   consents: [] as unknown[][],
@@ -34,7 +35,11 @@ vi.mock("../desktop", () => ({ desktop: {
   getProjectPlan: async () => ({ milestones: [], tasks: backend.noTasks ? [] : [
     { id: "t", input: { title: "Fix the login form" } }, { id: "u", input: { title: "Write the changelog" } },
   ] }),
-  getClaudeReadiness: async () => { backend.checks += 1; return backend.readiness; },
+  getClaudeReadiness: async () => {
+    backend.checks += 1;
+    if (backend.readinessFailure) throw backend.readinessFailure;
+    return backend.readiness;
+  },
   getSessionGrant: async (_p: string, provider: string) => backend.grants.has(provider) ? { provider } : null,
   setSessionEnabled: async (p: string, provider: string, enabled: boolean, version: number) => {
     backend.consents.push([p, provider, enabled, version]);
@@ -81,7 +86,7 @@ vi.mock("../desktop", () => ({ desktop: {
 
 beforeEach(() => {
   Object.assign(backend, {
-    trusted: true, readiness: { ...ready, state: "gate_closed", version: null }, checks: 0,
+    trusted: true, readiness: { ...ready, state: "gate_closed", version: null }, readinessFailure: null, checks: 0,
     grants: new Set(["fake"]), consents: [], starts: [], sessions: [], failure: null, refused: null, release: null,
     hold: false, stops: [], noTasks: false, ran: false, onStart: null, projects: null, list: null,
   });
@@ -312,6 +317,41 @@ it("hides the old version while it checks, and keeps offering another check", as
   expect(screen.getByRole("alert").textContent).toBe(backend.refused);
   await waitFor(() => expect(document.activeElement).toBe(button("Start session")));
   expect(backend.checks).toBe(2);
+});
+
+it("shows a first check that failed, and offers another without naming Claude", async () => {
+  backend.readinessFailure = new Error("The check did not answer.");
+  await openFromTask();
+  await prompt();
+  expect((await screen.findByRole("alert")).textContent).toBe("The check did not answer.");
+  expect(document.body.textContent).not.toMatch(/Claude/);
+  await userEvent.click(button("Check again"));
+  await waitFor(() => expect(backend.checks).toBe(2));
+  expect((await screen.findByRole("alert")).textContent).toBe("The check did not answer.");
+  await waitFor(() => expect(document.activeElement).toBe(button("Check again")));
+
+  Object.assign(backend, { readinessFailure: null, readiness: ready });
+  await userEvent.click(button("Check again"));
+  expect(await screen.findByRole("radio", { name: "Claude" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps the review of a simulation open when a pending check of Claude ends", async () => {
+  await reviewClaude();
+  backend.refused = "Claude is already working in this project.";
+  let answer = (_: ClaudeReadiness) => {};
+  backend.onStart = () => {
+    backend.readiness = new Promise<ClaudeReadiness>((resolve) => { answer = resolve; }) as unknown as ClaudeReadiness;
+  };
+  await userEvent.click(button("Start session"));
+  await screen.findByText("Checking Claude Code…");
+  await userEvent.click(button("Back"));
+  await userEvent.click(screen.getByRole("radio", { name: "Simulation" }));
+  await userEvent.click(button("Review"));
+  await act(async () => answer({ ...ready, state: "not_signed_in" }));
+  expect(facts()).toMatchObject({ Agent: "Simulation" });
+  expect(button("Start session").matches(":disabled")).toBe(false);
 });
 
 it("does not check Claude Code because of a simulation or a lost response", async () => {
