@@ -28,6 +28,9 @@ use crate::{
 /// [`PROVIDER_TIMEOUT`].
 const FILE_CHECK_LIMIT: Duration = Duration::from_millis(1000);
 const CONSENT_CHECK_LIMIT: Duration = Duration::from_millis(800);
+/// How long checking an approved request again may take in all. A run whose processes are gone
+/// must be given longer than this to finish serving, see `SupervisorConfig::exit_limit`.
+pub(crate) const RECHECK_LIMIT: Duration = FILE_CHECK_LIMIT.saturating_add(CONSENT_CHECK_LIMIT);
 /// How long a request waits for the run's `init` message. The provider prints that before it
 /// asks, but Devpulse reads the output and the requests separately.
 const INIT_LIMIT: Duration = Duration::from_secs(2);
@@ -36,14 +39,23 @@ const STOPPED: &str = "The run was stopped.";
 const EXPIRED: &str = "Nobody approved this in time.";
 const CHANGED: &str = "The file changed after this was shown to the user. Read it again.";
 
-type Verdict = (Answer, oneshot::Sender<bool>);
+type Verdict = (Answer, oneshot::Sender<Delivery>);
+
+/// What became of an answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Delivery {
+    Confirmed,
+    Unconfirmed,
+    /// The run was being ended, so an approval was not sent.
+    Withheld,
+}
 
 /// The one request that waits for the user. Whoever takes it decides how it ends.
 pub(crate) struct Pending {
     approval_id: Uuid,
     shown: Arc<Shown>,
     deadline: Instant,
-    /// The answer, and where to say whether the helper confirmed it.
+    /// The answer, and where to say what became of it.
     decide: oneshot::Sender<Verdict>,
 }
 
@@ -112,8 +124,12 @@ impl<A: RunAdapter> Supervisor<A> {
             .decide
             .send((answer, delivered))
             .map_err(|_| SessionError::Unavailable)?;
-        if confirmation.await != Ok(true) {
-            return Err(SessionError::Unavailable);
+        match confirmation.await {
+            Ok(Delivery::Confirmed) => {}
+            Ok(Delivery::Withheld) => {
+                return Ok(withdrawn(approval_id, WithdrawnReason::ConnectionLost));
+            }
+            Ok(Delivery::Unconfirmed) | Err(_) => return Err(SessionError::Unavailable),
         }
         Ok(vec![
             SessionEventPayload::ApprovalResolved {
@@ -277,18 +293,28 @@ impl<A: RunAdapter> Supervisor<A> {
         let Ok((reply, confirm)) = decided else {
             return self.deny(run, pipe, STOPPED).await;
         };
-        if reply != Answer::Allow {
+        let doubt = if reply == Answer::Allow {
+            // The run can have been stopped since the last check.
+            if run.is_ending() {
+                let _ = confirm.send(Delivery::Withheld);
+                return self.deny(run, pipe, STOPPED).await;
+            }
+            // Until the helper confirms, it may have denied what the user allowed.
+            &run.uncertain
+        } else {
             run.denied.store(true, Ordering::Release);
-        }
-        // Until the helper confirms, it may have denied what the user allowed.
-        run.uncertain.store(true, Ordering::Release);
-        let confirmed = answer(pipe, run.id, reply).await;
-        if confirmed {
-            run.uncertain.store(false, Ordering::Release);
+            // Nothing is allowed, whatever the helper read. It is only lost.
+            &run.bridge_lost
+        };
+        let before = doubt.swap(true, Ordering::AcqRel);
+        let delivery = if answer(pipe, run.id, reply).await {
+            doubt.store(before, Ordering::Release);
+            Delivery::Confirmed
         } else {
             run.end();
-        }
-        let _ = confirm.send(confirmed);
+            Delivery::Unconfirmed
+        };
+        let _ = confirm.send(delivery);
     }
 }
 

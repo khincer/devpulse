@@ -39,6 +39,7 @@ use crate::{
         user_path, verify,
     },
     claude_policy,
+    run_approvals::RECHECK_LIMIT,
     run_stream::{activity, failure_text, outcome},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunFacts},
 };
@@ -55,6 +56,16 @@ const PROJECT_BUSY: &str =
     "Claude is already working in this project. Wait until it is done, or stop it first.";
 const APP_BUSY: &str =
     "Claude is already working in three projects. Wait until one is done, or stop it first.";
+
+/// The [`SupervisorConfig::exit_limit`] of Claude. Ends before the service gives up on a stop,
+/// and leaves an approval that is being checked enough time to be answered.
+///
+/// [`SupervisorConfig::exit_limit`]: crate::run_supervisor::SupervisorConfig::exit_limit
+pub const EXIT_LIMIT: Duration = Duration::from_secs(3);
+const _: () = assert!(
+    EXIT_LIMIT.as_millis() > RECHECK_LIMIT.as_millis()
+        && EXIT_LIMIT.as_millis() < PROVIDER_TIMEOUT.as_millis()
+);
 
 /// How many runs the app can have at once. A project can have one.
 const RUN_LIMIT: usize = 3;

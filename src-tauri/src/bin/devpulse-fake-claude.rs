@@ -103,6 +103,16 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         "asks_before_init" => denied.extend(helper.edit("toolu_1", "reviewed")?),
+        "request_overtakes_init" => {
+            let input = edit_input("reviewed")?;
+            helper.send_decide("toolu_1", "Edit", &input)?;
+            // Long enough for Devpulse to read the request first.
+            sleep(Duration::from_millis(500));
+            print(&init);
+            use_tool("toolu_1", "Edit", &input);
+            let denied = helper.decided("toolu_1", "Edit", input, apply_edit)?;
+            return Ok(success(denied.as_slice()));
+        }
         "asks_after_bad_init" => {
             print(&changed(init, "api_key")?);
             helper.edit("toolu_1", "reviewed")?;
@@ -156,12 +166,17 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
         }
         "write" => denied.extend(helper.write("toolu_1", "new.txt", "new\n")?),
         "pipe_breaks" => {
-            // Takes the helper's place, and hangs up without asking anything.
-            let server = read_server(Path::new(config))?;
-            let pipe = server["env"]["DEVPULSE_APPROVAL_PIPE"].as_str();
-            fs::OpenOptions::new()
-                .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
-                .open(pipe.ok_or("no pipe")?)?;
+            // Hangs up without asking anything.
+            open_pipe(&read_server(Path::new(config))?)?;
+            wait_forever();
+        }
+        "answer_unconfirmed" => {
+            let pipe = ask_without_confirming(&read_server(Path::new(config))?)?;
+            match detail {
+                "fails" => print_over_budget(),
+                _ => print_success(&[], "result-1"),
+            }
+            drop(pipe);
             wait_forever();
         }
         "helper_dies" => {
@@ -234,11 +249,7 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
         }
         "budget" => {
             use_tool("toolu_1", "Edit", &edit_input("reviewed")?);
-            print(
-                &json!({"type": "result", "subtype": "error_max_budget_usd", "is_error": true,
-                "terminal_reason": "budget_exhausted", "errors": ["Reached maximum budget ($5)"],
-                "permission_denials": [], "num_turns": 1, "uuid": "result-1"}),
-            );
+            print_over_budget();
             return Ok(ExitCode::FAILURE);
         }
         "/init" => {
@@ -379,6 +390,14 @@ fn print_success(denied: &[Value], id: &str) {
     );
 }
 
+fn print_over_budget() {
+    print(
+        &json!({"type": "result", "subtype": "error_max_budget_usd", "is_error": true,
+        "terminal_reason": "budget_exhausted", "errors": ["Reached maximum budget ($5)"],
+        "permission_denials": [], "num_turns": 1, "uuid": "result-1"}),
+    );
+}
+
 fn edit_input(new: &str) -> Outcome<Value> {
     let file = std::env::current_dir()?.join("example.txt");
     // What an earlier edit wrote, if there was one.
@@ -392,6 +411,37 @@ fn edit_input(new: &str) -> Outcome<Value> {
 fn read_server(config: &Path) -> Outcome<Value> {
     let mut config: Value = serde_json::from_slice(&fs::read(config)?)?;
     Ok(config["mcpServers"]["devpulse_approvals"].take())
+}
+
+/// Whatever else is in the file by now, as recorded from the real program.
+fn apply_edit(input: &Value) -> Outcome<()> {
+    let text = |key: &str| input[key].as_str().ok_or("not text");
+    let content = fs::read_to_string("example.txt")?;
+    let edited = content.replacen(text("old_string")?, text("new_string")?, 1);
+    Ok(fs::write("example.txt", edited)?)
+}
+
+/// Takes the helper's place.
+fn open_pipe(server: &Value) -> Outcome<fs::File> {
+    let pipe = server["env"]["DEVPULSE_APPROVAL_PIPE"].as_str();
+    Ok(fs::OpenOptions::new()
+        .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .open(pipe.ok_or("no pipe")?)?)
+}
+
+/// Asks for an edit and reads the answer, but does not confirm it.
+fn ask_without_confirming(server: &Value) -> Outcome<fs::File> {
+    let mut pipe = open_pipe(server)?;
+    let request = json!({"tool_name": "Edit", "input": edit_input("reviewed")?,
+        "tool_use_id": "toolu_1"});
+    let run_id = &server["env"]["DEVPULSE_APPROVAL_RUN"];
+    let frame = json!({"version": 1, "run_id": run_id, "request": request}).to_string();
+    pipe.write_all(&u32::try_from(frame.len())?.to_be_bytes())?;
+    pipe.write_all(frame.as_bytes())?;
+    let mut length = [0; 4];
+    pipe.read_exact(&mut length)?;
+    pipe.read_exact(&mut vec![0; u32::from_be_bytes(length) as usize])?;
+    Ok(pipe)
 }
 
 fn use_tool(id: &str, tool: &str, input: &Value) {
@@ -473,12 +523,7 @@ impl Helper {
     /// Asks for an edit and makes it if it is allowed. Returns what was denied.
     fn edit(&mut self, id: &str, new: &str) -> Outcome<Option<Value>> {
         let input = edit_input(new)?;
-        self.change(id, "Edit", input, |input| {
-            // Whatever else is in the file by now, as recorded from the real program.
-            let old = input["old_string"].as_str().ok_or("not text")?;
-            let content = fs::read_to_string("example.txt")?;
-            Ok(fs::write("example.txt", content.replacen(old, new, 1))?)
-        })
+        self.change(id, "Edit", input, apply_edit)
     }
 
     fn write(&mut self, id: &str, name: &str, content: &str) -> Outcome<Option<Value>> {
@@ -496,6 +541,17 @@ impl Helper {
     ) -> Outcome<Option<Value>> {
         use_tool(id, tool, &input);
         self.send_decide(id, tool, &input)?;
+        self.decided(id, tool, input, apply)
+    }
+
+    /// Waits for the answer to the last request, and makes the change if it is allowed.
+    fn decided(
+        &mut self,
+        id: &str,
+        tool: &str,
+        input: Value,
+        apply: impl FnOnce(&Value) -> Outcome<()>,
+    ) -> Outcome<Option<Value>> {
         let result = self.receive()?;
         let reply = result["content"][0]["text"].as_str().ok_or("no decision")?;
         let reply: Value = serde_json::from_str(reply)?;

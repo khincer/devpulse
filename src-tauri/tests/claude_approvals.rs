@@ -147,6 +147,12 @@ async fn denying_changes_nothing_and_the_run_is_marked_denied() {
     assert_eq!(world.file(), ORIGINAL);
     let target = world.projects[0].folder.join("example.txt");
     let history = world.history(&ended).await;
+    let finished = |payload: &SessionEventPayload| match payload {
+        SessionEventPayload::ToolFinished { call_id, .. } => Some(call_id.clone()),
+        _ => None,
+    };
+    let finished: Vec<String> = history.iter().filter_map(finished).collect();
+    assert_eq!(finished, ["toolu_1", "toolu_2"]);
     for call_id in ["toolu_1", "toolu_2"] {
         let started = SessionEventPayload::ToolStarted {
             call_id: call_id.into(),
@@ -340,6 +346,20 @@ async fn a_request_before_a_valid_start_is_denied_without_being_shown() {
     assert_eq!(world.file(), ORIGINAL);
 }
 
+/// The output and the requests are read separately, so either can come first.
+#[tokio::test]
+async fn a_request_that_overtakes_a_valid_start_is_shown_once_it_is_accepted() {
+    let world = World::new().await;
+    let started = world.start("request_overtakes_init").await;
+    let asked = world.asked(&started).await;
+    assert!(world.session(&started).await.conversation_started);
+    assert_eq!(asked.detail.as_ref().unwrap().after, "reviewed");
+    assert_eq!(world.file(), ORIGINAL);
+    world.reply(&asked, Decision::Once).await.unwrap();
+    assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
+    assert_eq!(world.file(), REVIEWED);
+}
+
 // Lost connections
 
 #[tokio::test]
@@ -378,6 +398,7 @@ async fn a_helper_that_dies_between_requests_never_ends_as_success() {
     let ended = world.settled(&started).await;
     assert_eq!(ending(&ended), UNKNOWN);
     assert_eq!(world.errors(&ended).await, [HELPER_LOST]);
+    assert_eq!(world.output(&ended).await, ["done"]);
     assert_eq!(world.file(), REVIEWED);
 
     // The CLI starts a helper that died again. If that works, nothing was lost.
@@ -388,6 +409,37 @@ async fn a_helper_that_dies_between_requests_never_ends_as_success() {
     assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
     assert_eq!(world.file(), REVIEWED);
     world.assert_nothing_left().await;
+}
+
+/// The answer was sent, but the helper is lost before it says that it read it.
+#[tokio::test]
+async fn only_a_failure_after_a_denial_stands_without_a_confirmation() {
+    const BUDGET: &str = "Reached maximum budget ($5)";
+    const UNCONFIRMED: &str =
+        "Devpulse could not confirm an approval with this run, so its outcome is unknown.";
+    let failed = (SessionState::Idle, RunOutcome::Failed);
+    for (prompt, decision, end, errors) in [
+        ("fails", Decision::Reject, failed, vec![BUDGET]),
+        ("succeeds", Decision::Reject, UNKNOWN, vec![HELPER_LOST]),
+        ("fails", Decision::Once, UNKNOWN, vec![BUDGET, UNCONFIRMED]),
+        ("succeeds", Decision::Once, UNKNOWN, vec![UNCONFIRMED]),
+    ] {
+        let world = World::new().await;
+        let started = world.start(&format!("answer_unconfirmed {prompt}")).await;
+        let asked = world.asked(&started).await;
+        let what = format!("{prompt} {decision:?}");
+        assert!(world.reply(&asked, decision).await.is_err(), "{what}");
+        // Until the run itself has ended, the session is unknown.
+        let ended = eventually("the end of the run", || async {
+            let session = world.session(&started).await;
+            (session.state != SessionState::Unknown).then_some(session)
+        })
+        .await;
+        assert_eq!(ending(&ended), end, "{what}");
+        assert_eq!(world.errors(&ended).await, errors, "{what}");
+        assert_eq!(world.file(), ORIGINAL);
+        world.assert_nothing_left().await;
+    }
 }
 
 #[tokio::test]

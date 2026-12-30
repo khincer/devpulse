@@ -11,6 +11,7 @@ mod support;
 
 use devpulse_core::*;
 use devpulse_desktop::{
+    approval_ipc::ApprovalRequest,
     claude_provider::{ClaudeAdapter, CliSource, LaunchLimits, StoredProjects, remove_leftovers},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunDraft, RunFacts, SupervisorConfig},
 };
@@ -578,6 +579,19 @@ async fn replayed_messages_are_not_stored_again() {
 }
 
 // How runs end
+
+#[tokio::test]
+async fn an_edit_without_a_change_is_refused() {
+    let world = World::new().await;
+    let request = ApprovalRequest {
+        tool_name: "Edit".into(),
+        input: json!({}),
+        tool_use_id: "toolu_1".into(),
+    };
+    let session = stored_session(&world, false).await;
+    let shown = adapter(&world).present(&session, &request, LONG);
+    assert!(shown.is_err());
+}
 
 #[tokio::test]
 async fn a_failed_turn_can_be_continued() {

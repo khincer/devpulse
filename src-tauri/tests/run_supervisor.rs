@@ -17,7 +17,10 @@ use std::{
     thread::{self, ThreadId},
     time::Duration,
 };
-use tokio::{sync::Barrier, time::timeout};
+use tokio::{
+    sync::{Barrier, Notify},
+    time::timeout,
+};
 use uuid::Uuid;
 
 const LONG: Duration = Duration::from_secs(60);
@@ -52,7 +55,9 @@ struct TestAdapter {
     /// How long `finished` takes.
     release: Duration,
     /// Checks an approved request again. Without it, every request is denied.
-    recheck: Option<fn() -> bool>,
+    recheck: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// Notified once an approved request has passed every check that takes time.
+    rechecked: Arc<Notify>,
 }
 
 impl TestAdapter {
@@ -69,6 +74,7 @@ impl TestAdapter {
             resumable: false,
             release: Duration::ZERO,
             recheck: None,
+            rechecked: Arc::default(),
         }
     }
 }
@@ -152,10 +158,11 @@ impl RunAdapter for TestAdapter {
             .lock()
             .unwrap()
             .push(thread::current().id());
-        self.recheck.is_some_and(|check| check())
+        self.recheck.as_ref().is_some_and(|check| check())
     }
 
     async fn still_allowed(&self, _: &CodingSession) -> bool {
+        self.rechecked.notify_one();
         !self.calls.blocking.lock().unwrap().is_empty()
     }
 
@@ -489,19 +496,24 @@ struct Asked {
     session: CodingSession,
     approval_id: Uuid,
     calls: Arc<Calls>,
+    rechecked: Arc<Notify>,
     folder: tempfile::TempDir,
 }
 
 const ORIGINAL: &str = "status: draft\n";
 
 impl Asked {
-    async fn new(config: SupervisorConfig, recheck: fn() -> bool) -> Self {
+    async fn new(
+        config: SupervisorConfig,
+        recheck: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("example.txt"), ORIGINAL).unwrap();
         let calls = Arc::new(Calls::default());
         let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
         adapter.scenario = Scenario::Normal;
-        adapter.recheck = Some(recheck);
+        adapter.recheck = Some(Box::new(recheck));
+        let rechecked = adapter.rechecked.clone();
         let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, config);
         let session = session(Uuid::new_v4());
         let launch = provider.dispatch(operation(&session, start()), session.clone());
@@ -518,8 +530,16 @@ impl Asked {
             session,
             approval_id,
             calls,
+            rechecked,
             folder,
         }
+    }
+
+    async fn stop(&self) {
+        let stop = operation(&self.session, CommandKind::Stop);
+        let stopped = self.provider.dispatch(stop, self.session.clone()).await;
+        let cancelled = ended(SessionState::Interrupted, RunOutcome::Cancelled);
+        assert_eq!(payloads(stopped.unwrap()), [cancelled]);
     }
 
     async fn approve(&self) -> Result<Vec<SessionEventPayload>, SessionError> {
@@ -580,17 +600,19 @@ async fn an_approval_is_checked_again_without_blocking_the_runtime() {
 #[tokio::test]
 async fn an_approval_that_expires_while_it_is_checked_is_not_passed_on() {
     let config = SupervisorConfig {
-        approval_deadline: Duration::from_secs(1),
+        approval_deadline: Duration::from_millis(500),
         ..limits()
     };
+    // Ends after the deadline, but before a check of the file is given up, and approves.
     let slow = || {
-        thread::sleep(Duration::from_millis(1200));
+        thread::sleep(Duration::from_millis(700));
         true
     };
     let asked = Asked::new(config, slow).await;
     let expired = asked.withdrawn(WithdrawnReason::Expired);
-    assert_eq!(asked.approve().await.unwrap(), expired);
+    let answered = asked.approve().await;
     asked.assert_unchanged().await;
+    assert_eq!(answered.unwrap(), expired);
 }
 
 #[tokio::test]
@@ -610,20 +632,39 @@ async fn an_approval_that_cannot_be_checked_is_not_passed_on() {
 
 #[tokio::test]
 async fn a_stop_while_an_approval_is_checked_prevents_the_change() {
-    let slow = || {
-        thread::sleep(Duration::from_millis(700));
+    let checking = Arc::new(Notify::new());
+    let (resume, resumed) = std::sync::mpsc::channel();
+    let (started, resumed) = (checking.clone(), Mutex::new(resumed));
+    let check = move || {
+        started.notify_one();
+        resumed.lock().unwrap().recv().unwrap();
         true
     };
-    let asked = Asked::new(limits(), slow).await;
+    let asked = Asked::new(limits(), check).await;
     let stop = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        let stop = operation(&asked.session, CommandKind::Stop);
-        asked.provider.dispatch(stop, asked.session.clone()).await
+        checking.notified().await;
+        asked.stop().await;
+        resume.send(()).unwrap();
     };
-    let (answered, stopped) = tokio::join!(asked.approve(), stop);
+    let (answered, ()) = tokio::join!(asked.approve(), stop);
     let lost = asked.withdrawn(WithdrawnReason::ConnectionLost);
     assert_eq!(answered.unwrap(), lost);
-    let cancelled = ended(SessionState::Interrupted, RunOutcome::Cancelled);
-    assert_eq!(payloads(stopped.unwrap()), [cancelled]);
+    asked.assert_unchanged().await;
+}
+
+#[tokio::test]
+async fn a_stop_after_the_last_check_still_prevents_the_change() {
+    let asked = Asked::new(limits(), || true).await;
+    let mut approve = Box::pin(asked.approve());
+    // The approval is sent in the same poll as the last check. This runs on one thread, so
+    // nothing has written it to the helper when the stop begins.
+    tokio::select! {
+        biased;
+        answered = &mut approve => panic!("{answered:?}"),
+        () = asked.rechecked.notified() => {}
+    }
+    asked.stop().await;
+    let lost = asked.withdrawn(WithdrawnReason::ConnectionLost);
+    assert_eq!(approve.await.unwrap(), lost);
     asked.assert_unchanged().await;
 }
