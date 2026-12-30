@@ -137,10 +137,10 @@ pub trait RunAdapter: Send + Sync + 'static {
     ) -> Result<Shown, &'static str>;
 
     /// Whether an approved request would still do exactly what was shown. Called on a thread
-    /// that may block, right before the approval is passed on.
+    /// that may block, as the last check before the approval is passed on.
     fn still_valid(&self, session: &CodingSession, shown: &Shown) -> bool;
 
-    /// Whether the user still lets this session work in its project. Asked after
+    /// Whether the user still lets this session work in its project. Asked before
     /// [`Self::still_valid`]. If not, the run is ended.
     async fn still_allowed(&self, session: &CodingSession) -> bool;
 

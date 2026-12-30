@@ -23,11 +23,11 @@ use crate::{
     run_supervisor::{Run, RunAdapter, Supervisor, lock, state},
 };
 
-/// How long checking the file of an approved request again may take, and then the consent. With
+/// How long checking the consent for an approved request again may take, and then the file. With
 /// the 3 seconds that the helper has to confirm the answer, this is less than
 /// [`PROVIDER_TIMEOUT`].
-const FILE_CHECK_LIMIT: Duration = Duration::from_millis(1000);
 const CONSENT_CHECK_LIMIT: Duration = Duration::from_millis(800);
+const FILE_CHECK_LIMIT: Duration = Duration::from_millis(1000);
 /// How long checking an approved request again may take in all. A run whose processes are gone
 /// must be given longer than this to finish serving, see `SupervisorConfig::exit_limit`.
 pub(crate) const RECHECK_LIMIT: Duration = FILE_CHECK_LIMIT.saturating_add(CONSENT_CHECK_LIMIT);
@@ -142,19 +142,24 @@ impl<A: RunAdapter> Supervisor<A> {
 
     /// Whether an approval may still be passed on. Every doubt refuses it.
     async fn recheck(self: &Arc<Self>, run: &Arc<Run>, pending: &Pending) -> Result<(), Refused> {
-        let (this, checked, shown) = (self.clone(), run.clone(), pending.shown.clone());
-        let valid = spawn_blocking(move || this.adapter.still_valid(&checked.session, &shown));
-        let valid = matches!(timeout(FILE_CHECK_LIMIT, valid).await, Ok(Ok(true)));
         let allowed = timeout(
             CONSENT_CHECK_LIMIT,
             self.adapter.still_allowed(&run.session),
-        )
-        .await;
-        // Last, because the checks above take time.
+        );
+        if allowed.await != Ok(true) {
+            return Err(match run.is_ending() {
+                true => Refused::Ending,
+                false => Refused::NotAllowed,
+            });
+        }
+        // After the consent, because a program can change the file at any time. Claude Code reads
+        // it again when it applies the change, so a moment always remains.
+        let (this, checked, shown) = (self.clone(), run.clone(), pending.shown.clone());
+        let valid = spawn_blocking(move || this.adapter.still_valid(&checked.session, &shown));
+        let valid = matches!(timeout(FILE_CHECK_LIMIT, valid).await, Ok(Ok(true)));
+        // Last, because the checks above take time. Neither of these waits.
         if run.is_ending() {
             Err(Refused::Ending)
-        } else if allowed != Ok(true) {
-            Err(Refused::NotAllowed)
         } else if pending.is_expired() {
             Err(Refused::Expired)
         } else if !valid {

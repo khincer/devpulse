@@ -15,6 +15,7 @@ use serde_json::Value;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    task::Poll,
     thread::{self, ThreadId},
     time::Duration,
 };
@@ -57,7 +58,7 @@ struct TestAdapter {
     release: Duration,
     /// Checks an approved request again. Without it, every request is denied.
     recheck: Option<Box<dyn Fn() -> bool + Send + Sync>>,
-    /// Notified once an approved request has passed every check that takes time.
+    /// Notified when the file of an approved request is checked, which is the last check.
     rechecked: Arc<Notify>,
 }
 
@@ -159,12 +160,13 @@ impl RunAdapter for TestAdapter {
             .lock()
             .unwrap()
             .push(thread::current().id());
+        self.rechecked.notify_one();
         self.recheck.as_ref().is_some_and(|check| check())
     }
 
     async fn still_allowed(&self, _: &CodingSession) -> bool {
-        self.rechecked.notify_one();
-        !self.calls.blocking.lock().unwrap().is_empty()
+        // Only the request was looked at so far, and not the file again.
+        self.calls.blocking.lock().unwrap().len() == 1
     }
 
     fn ended(
@@ -658,13 +660,16 @@ async fn a_stop_while_an_approval_is_checked_prevents_the_change() {
 async fn a_stop_after_the_last_check_still_prevents_the_change() {
     let asked = Asked::new(limits(), || true).await;
     let mut approve = Box::pin(asked.approve());
-    // The approval is sent in the same poll as the last check. This runs on one thread, so
-    // nothing has written it to the helper when the stop begins.
     tokio::select! {
         biased;
         answered = &mut approve => panic!("{answered:?}"),
         () = asked.rechecked.notified() => {}
     }
+    // The approval is sent in the poll that gets the result of the check. This runs on one
+    // thread, so nothing has written it to the helper when the stop begins.
+    thread::sleep(Duration::from_millis(200));
+    let sent = std::future::poll_fn(|context| Poll::Ready(approve.as_mut().poll(context)));
+    assert!(sent.await.is_pending());
     asked.stop().await;
     let lost = asked.withdrawn(WithdrawnReason::ConnectionLost);
     assert_eq!(approve.await.unwrap(), lost);
