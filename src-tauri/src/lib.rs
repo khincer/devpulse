@@ -24,6 +24,10 @@ mod project_planning;
 mod pull_requests;
 mod reminder_dispatch;
 #[cfg(windows)]
+pub mod run_output;
+#[cfg(windows)]
+pub mod run_pace;
+#[cfg(windows)]
 pub mod run_stream;
 #[cfg(windows)]
 pub mod run_supervisor;

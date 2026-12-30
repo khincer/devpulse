@@ -10,7 +10,7 @@ use devpulse_core::{
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 
-use crate::run_supervisor::RunFacts;
+use crate::run_output::RunFacts;
 
 /// The longest line that is read, in bytes.
 pub const LINE_LIMIT: usize = 16 * 1024 * 1024;

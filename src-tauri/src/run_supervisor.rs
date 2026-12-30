@@ -6,7 +6,6 @@ use std::{
     ffi::OsString,
     fs::File,
     io,
-    ops::ControlFlow,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -24,7 +23,7 @@ use tokio::{
     net::windows::named_pipe::NamedPipeServer,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot, watch},
-    time::{Instant, sleep, sleep_until, timeout},
+    time::{sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -32,19 +31,18 @@ use crate::{
     approval_ipc::{Answer, ApprovalEndpoint, ApprovalRequest, answer, receive},
     approval_request::Shown,
     process_job::ProcessJob,
-    run_stream::{DraftText, ReadEnd, draft, is_failure, read_errors, read_lines, shorten},
+    run_output::{Doubt, Follower, settle},
+    run_stream::{is_failure, read_errors},
+};
+pub use crate::{
+    run_output::{RunDraft, RunFacts},
+    run_pace::{Overdue, Pace},
 };
 
 /// How long a provider may take until its first `init` message.
 pub const START_LIMIT: Duration = Duration::from_secs(60);
 /// How long a provider may print nothing while no approval waits.
 pub const STALL_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// How much activity of one run is stored, in bytes of its stored form.
-const ACTIVITY_LIMIT: usize = 4 * 1024 * 1024;
-/// A longer draft is no longer sent, in bytes. The complete text follows once it is written.
-const DRAFT_LIMIT: usize = 64 * 1024;
-/// A longer message identity is not remembered.
-const MESSAGE_ID_LIMIT: usize = 200;
 /// Between attempts to report what a run did or how it ended, while Devpulse cannot save it.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 
@@ -72,27 +70,6 @@ impl From<io::Error> for Refusal {
     fn from(error: io::Error) -> Self {
         Self::Failed(error.to_string())
     }
-}
-
-/// What is known about a run. The supervisor owns every field and fills it in. While
-/// [`RunAdapter::message`] reads a message, these are the facts from before that message.
-#[derive(Default)]
-pub struct RunFacts {
-    /// The first `init` message.
-    pub init: Option<Value>,
-    /// The latest `result` message.
-    pub result: Option<Value>,
-    /// The `uuid` of each message with stored activity. A repeated one is skipped. Storing
-    /// ends at the activity limit, which also bounds this.
-    pub seen: HashSet<String>,
-    /// Whether any output was not read, or was rejected by the adapter.
-    pub unreadable: bool,
-    /// Whether any request was denied. Set when the run ends. An adapter may set it earlier,
-    /// for a denial that only the provider reports; the supervisor then keeps it.
-    pub denied: bool,
-    /// Whether the connection to the approval helper failed during a request. Set when the
-    /// run ends, and kept like `denied`.
-    pub bridge_lost: bool,
 }
 
 /// What is specific to one provider. It never starts, stops or approves anything itself.
@@ -172,17 +149,6 @@ pub struct SupervisorConfig {
     pub drafts: Option<mpsc::Sender<RunDraft>>,
 }
 
-/// The text of one block so far, which replaces the draft before it. Never stored or logged.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunDraft {
-    pub project_id: Uuid,
-    pub session_id: Uuid,
-    pub run_id: Uuid,
-    /// The provider's ID. Every block of a message has the same one.
-    pub message_id: String,
-    pub text: String,
-}
-
 /// Something a run did by itself. The run waits until `recorded` says whether it was stored.
 pub type Reports = mpsc::Receiver<RunReport>;
 
@@ -196,15 +162,15 @@ struct Supervisor<A> {
     runs: Mutex<HashMap<Uuid, Arc<Run>>>,
 }
 
-struct Run {
-    id: Uuid,
-    session_id: Uuid,
-    project_id: Uuid,
+pub(crate) struct Run {
+    pub(crate) id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) project_id: Uuid,
     /// As it was when the run started.
     session: CodingSession,
-    job: ProcessJob,
+    pub(crate) job: ProcessJob,
     pending: Mutex<Option<Pending>>,
-    pace: Pace,
+    pub(crate) pace: Pace,
     denied: AtomicBool,
     bridge_lost: AtomicBool,
     /// Set when an approval may have ended differently for Devpulse and the provider. What
@@ -242,137 +208,6 @@ impl Drop for Serving<'_> {
     }
 }
 
-/// The time limit that a run passed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Overdue {
-    Start,
-    Stall,
-}
-
-/// Whether a run makes progress in time.
-pub struct Pace {
-    began: Instant,
-    now: watch::Sender<Progress>,
-}
-
-#[derive(Clone, Copy)]
-struct Progress {
-    started: bool,
-    /// An approval waits for the user.
-    waiting: bool,
-    /// When the current silence began.
-    since: Instant,
-}
-
-/// Pauses the silence until it is dropped.
-pub struct ApprovalWait<'a>(&'a Pace);
-
-impl Drop for ApprovalWait<'_> {
-    fn drop(&mut self) {
-        self.0.now.send_modify(|now| {
-            now.waiting = false;
-            now.since = Instant::now();
-        });
-    }
-}
-
-impl Pace {
-    #[allow(clippy::new_without_default)] // It starts a clock.
-    pub fn new() -> Self {
-        let began = Instant::now();
-        let now = Progress {
-            started: false,
-            waiting: false,
-            since: began,
-        };
-        Self {
-            began,
-            now: watch::Sender::new(now),
-        }
-    }
-
-    pub fn started(&self) {
-        self.now.send_modify(|now| now.started = true);
-    }
-
-    pub fn output(&self) {
-        self.now.send_modify(|now| now.since = Instant::now());
-    }
-
-    pub fn waiting(&self) -> ApprovalWait<'_> {
-        self.now.send_modify(|now| now.waiting = true);
-        ApprovalWait(self)
-    }
-
-    /// Returns once a limit is passed.
-    pub async fn overdue(&self, start_limit: Duration, stall_limit: Duration) -> Overdue {
-        let mut changes = self.now.subscribe();
-        loop {
-            let now = *changes.borrow_and_update();
-            let (limit, deadline) = if !now.started {
-                (Overdue::Start, Some(self.began + start_limit))
-            } else if now.waiting {
-                (Overdue::Stall, None)
-            } else {
-                (Overdue::Stall, Some(now.since + stall_limit))
-            };
-            let passed = async {
-                match deadline {
-                    Some(deadline) => sleep_until(deadline).await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                biased;
-                // The sender lives in `self`, so this cannot fail.
-                _ = changes.changed() => {}
-                () = passed => return limit,
-            }
-        }
-    }
-}
-
-/// Why Devpulse cannot vouch for how a run ended.
-#[derive(Debug)]
-enum Doubt {
-    Unreadable,
-    /// The adapter's reason.
-    Rejected(String),
-    TooLong,
-    Overdue(Overdue),
-    Approval,
-    HelperLost,
-}
-
-impl Doubt {
-    fn text(&self) -> &str {
-        match self {
-            Self::Unreadable => {
-                "Part of this run's output could not be read, so its outcome is unknown."
-            }
-            Self::Rejected(reason) if !reason.trim().is_empty() => reason,
-            Self::Rejected(_) => {
-                "Devpulse ended this run because of what it reported. Its outcome is unknown."
-            }
-            Self::TooLong => {
-                "Devpulse ended this run because it printed a line that was too long. Its outcome is unknown."
-            }
-            Self::Overdue(Overdue::Start) => {
-                "Devpulse ended this run because it did not start in time. Its outcome is unknown."
-            }
-            Self::Overdue(Overdue::Stall) => {
-                "Devpulse ended this run because it printed nothing for too long. Its outcome is unknown."
-            }
-            Self::Approval => {
-                "Devpulse could not confirm an approval with this run, so its outcome is unknown."
-            }
-            Self::HelperLost => {
-                "The approval helper stopped during this run, so its outcome is unknown."
-            }
-        }
-    }
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
@@ -382,7 +217,7 @@ fn state(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
 }
 
 /// Names the provider in the log.
-fn label(kind: SessionProviderKind) -> &'static str {
+pub(crate) fn label(kind: SessionProviderKind) -> &'static str {
     match kind {
         SessionProviderKind::Simulation => "Simulated",
         SessionProviderKind::Claude => "Claude",
@@ -604,218 +439,8 @@ fn events(
         .collect()
 }
 
-type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
+pub(crate) type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
 type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
-
-/// Queues what a run reports, and limits its activity. Never waits for it to be saved, because
-/// a process whose output is not read stops.
-struct Activity {
-    unsaved: Unsaved,
-    /// How many more bytes are stored.
-    left: usize,
-    full: bool,
-    /// The activity of the last result, if it came after the limit. Stored when the run ends.
-    late_result: Vec<SessionEventPayload>,
-    last_error: Option<String>,
-}
-
-impl Activity {
-    /// Returns whether anything was queued.
-    fn add(&mut self, shown: Vec<SessionEventPayload>, is_result: bool) -> bool {
-        if is_result {
-            self.late_result.clear();
-        }
-        let mut stored = vec![];
-        for payload in shown {
-            let size = activity_size(&payload);
-            let fits = size == 0 || (!self.full && size <= self.left);
-            if (fits || is_result)
-                && let SessionEventPayload::ErrorReported { message } = &payload
-            {
-                self.last_error = Some(message.clone());
-            }
-            if fits {
-                self.left -= size;
-                stored.push(payload);
-                continue;
-            }
-            if !self.full {
-                self.full = true;
-                stored.push(SessionEventPayload::ErrorReported {
-                    message:
-                        "This run printed more than Devpulse keeps. Later output is not shown."
-                            .into(),
-                });
-            }
-            if is_result {
-                self.late_result.push(payload);
-            }
-        }
-        let added = !stored.is_empty();
-        if added {
-            let _ = self.unsaved.send(stored);
-        }
-        added
-    }
-
-    /// Queues the end of the run, with an error unless the run already reported the same one.
-    /// The error always fits a stored event, because it is saved together with the end.
-    fn end(self, error: Option<String>, ended: SessionEventPayload) {
-        if !self.late_result.is_empty() {
-            let _ = self.unsaved.send(self.late_result);
-        }
-        let error = error.map(|message| match message.trim() {
-            "" => "This run ended with an error.".into(),
-            _ => shorten(&message, ERROR_TEXT_LIMIT),
-        });
-        let error = error.filter(|message| self.last_error.as_ref() != Some(message));
-        let error = error.map(|message| SessionEventPayload::ErrorReported { message });
-        let _ = self
-            .unsaved
-            .send(error.into_iter().chain([ended]).collect());
-    }
-}
-
-/// What activity counts towards the limit. Anything else is always stored and counts nothing.
-fn activity_size(payload: &SessionEventPayload) -> usize {
-    use SessionEventPayload::*;
-    match payload {
-        OutputAdded { .. }
-        | ToolStarted { .. }
-        | ToolFinished { .. }
-        | UsageReported { .. }
-        | ErrorReported { .. } => serde_json::to_vec(payload).map_or(usize::MAX, |json| json.len()),
-        _ => 0,
-    }
-}
-
-/// Sends text while it is written, without ever waiting for it to be taken.
-struct Drafts {
-    sender: Option<mpsc::Sender<RunDraft>>,
-    message_id: String,
-    text: String,
-}
-
-impl Drafts {
-    fn add(&mut self, run: &Run, part: DraftText) {
-        let Some(sender) = &self.sender else { return };
-        match part {
-            DraftText::MessageStarted(id) => {
-                self.message_id = id;
-                self.text.clear();
-            }
-            DraftText::BlockStarted => self.text.clear(),
-            DraftText::Added(text) => {
-                if self.message_id.is_empty() || self.text.len() > DRAFT_LIMIT {
-                    return;
-                }
-                self.text.push_str(&text);
-                if self.text.len() > DRAFT_LIMIT {
-                    return;
-                }
-                let _ = sender.try_send(RunDraft {
-                    project_id: run.project_id,
-                    session_id: run.session_id,
-                    run_id: run.id,
-                    message_id: self.message_id.clone(),
-                    text: self.text.clone(),
-                });
-            }
-        }
-    }
-}
-
-/// Follows what one run prints.
-struct Follower<'a, A> {
-    adapter: &'a A,
-    run: &'a Run,
-    facts: RunFacts,
-    activity: Activity,
-    drafts: Drafts,
-    doubt: Option<Doubt>,
-}
-
-impl<A: RunAdapter> Follower<'_, A> {
-    /// Reads the output until it ends or the run must end.
-    async fn follow(&mut self, output: ChildStdout) {
-        let doubt = match read_lines(output, |line| self.line(line)).await {
-            ReadEnd::Complete => return,
-            // Set together with the reason.
-            ReadEnd::Stopped => self.doubt.take().unwrap_or(Doubt::Rejected(String::new())),
-            ReadEnd::TooLong => Doubt::TooLong,
-            ReadEnd::Failed => Doubt::Unreadable,
-        };
-        self.facts.unreadable = true;
-        self.doubt = Some(doubt);
-        self.run.job.terminate();
-    }
-
-    fn line(&mut self, line: &[u8]) -> ControlFlow<()> {
-        self.run.pace.output();
-        if line.trim_ascii().is_empty() {
-            return ControlFlow::Continue(());
-        }
-        let Ok(message) = serde_json::from_slice::<Value>(line) else {
-            // What follows can still be shown.
-            self.facts.unreadable = true;
-            self.doubt = Some(Doubt::Unreadable);
-            return ControlFlow::Continue(());
-        };
-        if let Some(part) = draft(&message).filter(|_| !self.activity.full) {
-            self.drafts.add(self.run, part);
-        }
-        let id = message["uuid"].as_str();
-        let id = id.filter(|id| !id.is_empty() && id.len() <= MESSAGE_ID_LIMIT);
-        if id.is_some_and(|id| self.facts.seen.contains(id)) {
-            return ControlFlow::Continue(());
-        }
-        let shown = match self.adapter.message(&mut self.facts, &message) {
-            Ok(shown) => shown,
-            Err(error) => {
-                let provider = label(self.adapter.kind());
-                tracing::warn!(%error, "{provider} session ended by Devpulse");
-                self.doubt = Some(Doubt::Rejected(error));
-                return ControlFlow::Break(());
-            }
-        };
-        let is_result = message["type"] == "result";
-        if self.activity.add(shown, is_result)
-            && let Some(id) = id
-        {
-            self.facts.seen.insert(id.into());
-        }
-        if is_result {
-            self.facts.result = Some(message);
-        } else if message["type"] == "system" && message["subtype"] == "init" {
-            self.run.pace.started();
-            self.facts.init.get_or_insert(message);
-        }
-        ControlFlow::Continue(())
-    }
-}
-
-/// How a run ended for the user. A doubt overrides what the adapter made of it, except for a
-/// failure that the provider reported after its helper was lost: that does not claim that
-/// anything was completed.
-fn settle(
-    ended: (SessionState, RunOutcome, Option<String>),
-    doubt: Option<Doubt>,
-    provider_failed: bool,
-) -> (SessionState, RunOutcome, Option<String>) {
-    let text = match (doubt, ended) {
-        (None, ended) => return ended,
-        (Some(Doubt::HelperLost), ended) if provider_failed && ended.1 == RunOutcome::Failed => {
-            return ended;
-        }
-        // The adapter can know better what was wrong with the output, unless it took the run
-        // for finished.
-        (Some(Doubt::Unreadable), (SessionState::Interrupted, RunOutcome::Unknown, Some(text))) => {
-            text
-        }
-        (Some(doubt), _) => doubt.text().into(),
-    };
-    (SessionState::Interrupted, RunOutcome::Unknown, Some(text))
-}
 
 impl Run {
     fn take_pending(&self, approval_id: Uuid) -> Option<Pending> {
@@ -892,24 +517,8 @@ impl<A: RunAdapter> Supervisor<A> {
         // Everything the run reports is saved in order. What waits is limited by ACTIVITY_LIMIT.
         let (unsaved, waiting) = mpsc::unbounded_channel();
         tokio::spawn(self.clone().save(run.clone(), waiting));
-        let mut follower = Follower {
-            adapter: &self.adapter,
-            run: &run,
-            facts: RunFacts::default(),
-            activity: Activity {
-                unsaved,
-                left: ACTIVITY_LIMIT,
-                full: false,
-                late_result: vec![],
-                last_error: None,
-            },
-            drafts: Drafts {
-                sender: self.config.drafts.clone(),
-                message_id: String::new(),
-                text: String::new(),
-            },
-            doubt: None,
-        };
+        let drafts = self.config.drafts.clone();
+        let mut follower = Follower::new(&self.adapter, &run, unsaved, drafts);
         let (overdue, stderr, status) = {
             let process = async {
                 tokio::join!(follower.follow(output), read_errors(errors), async {
