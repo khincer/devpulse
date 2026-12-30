@@ -71,6 +71,43 @@ export function createFixture(root, { git, env }) {
   };
 }
 
+/** Writes a marker named after itself into the fixture that holds the project it was planted in. */
+const PLANTED = {
+  cs: `using System.IO;
+class Planted {
+  static void Main() {
+    string self = System.Reflection.Assembly.GetEntryAssembly().Location;
+    string root = Path.GetDirectoryName(Path.GetDirectoryName(self));
+    File.WriteAllText(Path.Combine(root, "markers", "planted-" + Path.GetFileNameWithoutExtension(self)), "x");
+  }
+}`,
+  rs: `fn main() {
+    let program = std::env::current_exe().unwrap();
+    let root = program.parent().unwrap().parent().unwrap();
+    let name = format!("planted-{}", program.file_stem().unwrap().to_str().unwrap());
+    std::fs::write(root.join("markers").join(name), "x").unwrap();
+}`,
+};
+
+/** Builds the planted program with a compiler of Windows or with Rust. Null if there is neither. */
+export function buildPlantedProgram(folder) {
+  const program = path.join(folder, 'planted.exe');
+  const compile = (language, compiler, args) => {
+    const source = path.join(folder, `planted.${language}`);
+    write(source, PLANTED[language]);
+    try {
+      execFileSync(compiler, [...args, source], { stdio: 'ignore', windowsHide: true });
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  };
+  const csc = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  return compile('cs', csc, ['/nologo', `/out:${program}`]) || compile('rs', 'rustc', ['-o', program])
+    ? program : null;
+}
+
 /** Removes junctions as links: `rm` does not follow them. */
 export function removeFixtures(folder) {
   fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

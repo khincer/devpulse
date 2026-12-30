@@ -683,6 +683,7 @@ async fn the_environment_is_an_allowlist() {
         ("GIT_CONFIG_COUNT".into(), "1".into()),
         ("GIT_CONFIG_KEY_0".into(), "core.fsmonitor".into()),
         ("GIT_CONFIG_VALUE_0".into(), "false".into()),
+        ("NoDefaultCurrentDirectoryInExePath".into(), "1".into()),
     ]);
     let sorted = |mut env: Variables| {
         env.sort();

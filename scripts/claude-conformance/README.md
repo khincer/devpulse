@@ -43,6 +43,15 @@ That happened with fixtures on another drive and not with fixtures under the use
 folder; the reason is unknown. Under the user folder, `e3_profile_loads_no_claude_md`
 fails on its control instead of passing without proof.
 
+## Programs planted in a project
+
+A run works inside the project, where Windows can look for a program such as `git`
+before it looks at `PATH`. `planted_programs_in_the_project_never_run` plants 20
+such programs and expects none to run, with and without
+`NoDefaultCurrentDirectoryInExePath=1`. Devpulse sets that variable in any case.
+The programs are built with the C# compiler of Windows, or with `rustc`. Without
+either, the case prints `SKIP` to stderr and passes.
+
 ## Not covered
 
 `E21` (`claude auth status`) has no case. Nothing here covers a signed-in

@@ -72,7 +72,7 @@ const COPIED: [&str; 10] = [
     "APPDATA",
     "LOCALAPPDATA",
 ];
-const FIXED: [(&str, &str); 6] = [
+const FIXED: [(&str, &str); 7] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
@@ -80,6 +80,8 @@ const FIXED: [(&str, &str); 6] = [
     ("GIT_CONFIG_COUNT", "1"),
     ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
     ("GIT_CONFIG_VALUE_0", "false"),
+    // Windows otherwise looks for a program named without a path in the project first.
+    ("NoDefaultCurrentDirectoryInExePath", "1"),
 ];
 
 /// Never contains the email, organization, plan or path of the program.

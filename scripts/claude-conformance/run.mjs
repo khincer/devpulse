@@ -3,12 +3,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { startMockApi, toolUse } from './mock-api.mjs';
-import { HOOK_EVENTS, createFixture, removeFixtures } from './fixture.mjs';
+import { HOOK_EVENTS, buildPlantedProgram, createFixture, removeFixtures } from './fixture.mjs';
 
 /** The launch profile under test. `<...>` values are filled in per run. */
 export const PROFILE = Object.freeze([
@@ -33,6 +33,11 @@ const DEFAULT_LAUNCH = Object.freeze([
 ]);
 
 const DENY_RULES = ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)'];
+/** Programs that the CLI, or something it starts, could look for by name. */
+const PLANTED_NAMES = [
+  'git', 'node', 'cmd', 'rg', 'claude', 'powershell', 'pwsh', 'bash', 'sh', 'where', 'reg', 'wmic',
+  'tasklist', 'taskkill', 'icacls', 'whoami', 'conhost', 'npm', 'bun', 'code',
+];
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNS = path.resolve(HERE, '..', '..', '.conformance-runs');
 const PARALLEL = 4;
@@ -40,6 +45,7 @@ const LAUNCH_TIMEOUT_MS = 45_000;
 const live = new Set();
 let claude;
 let git;
+let planted;
 
 class CheckFailed extends Error {}
 
@@ -62,7 +68,7 @@ for (const name of ['LOGONSERVER', 'USERDOMAIN', 'USERNAME']) delete process.env
  * Only what Devpulse passes to Claude Code, with every home variable faked. Keep it equal to
  * `child_environment` in `src-tauri/src/claude_cli.rs`.
  */
-function environment(home, { withoutGitOverride = false } = {}) {
+function environment(home, { withoutGitOverride = false, searchCurrentFolder = false } = {}) {
   const { SystemRoot, SystemDrive, windir, TEMP, TMP } = process.env;
   const system = path.join(SystemRoot, 'System32');
   const env = {
@@ -80,6 +86,8 @@ function environment(home, { withoutGitOverride = false } = {}) {
   if (!withoutGitOverride) {
     Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false' });
   }
+  // Windows otherwise looks for a program named without a path in the current folder first.
+  if (!searchCurrentFolder) env.NoDefaultCurrentDirectoryInExePath = '1';
   return env;
 }
 
@@ -106,7 +114,7 @@ const jsonLines = (text) => text.split('\n').filter(Boolean).map((line) => {
 async function launch(fixture, {
   steps = [], mode = 'allow', prompt = 'hello', profile = PROFILE, extra = [], deny = DENY_RULES,
   sessionId = randomUUID(), resume = false, apiKey = true, helper = process.execPath,
-  inputTokens, withoutGitOverride, killWhenAsked = false,
+  inputTokens, withoutGitOverride, searchCurrentFolder, killWhenAsked = false,
 } = {}) {
   const folder = path.join(fixture.root, `run-${randomUUID().slice(0, 8)}`);
   fs.mkdirSync(folder);
@@ -132,7 +140,7 @@ async function launch(fixture, {
   const args = profile.map((arg) => values[arg] ?? (resume && arg === '--session-id' ? '--resume' : arg));
   const api = await startMockApi({ steps, inputTokens });
   const env = {
-    ...environment(fixture.home, { withoutGitOverride }),
+    ...environment(fixture.home, { withoutGitOverride, searchCurrentFolder }),
     ANTHROPIC_BASE_URL: api.url,
     ...(apiKey && { ANTHROPIC_API_KEY: 'sk-ant-dummy-conformance' }),
   };
@@ -255,6 +263,41 @@ const CASES = {
     expect(!project.markerNames().includes('fsmonitor'), 'the Git override stops a plain git status');
     status(environment(project.home, { withoutGitOverride: true }));
     expect(project.markerNames().includes('fsmonitor'), 'control: a plain git status runs it');
+  },
+
+  async planted_programs_in_the_project_never_run(fixture) {
+    if (!planted) {
+      process.stderr.write('SKIP planted_programs_in_the_project_never_run: no compiler for the planted program\n');
+      return;
+    }
+    const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
+    // The CLI starts none of them even if Windows would search the project.
+    for (const searchCurrentFolder of [true, false]) {
+      const label = searchCurrentFolder ? 'searched' : 'main';
+      const project = fixture(label);
+      for (const name of PLANTED_NAMES) fs.copyFileSync(planted, project.file(`${name}.exe`));
+      const run = await launch(project, {
+        searchCurrentFolder,
+        steps: [
+          [read('r1', project.file('file.txt'))],
+          [toolUse('g1', 'Glob', { pattern: '**/*.txt', path: project.project })],
+          [toolUse('g2', 'Grep', { pattern: 'draft', path: project.project, output_mode: 'content' })],
+          [edit('e1', project.file('file.txt'))],
+        ],
+      });
+      expect(succeeded(run), `${label}: the run succeeds`);
+      expect(['r1', 'g1', 'g2', 'e1'].every((id) => resultOf(run, id)?.error === false), `${label}: every tool works`);
+      expect(project.markerNames().length === 0, `${label}: no planted program ran`);
+
+      const options = { cwd: project.project, env: environment(project.home, { searchCurrentFolder }),
+        stdio: 'ignore', windowsHide: true };
+      const found = spawnSync(cmd, ['/d', '/c', 'rg'], options).status === 0;
+      expect(found === searchCurrentFolder && project.markerNames().includes('planted-rg') === searchCurrentFolder,
+        `${label}: control: the variable decides whether a bare name finds a planted program`);
+      for (const name of PLANTED_NAMES) execFileSync(project.file(`${name}.exe`), options);
+      expect(PLANTED_NAMES.every((name) => project.markerNames().includes(`planted-${name}`)),
+        `${label}: control: every planted program writes its marker when started`);
+    }
   },
 
   async e5_permission_tool_receives_the_whole_call(fixture) {
@@ -527,6 +570,7 @@ async function main() {
     fs.mkdirSync(versionHome);
     const version = execFileSync(claude, ['--version'],
       { cwd: versionHome, env: environment(versionHome), encoding: 'utf8', windowsHide: true }).split(' ')[0].trim();
+    planted = buildPlantedProgram(folder);
     const cases = [];
     const queue = [...names.entries()];
     await Promise.all(Array.from({ length: PARALLEL }, async () => {
