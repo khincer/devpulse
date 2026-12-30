@@ -17,6 +17,10 @@ pub(crate) fn changed(app: &AppHandle, p: Uuid) {
         let _ = feed.0.send(p);
     }
 }
+/// Tells the window that sessions of projects that are not known here changed.
+pub(crate) fn any_changed(app: &AppHandle) {
+    let _ = (SessionsChanged { project_id: None }).emit(app);
+}
 /// Before the first command, because nothing hears of a change without it.
 pub(crate) fn start_change_feed(app: &AppHandle) {
     let (sender, changes) = mpsc::unbounded_channel();

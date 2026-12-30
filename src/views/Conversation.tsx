@@ -9,6 +9,7 @@ import { ApprovalRequest, type ApprovalReply } from "./ApprovalDetail";
 import { useApprovalReplies } from "./approvalReplies";
 import { explainReadiness, isClaudeReady, useClaudeReadiness } from "./ClaudeAccess";
 import { buildConversation, type ConversationItem, type ToolCall } from "./conversationItems";
+import { DeleteSession } from "./DeleteSession";
 import { useFocusReturn } from "./focusReturn";
 import { useRetainedKeys } from "./retainedKeys";
 import { useSessionActivity } from "./sessionActivity";
@@ -170,7 +171,7 @@ function composerHint({ state, outcome }: CodingSession): ReactNode {
   }
 }
 
-export function Conversation({ projectId, sessionId, title, listed, draft, onDraftChange, onNewSession }: {
+export function Conversation({ projectId, sessionId, title, listed, draft, onDraftChange, onNewSession, onDeleted }: {
   projectId: string;
   sessionId: string;
   title: string;
@@ -179,6 +180,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   draft: string;
   onDraftChange: (update: (draft: string) => string) => void;
   onNewSession: () => void;
+  onDeleted: () => void;
 }) {
   const client = useQueryClient();
   const activity = useSessionActivity(projectId, sessionId);
@@ -274,6 +276,9 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
         </div>
         {provider ? <span className="status-pill conversation-kind">{providerName(provider)}</span> : null}
         {shown ? <SessionStatus session={shown} /> : null}
+        {shown && isSettled(shown.state) ? (
+          <DeleteSession session={shown} title={title} disabled={sending} onDeleted={onDeleted} />
+        ) : null}
       </header>
       <div className="transcript" ref={transcript} onScroll={onScroll} tabIndex={0} role="log" aria-label="Messages"
         aria-busy={activity.isLoading}>

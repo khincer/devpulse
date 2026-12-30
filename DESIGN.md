@@ -80,6 +80,7 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - An approval appears where it was asked, with **Deny** and **Approve once**. An edit by Claude shows the tool, project, file, time left, what happens to the file, each risk in words, and the whole text before and after. The texts are labeled, wrap, and scroll inside their boxes, and a sentence says when there is more to read. Outlined marks show spaces at the end of a line and tabs. Right-to-left letters are drawn in file order, and a sentence says so. **Approve once** waits for the whole change, stays off for one second after the requests on screen change, and turns off when the time is up. A note replaces the request once it is answered or withdrawn.
 - Text that is still being written appears in the muted color and is not announced. The finished message replaces it.
 - New messages scroll into view only when the reader is already at the end, and never move focus.
+- A session that has ended can be deleted from its menu. The confirmation names the session and what stays, focuses **Cancel**, and never promises that every copy is erased. Focus then moves to the next conversation, or to **New session** if none is left.
 - **Send** becomes **Stop** while a run is active. A draft can be written at any time and stays with its session until the user leaves Sessions.
 
 ## Settings and onboarding

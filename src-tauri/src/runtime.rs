@@ -95,6 +95,7 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const CAPTURE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const MONITOR_INTERVAL: Duration = Duration::from_secs(60);
 const TERRAFORM_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const SESSION_EXPIRY_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
@@ -132,9 +133,9 @@ impl AppState {
             LocalProjectRoot,
         );
         let (sessions, streams) = session_hub(data_dir, &repository)?;
-        // Sessions are optional: a failed pass is logged and tried again on the next session
-        // request, but must not stop the rest of the app opening.
-        let _ = sessions.recover().await;
+        // Sessions are optional: a failure is logged and tried again, recovery on the next
+        // session request and removal with the daily one, but must not stop the app opening.
+        let _ = sessions.start(chrono::Utc::now()).await;
         let state = Self {
             sessions,
             projects,
@@ -428,7 +429,19 @@ pub(crate) fn start_scheduler(app: AppHandle) {
     start_reminders(app.clone());
     start_periodic(app.clone(), ScheduledCheck::Snapshot, CAPTURE_INTERVAL);
     start_periodic(app.clone(), ScheduledCheck::Monitoring, MONITOR_INTERVAL);
-    start_terraform_checks(app);
+    start_terraform_checks(app.clone());
+    start_session_expiry(app);
+}
+
+fn start_session_expiry(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let removed = || crate::coding_sessions::any_changed(&app);
+        state
+            .sessions
+            .keep_removing_expired(SESSION_EXPIRY_INTERVAL, chrono::Utc::now, removed)
+            .await;
+    });
 }
 
 fn start_terraform_checks(app: AppHandle) {

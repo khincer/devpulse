@@ -33,6 +33,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--child") => wait_forever(),
+        Some("auth") => {
+            println!("{}", beside("auth").unwrap_or_default());
+            ExitCode::SUCCESS
+        }
         _ => run(&args).unwrap_or_else(|error| {
             eprintln!("the fake failed: {error}");
             ExitCode::from(99)
@@ -40,7 +44,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// A setting for `--version`, which gets no prompt: the file beside this program with its name
+/// A setting for a check, which gets no prompt: the file beside this program with its name
 /// and this extension.
 fn beside(extension: &str) -> Option<String> {
     fs::read_to_string(std::env::current_exe().ok()?.with_extension(extension)).ok()
@@ -145,6 +149,33 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
         "asks_before_init" => {}
         "hello" => say("Hello.", "msg_1"),
         "flags" => say(&format!("{flag} {conversation}"), "msg_1"),
+        "repeat" => {
+            say(&format!("{flag} {conversation}"), "msg_1");
+            say(&prompt, "msg_2");
+        }
+        "private" => {
+            // Repeats what must stay private everywhere it can, then ends as it was told.
+            let text = private_text()?;
+            print(&json!({"type": "system", "subtype": "account", "email": text, "uuid": "own-1"}));
+            draft(&text);
+            say(&text, "msg_1");
+            tool_result("toolu_0", &text, true);
+            eprintln!("{text}");
+            denied.extend(helper.edit("toolu_1", &text)?);
+            match detail.split(' ').next() {
+                Some("crashes") => return Ok(ExitCode::from(3)),
+                Some("garbles") => println!("{{not json {text}"),
+                Some("fails") => {
+                    print(
+                        &json!({"type": "result", "subtype": "error_during_execution",
+                        "is_error": true, "terminal_reason": "api_error", "errors": [text],
+                        "permission_denials": [], "num_turns": 1, "uuid": "result-1"}),
+                    );
+                    return Ok(ExitCode::FAILURE);
+                }
+                _ => {}
+            }
+        }
         "activity_before_init" => {
             draft("shown");
             say("shown", "msg_1");
@@ -365,6 +396,7 @@ fn changed(mut init: Value, change: &str) -> Outcome<Value> {
         ),
         "no_plugins" => ("plugins", Value::Null),
         "api_key" => ("apiKeySource", "ANTHROPIC_API_KEY".into()),
+        "account" => ("apiKeySource", private_text()?.into()),
         _ => return Err("unknown change".into()),
     };
     init[field] = value;
@@ -420,6 +452,11 @@ fn edit_input(new: &str) -> Outcome<Value> {
         _ => "draft",
     };
     Ok(json!({"replace_all": false, "file_path": file, "old_string": old, "new_string": new}))
+}
+
+/// What a test wants to find nowhere else.
+fn private_text() -> Outcome<String> {
+    Ok(fs::read_to_string("private.txt")?)
 }
 
 fn read_server(config: &Path) -> Outcome<Value> {

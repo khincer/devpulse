@@ -507,7 +507,7 @@ async fn a_failed_claude_recovery_does_not_block_the_simulation() {
         }
         let app = app.restarted(providers);
         app.repo.break_recovery_of(Some(Claude));
-        assert!(app.hub.recover().await.is_err());
+        assert!(app.hub.recover(chrono::Utc::now()).await.is_err());
         assert!(app.world.session(&simulated).await.state.is_settled());
         assert!(app.hub.ensure_recovered().await.is_err());
 
@@ -627,7 +627,7 @@ async fn a_session_deleted_meanwhile_does_not_hide_other_requests() {
     let gone = app.start(0, Claude, "Explain").await;
     let app = app.restarted(vec![scripted(false).1.0, scripted(true).1.0]);
     app.repo.break_recovery_of(Some(Claude));
-    assert!(app.hub.recover().await.is_err());
+    assert!(app.hub.recover(chrono::Utc::now()).await.is_err());
     let session = app.start(0, Simulation, "Explain").await;
     app.repo.lose(&gone, SessionError::NotFound);
     let offered = app.hub.approvals().await.unwrap();
@@ -641,7 +641,7 @@ async fn an_unreadable_session_hides_only_its_own_request_but_a_storage_error_is
     app.start(0, Claude, "Explain").await;
     let app = app.restarted(vec![scripted(false).1.0, scripted(true).1.0]);
     app.repo.break_recovery_of(Some(Claude));
-    assert!(app.hub.recover().await.is_err());
+    assert!(app.hub.recover(chrono::Utc::now()).await.is_err());
     let unreadable = app.start(0, Simulation, "Explain").await;
     let session = app.start(0, Simulation, "Explain").await;
     assert_eq!(app.hub.approvals().await.unwrap().len(), 2);

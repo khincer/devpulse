@@ -115,6 +115,9 @@ export const desktop = {
     unwrap(commands.resumeCodingSession(projectId, sessionId, key, prompt)),
   stopCodingSession: (projectId: string, sessionId: string, key: string) =>
     unwrap(commands.stopCodingSession(projectId, sessionId, key)),
+  /** Fails with `not_found` if it is already deleted. */
+  deleteCodingSession: (projectId: string, sessionId: string) =>
+    unwrap(commands.deleteCodingSession(projectId, sessionId)),
   getSessionSnapshot: (projectId: string, sessionId: string) =>
     unwrap(commands.getSessionSnapshot(projectId, sessionId)),
   getSessionEvents: (projectId: string, cursor: SessionCursor, limit = 100) =>

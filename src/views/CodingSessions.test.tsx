@@ -24,6 +24,7 @@ const backend = vi.hoisted(() => ({
   stops: [] as string[],
   resumes: [] as { key: string; prompt: string }[],
   replies: [] as { revision: number; decision: string }[],
+  deletions: [] as string[],
   resuming: null as ((error: Error) => void) | null,
   holdResume: false,
 }));
@@ -79,6 +80,15 @@ vi.mock("../desktop", () => ({ desktop: {
     backend.resuming?.(coded("Session information is unavailable.", "unavailable"));
     backend.sessions[0].state = "interrupted";
   },
+  deleteCodingSession: async (_p: string, id: string) => {
+    backend.deletions.push(id);
+    const known = backend.sessions.some((item) => item.id === id);
+    if (backend.actionFailure instanceof Error && "code" in backend.actionFailure) throw backend.actionFailure;
+    backend.sessions = backend.sessions.filter((item) => item.id !== id);
+    backend.titles = backend.titles.filter((item) => item.session_id !== id);
+    if (backend.actionFailure) throw backend.actionFailure;
+    if (!known) throw coded("This session or request is no longer available.", "not_found");
+  },
   resumeCodingSession: async (_p: string, _s: string, key: string, prompt: string) => {
     backend.resumes.push({ key, prompt });
     if (backend.actionFailure) throw backend.actionFailure;
@@ -111,7 +121,7 @@ beforeEach(() => {
     sessions: [session("s")], titles: [{ session_id: "s", title: "First\nprompt" }],
     prompts: [{ operation_id: "o1", run_id: "r", text: "First\nprompt" }], approvals: [], events: [], grant: true,
     snapshotSeq: null, logId: "l", pageFailures: [], stuck: false, trailingPage: false, pageCalls: 0, promptCalls: [], actionFailure: null, stops: [],
-    resumes: [], replies: [], resuming: null, holdResume: false,
+    resumes: [], replies: [], deletions: [], resuming: null, holdResume: false,
   });
   record({ type: "session_created" }, "o1");
 });
@@ -421,4 +431,94 @@ it("keeps the session picker usable when a session cannot be read", async () => 
 it("reads the consent of the session's own provider", async () => {
   const { client } = mount();
   await waitFor(() => expect(client.getQueryData(["session-grant", "p", "fake"])).toMatchObject({ generation: "g" }));
+});
+
+async function askToDelete() {
+  await userEvent.click(await screen.findByRole("button", { name: "Session actions" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete session" }));
+  return screen.getByRole("dialog", { name: "Delete this session?" });
+}
+const confirmDeletion = (dialog: HTMLElement) =>
+  userEvent.click(within(dialog).getByRole("button", { name: "Delete session" }));
+
+it("deletes a session only after saying what stays, and moves on to the next one", async () => {
+  backend.sessions = [{ ...session("s"), provider: "claude" }, session("t"), session("u")];
+  backend.titles = [{ session_id: "t", title: "Newest" }, ...backend.titles, { session_id: "u", title: "Oldest" }];
+  mount();
+  await loaded();
+  const dialog = await askToDelete();
+  expect(within(dialog).getByText("First prompt")).toBeTruthy();
+  expect(dialog.textContent).toContain("Claude Code keeps its own copy on this computer");
+  expect(dialog.textContent).toContain("Edits you approved stay in your project");
+  expect(dialog.textContent).not.toMatch(/erase|permanent|everywhere/i);
+  // The answer that changes nothing comes first.
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(backend.deletions).toEqual([]);
+  await confirmDeletion(dialog);
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(backend.deletions).toEqual(["s"]);
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Oldest");
+  const choices = within(screen.getByRole("list", { name: "Sessions" })).getAllByRole("button");
+  expect(choices.map((choice) => choice.title)).toEqual(["Newest", "Oldest"]);
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Conversation" }));
+});
+
+it("offers a new session after the last one was deleted", async () => {
+  const { client } = mount();
+  await loaded();
+  const dialog = await askToDelete();
+  // The simulation has no copy anywhere else, and never touched the project.
+  expect(dialog.textContent).not.toMatch(/Claude|project/);
+  await confirmDeletion(dialog);
+  await screen.findByText(/No sessions yet/);
+  expect(document.activeElement).toBe(button("New session"));
+  expect(client.getQueryData(["session-snapshot", "p", "s"])).toBeUndefined();
+});
+
+it("deletes nothing when the user cancels", async () => {
+  mount();
+  await loaded();
+  let dialog = await askToDelete();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button("Session actions"));
+  dialog = await askToDelete();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button("Session actions"));
+  expect(backend.deletions).toEqual([]);
+});
+
+it("takes a repeated deletion for done after a lost response", async () => {
+  backend.sessions.push(session("t"));
+  mount();
+  await loaded();
+  const dialog = await askToDelete();
+  backend.actionFailure = new Error("Lost response");
+  await confirmDeletion(dialog);
+  await within(dialog).findByText("Lost response");
+  await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Delete session" })));
+  backend.actionFailure = null;
+  await confirmDeletion(dialog);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(backend.deletions).toEqual(["s", "s"]);
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("t");
+});
+
+it("keeps a session that became active before it could be deleted", async () => {
+  mount();
+  await loaded();
+  const dialog = await askToDelete();
+  backend.actionFailure = coded("This item changed.", "conflict");
+  await confirmDeletion(dialog);
+  await within(dialog).findByText("This session is active again. Stop it before you delete it.");
+  expect(backend.sessions).toHaveLength(1);
+});
+
+it.each(["starting", "running", "awaiting_approval", "unknown"] as const)("does not offer to delete a session that is %s", async (state) => {
+  backend.sessions[0].state = state;
+  mount();
+  await loaded();
+  expect(screen.queryByRole("button", { name: "Session actions" })).toBeNull();
 });

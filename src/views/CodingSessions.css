@@ -96,6 +96,14 @@
 .composer > .button { justify-self: start; min-block-size: 34px; }
 .composer-hint { color: var(--muted); font-size: 13px; }
 
+.confirm-dialog { inline-size: min(420px, 100vw - 32px); margin: auto; padding: 18px 1.1rem; border: 1px solid var(--control-line); border-radius: var(--panel-radius); background: var(--surface); color: var(--text); overflow-wrap: anywhere; }
+.confirm-dialog::backdrop { background: rgb(0 0 0 / .6); }
+.confirm-dialog > div:not(.row-actions) { display: grid; gap: 8px; margin-block: 10px 16px; }
+.confirm-dialog p { color: var(--muted); }
+.confirm-dialog .confirm-subject { display: -webkit-box; overflow: hidden; color: var(--text); font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.confirm-dialog > .notice { margin-block-end: 16px; }
+.confirm-dialog > .row-actions { justify-content: flex-end; }
+
 .session-empty { display: grid; justify-items: start; gap: 8px; padding: 1.1rem; }
 .session-empty > p + p { max-inline-size: 72ch; color: var(--muted); }
 .session-empty > .row-actions { margin-block-start: 6px; }

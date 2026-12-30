@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CodingSession } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
@@ -12,11 +12,20 @@ import "./CodingSessions.css";
 
 type CodingSessionsProps = { projectId: string; sessionId?: string; onOpenPlan: () => void };
 
+function focusOpener(view: HTMLElement | null) {
+  for (const opener of view?.querySelectorAll<HTMLElement>("[data-new-session]") ?? []) {
+    // Focusing a hidden button does nothing.
+    opener.focus();
+    if (document.activeElement === opener) return;
+  }
+}
+
 export function CodingSessions(props: CodingSessionsProps) {
   return <SessionBrowser key={`${props.projectId}/${props.sessionId ?? ""}`} {...props} />;
 }
 
 function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProps) {
+  const client = useQueryClient();
   const sessions = useQuery({
     queryKey: ["coding-sessions", projectId],
     queryFn: () => desktop.listCodingSessions(projectId, null),
@@ -27,12 +36,15 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
   });
   const [selected, setSelected] = useState(sessionId ?? "");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  /** Left out at once, because a list that was read before can still arrive. */
+  const [deleted, setDeleted] = useState<readonly string[]>([]);
   const [creating, setCreating] = useState(false);
   const [stopped, setStopped] = useState(false);
   const view = useRef<HTMLDivElement>(null);
   const messages = useRef<HTMLDivElement>(null);
   const conversation = useRef<HTMLElement>(null);
   const closed = useRef<"cancelled" | "started" | null>(null);
+  const moveFocus = useRef(false);
   const stops = useSessionStops(projectId, messages);
 
   // A new session is what to read next. Otherwise focus goes back to the button that opened the form, or to the
@@ -41,20 +53,24 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
     if (creating || !closed.current) return;
     const how = closed.current;
     closed.current = null;
-    if (how === "started") return conversation.current?.focus();
-    for (const opener of view.current?.querySelectorAll<HTMLElement>("[data-new-session]") ?? []) {
-      // Focusing a hidden button does nothing.
-      opener.focus();
-      if (document.activeElement === opener) return;
-    }
+    if (how === "started") conversation.current?.focus();
+    else focusOpener(view.current);
   }, [creating]);
+
+  // After a deletion, the next conversation is what to read, or a new session if there is none.
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    if (conversation.current) conversation.current.focus();
+    else focusOpener(view.current);
+  }, [selected]);
 
   // Titles arrive newest first. A session without one follows, named by its ID.
   const order = new Map(titles.data?.map((item, index) => [item.session_id, { index, title: item.title, startedAt: item.started_at }]));
   const place = ({ id }: CodingSession) => order.get(id)?.index ?? order.size;
   const title = (id: string) => order.get(id)?.title.replace(/\s+/g, " ").trim() || id;
   const origin = (session: CodingSession) => sessionOrigin(session.provider, order.get(session.id)?.startedAt);
-  const list = [...sessions.data ?? []].sort((a, b) => place(a) - place(b));
+  const list = (sessions.data ?? []).filter(({ id }) => !deleted.includes(id)).sort((a, b) => place(a) - place(b));
   // Chosen once, so a session that appears later never replaces the one being read.
   if (!selected && list.length && !titles.isPending) setSelected(list[0].id);
 
@@ -70,6 +86,16 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
   function close(how: "cancelled" | "started") {
     closed.current = how;
     setCreating(false);
+  }
+
+  function forget(id: string) {
+    const index = list.findIndex((session) => session.id === id);
+    moveFocus.current = true;
+    setDeleted((current) => [...current, id]);
+    setSelected((list[index + 1] ?? list[index - 1])?.id ?? "");
+    setDrafts(({ [id]: _, ...others }) => others);
+    client.removeQueries({ queryKey: ["session-snapshot", projectId, id] });
+    void client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
   }
 
   if (creating) {
@@ -153,6 +179,7 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
         <button type="button" className="add-icon session-new" aria-label="New session" title="New session" data-new-session
           onClick={open}><Icon name="add" /></button>
         <Conversation key={selected} projectId={projectId} sessionId={selected} title={title(selected)} listed={listed} onNewSession={open}
+          onDeleted={() => forget(selected)}
           draft={drafts[selected] ?? ""}
           onDraftChange={(update) => setDrafts((current) => ({ ...current, [selected]: update(current[selected] ?? "") }))} />
       </section>

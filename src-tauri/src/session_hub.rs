@@ -1,8 +1,10 @@
 //! Owns one session service for each provider and passes every command on to the provider that
 //! the session was started with. Also decides whether Claude may be used at all.
-use std::{collections::HashSet, ffi::OsStr, future::Future, pin::Pin, sync::Arc};
+use std::{collections::HashSet, ffi::OsStr, future::Future, pin::Pin, sync::Arc, time::Duration};
 
+use chrono::{DateTime, TimeDelta, Utc};
 use devpulse_core::*;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::{
@@ -13,6 +15,9 @@ use crate::{
 
 /// Whether this version of Devpulse lets users run Claude.
 pub const LIVE_CLAUDE: bool = false;
+
+/// How long a Claude session is kept after its last activity. The consent text promises it.
+const RETENTION: TimeDelta = TimeDelta::days(30);
 
 pub type ProviderService<R> = SessionService<R, Box<dyn SessionProvider>>;
 type Checking = Pin<Box<dyn Future<Output = ClaudeReadiness> + Send>>;
@@ -72,7 +77,7 @@ pub fn claude_is_open() -> bool {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
+    Utc::now().to_rfc3339()
 }
 
 impl<R: SessionRepository> SessionHub<R> {
@@ -261,12 +266,54 @@ impl<R: SessionRepository> SessionHub<R> {
         self.service(provider)?.delete(project_id, session_id).await
     }
 
+    /// Settles what an earlier process left behind, then removes expired sessions. Starts no
+    /// process. Call this once, before anything else can use the sessions.
+    pub async fn start(&self, now: DateTime<Utc>) -> Result<(), SessionError> {
+        let recovered = self.recover(now).await;
+        let expired = self.remove_expired(now).await;
+        recovered.and(expired.map(drop))
+    }
+
+    /// Removes the Claude sessions without activity for [`RETENTION`], and returns how many. The
+    /// last stored event is the last activity, also when it only says that the run was cut off.
+    ///
+    /// This needs no turn: storage checks and deletes in one step, and only sessions that are
+    /// settled, which one with a live run never is.
+    async fn remove_expired(&self, now: DateTime<Utc>) -> Result<u64, SessionError> {
+        let before = (now - RETENTION).to_rfc3339();
+        let removed = self.repository.delete_expired_claude_sessions(before).await;
+        if removed.is_err() {
+            tracing::warn!("Expired Claude sessions could not be removed");
+        }
+        removed
+    }
+
+    /// Goes on removing expired sessions after [`Self::start`], and calls `removed` when there
+    /// were any. A check that fails is made up for by the next one.
+    pub async fn keep_removing_expired(
+        &self,
+        every: Duration,
+        clock: impl Fn() -> DateTime<Utc>,
+        removed: impl Fn(),
+    ) {
+        loop {
+            sleep(every).await;
+            if self
+                .remove_expired(clock())
+                .await
+                .is_ok_and(|count| count > 0)
+            {
+                removed();
+            }
+        }
+    }
+
     /// Finds out what became of the sessions of an earlier process. A provider whose sessions
     /// cannot be recovered stays blocked, without blocking the others.
-    pub async fn recover(&self) -> Result<(), SessionError> {
+    pub async fn recover(&self, now: DateTime<Utc>) -> Result<(), SessionError> {
         let mut result = Ok(());
         for service in &self.services {
-            if let Err(error) = service.recover(now()).await {
+            if let Err(error) = service.recover(now.to_rfc3339()).await {
                 let provider = service.provider.kind().as_str();
                 tracing::warn!(
                     provider,
