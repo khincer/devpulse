@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Proposed on 2026-12-29. Nothing here is implemented. Do not start until Kirk approves the plan.
+**Status on 2026-12-30:** Tasks 0 to 12 and the offline part of Task 13 are implemented on `feat/live-claude-sessions`, with the gate closed (`LIVE_CLAUDE` is false). The live steps of Task 13 and all of Task 14 have not been done, and both need Kirk's approval. What differs from the text below is listed in [Changes during implementation](#changes-during-implementation). Results are in the [evidence file](evidence/live-claude-sessions.md).
 
 **Goal:** Start, follow, approve, continue and stop real Claude Code sessions from Devpulse, using the user's own signed-in CLI, while the simulator keeps working.
 
@@ -241,10 +241,10 @@ No new states. The brief's names map to what is already stored, so the UI, repla
 | Starting | `starting` | `none` | Command saved |
 | Running | `running` | `none` | Prompt written, or approval answered |
 | Awaiting approval | `awaiting_approval` | `none` | Request saved |
-| Completed | `idle` | `succeeded` or `denied` | `result` is `success`, `is_error` is false, `terminal_reason` is `completed`, exit code 0. `denied` if any request was denied |
-| Failed | `idle` | `failed` | Error result, failed launch, or rejected `init`. **Changed:** the Claude adapter uses `idle` so the session can be continued |
+| Completed | `idle` | `succeeded`, `denied` or `refused` | `result` is `success`, `is_error` is false, `terminal_reason` is `completed`, exit code 0. `denied` if the user denied a request, `refused` if only Devpulse did |
+| Failed | `idle` | `failed` | Error result or failed launch. **Changed:** the Claude adapter uses `idle` so the session can be continued |
 | Cancelled | `interrupted` | `cancelled` | User stop, processes confirmed gone |
-| Interrupted | `interrupted` | `unknown` | No `result`, lost helper, crash, or Devpulse restart |
+| Interrupted | `interrupted` | `unknown` | No `result`, rejected `init`, lost helper, crash, or Devpulse restart |
 | Not known | `unknown` | `unknown` | Processes not confirmed gone |
 
 **Resumable** is derived, not stored: `idle` or `interrupted`, with a current matching consent and folder and a ready CLI.
@@ -265,18 +265,22 @@ pub struct ApprovalDetail {
     pub path: String,            // relative to the project
     pub before: Option<String>,  // Edit: old_string. Write: current text, if the file exists
     pub after: String,
+    pub place: Option<EditPlace>, // Edit only
     pub replace_all: bool,
     pub creates_file: bool,
     pub risks: Vec<ApprovalRisk>,
     pub expires_at: String,      // RFC 3339, UTC
 }
+pub struct EditPlace { pub line: u32, pub matches: u32, pub around: Option<UnchangedText> }
+pub struct UnchangedText { pub above: String, pub below: String } // up to 3 lines each
 pub enum ApprovalRisk { RunsCode, ReplacesWholeFile, ReplacesAllMatches }
 
-// SessionEventPayload gains: ConversationStarted
+// SessionEventPayload gains: ConversationStarted, RequestRefused { reason }, RetryReported
+// RunOutcome gains: Refused
 // WithdrawnReason gains: TargetChanged
 ```
 
-`before` and `after` can contain secrets, so they never enter the permanent event log. `append` moves `detail` into its own table before it stores or compares the event. The row is deleted when the request is answered, withdrawn or voided. `snapshot` and `list_approvals` attach it to pending requests.
+`before`, `after` and the text around them can contain secrets, so they never enter the permanent event log. `append` moves `detail` into its own table before it stores or compares the event. The row is deleted when the request is answered, withdrawn or voided. `snapshot` and `list_approvals` attach it to pending requests.
 
 Supervisor, in `src-tauri/src/run_supervisor.rs`:
 
@@ -286,15 +290,19 @@ pub struct LaunchSpec {
     pub cwd: PathBuf, pub stdin: Vec<u8>,
     pub held: Vec<std::fs::File>,   // kept open until the process exists
 }
-pub enum Refusal { Failed(String) }        // definite: nothing was launched
+pub struct Refusal { pub reason: String, pub text: Option<String> } // definite: nothing was launched
 
 #[async_trait]
 pub trait RunAdapter: Send + Sync + 'static {
     fn kind(&self) -> SessionProviderKind;
+    fn launch_timeout(&self) -> Duration;                                    // Claude: 20 s
+    fn not_started(&self) -> (SessionState, Option<&'static str>);
     async fn launch(&self, session: &CodingSession, prompt: &str, pipe: &str) -> Result<LaunchSpec, Refusal>;
-    fn message(&self, run: &mut RunFacts, message: &Value) -> Result<Vec<SessionEventPayload>, String>; // Err ends the run
-    fn present(&self, session: &CodingSession, request: &ApprovalRequest) -> Result<Shown, &'static str>;
+    fn message(&self, session: &CodingSession, run: &mut RunFacts, message: &Value) -> Result<Vec<SessionEventPayload>, String>; // Err ends the run
+    fn present(&self, session: &CodingSession, request: &ApprovalRequest, deadline: Duration) -> Result<Shown, &'static str>;
     fn still_valid(&self, session: &CodingSession, shown: &Shown) -> bool;
+    async fn still_allowed(&self, session: &CodingSession) -> bool;          // trust and consent
+    fn ends_without_helper(&self) -> bool;
     fn ended(&self, facts: &RunFacts, code: Option<i32>, stderr: &str) -> (SessionState, RunOutcome, Option<String>);
     fn finished(&self, session: &CodingSession);  // remove the run folder
 }
@@ -318,7 +326,7 @@ Tauri events: `SessionsChanged` (existing, at most four per second for each proj
 
 ```rust
 pub struct ClaudeReadiness { pub state: ReadinessState, pub version: Option<String>, pub verified_version: String }
-pub enum ReadinessState { GateClosed, NotInstalled, UnsupportedInstall, UntrustedExecutable, VersionNotVerified, NotSignedIn, UnsupportedSignIn, HelperMissing, CheckFailed, Ready }
+pub enum ReadinessState { GateClosed, NotInstalled, UnsupportedInstall, UntrustedExecutable, VersionNotVerified, NotSignedIn, UnsupportedSignIn, HelperMissing, UnsupportedConfigFolder, CheckFailed, Ready }
 ```
 
 It never contains the email, organization, plan or executable path.
@@ -695,7 +703,8 @@ Use a new temporary folder, never a real repository.
 |---|---|---|
 | Repository runs code through hooks, settings or MCP | `--restricted`, `--strict-mcp-config`, `init` check, minimal environment | Company-managed settings still apply by design. `init` cannot list hooks |
 | Repository text manipulates Claude | No shell, web or other MCP. Every edit is reviewed | Claude can still propose a harmful edit. The person approving is the control |
-| Edit differs from what was shown | Full text or denial, hidden characters refused, one-use answer, hash check at the decision | Milliseconds between the last check and the CLI's write |
+| Edit differs from what was shown | Full text or denial, hidden characters refused, one-use answer, hash check at the decision | The time from the start of the last file check to the CLI's write. The check may take up to 1 s. Nothing waits between it and the answer, but Claude Code reads the file again when it applies the edit. Another program that changes the file in that time is not noticed |
+| A compromised window acts for the user | Claude is allowed for a project only in a native dialog that names the project and folder. The window sends only IDs, a prompt and a decision | **Open, for Kirk to accept:** a compromised window can start runs and approve edits in projects where Claude is on |
 | Approved edit runs code later | Risk label, control files refused | A normal source file can also run later |
 | Escape from the project | The CLI's own check (E10, E11) and Devpulse's independent check for edits | **This is not an operating-system sandbox.** Reads rely on the CLI alone. A hard link inside the project can expose a file outside it (E13) |
 | Secrets sent to Anthropic | Deny rules for common secret files, consent text | Secrets in ordinary source files. Any project file can be read |
@@ -724,7 +733,8 @@ Use a new temporary folder, never a real repository.
 
 1. Turn off Claude for one project: stops its runs and keeps its history.
 2. Set `LIVE_CLAUDE = false` and release: consent, start and resume are refused; Stop, history and the simulator keep working.
-3. Do not downgrade below migration `0012`; the older app will not open the database. Before the first release, copy `devpulse.db` with the app closed.
+3. Consent is stored for each project and survives a closed gate. If the gate opens again, earlier consent counts again. To withdraw it everywhere, raise `CLAUDE_DISCLOSURE_VERSION` in the release that opens the gate; each project then asks again.
+4. Do not downgrade below migration `0012`; the older app will not open the database. Before the first release, copy `devpulse.db` with the app closed.
 
 ## Decisions
 
@@ -747,6 +757,48 @@ Kirk needs to answer:
 | D6 | Will anyone else use this? | Not until Anthropic confirms the terms in writing | Before sharing |
 
 Known unknowns: behavior with a subscription login, project `CLAUDE.md` isolation (E3), whether `claude-artifacts` loads when signed in, and process cleanup with a signed-in CLI. Tasks 0 and 13 resolve them.
+
+## Changes during implementation
+
+Where these differ from the text above, these are what was built.
+
+**Starting and checking**
+
+- The check functions take the environment and the project folders, and are async. The sign-in is asked again before each run, not only on the readiness screen.
+- An unusable `CLAUDE_CONFIG_DIR` is refused with its own state instead of being ignored, because another account could be used otherwise.
+- Signature checks use only what is cached on the computer. A computer that lacks an intermediate certificate is refused.
+- Programs planted in the project folder are part of the conformance suite, and `NoDefaultCurrentDirectoryInExePath=1` is part of the environment.
+- A Claude start may take up to 20 s, because the program is over 300 MB. Its preparation is limited to 15 s.
+- The limits of one run per project and three in total count Claude runs only.
+- Claude is allowed for a project in a native dialog that names the project and its folder.
+
+**Outcomes**
+
+- A rejected `init` ends as interrupted and unknown, not as failed: the prompt was already sent.
+- A lost helper makes a finished run unknown, but keeps a failure that Claude Code reported.
+- A prompt that Claude Code treats as a slash command ends as interrupted and unknown.
+- A run in which Devpulse refused edits, and the user denied none, ends as "Finished, some edits refused". The conversation shows each refusal with its reason.
+- A session that was stopped before Claude Code saved it cannot be continued, and says so. It never gets a new conversation silently.
+- When Claude Code reports that it asks the model again after a failed request, the conversation shows it.
+
+**Approvals**
+
+- The answer says what happened: applied, denied, or not applied and why.
+- An edit shows its line number, the number of matches and up to three unchanged lines on each side. If those lines cannot be shown exactly, the card says so.
+- CRLF files can be edited, as far as the conformance cases prove what Claude Code writes.
+- Right-to-left text is drawn in stored order with a notice, not refused.
+- Files that configure other agents are refused. More file types are marked as able to run code, and every other file says that the user's tools may still run it.
+- There are 18 deny rules for secret files.
+
+**Storage**
+
+- The database overwrites deleted content and shortens its log after details or sessions are deleted. Fragments can remain in rare cases, so no text promises complete erasure.
+- An unreadable session is shown as an error in its own project and blocks only its own provider.
+
+**Interface**
+
+- A new session uses the open project. There is no project selector.
+- Removing a project stops its running sessions, and the confirmation says so.
 
 ## 9. Later: Agent SDK (not part of this work)
 

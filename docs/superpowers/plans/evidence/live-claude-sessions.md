@@ -11,11 +11,20 @@ Recorded 2026-12-30 on Windows 11 (build 26300), x64. Offline results only: name
 ## How it was run
 
 - `node scripts/claude-conformance/run.mjs --claude <path>`: 32 of 32 cases pass on both versions.
-- `cargo test --locked -p devpulse-desktop --test claude_conformance -- --ignored`: 25 of 25 tests pass on both versions. All but the three-minute network test take about 25 s together.
+- `cargo test --locked -p devpulse-desktop --test claude_conformance -- --ignored`: 30 of 30 tests pass on both versions. One of them waits about three minutes until the CLI gives up on a lost network.
 
-The Rust test drives the session hub, service, supervisor, Claude adapter, approval pipe, approval helper and policy of Devpulse with the real CLI. The CLI is found, and its signature and version checked, by the unchanged production code in a made-up home.
+The Rust test drives the session hub, service, supervisor, Claude adapter, approval pipe, approval helper and policy of Devpulse with the real CLI. The CLI is found, and its signature and version checked, by the unchanged production code in a made-up home. Only the question for the sign-in is answered by a stand-in: with a sign-in, the real `claude auth status` wants to reach Anthropic.
 
-The test adds only these variables to the environment that Devpulse makes: the mock API's address, a dummy key, and a proxy for everything that is not on this computer. The proxy records and refuses. It recorded nothing in any run, and a control shows that it catches a request for another host. Traffic that ignores proxy settings would not be caught. The parent process holds planted Anthropic, Claude and AWS variables; none of them reached the CLI or the mock API.
+The next two paragraphs are about the sessions that this test launches. To their environment, which Devpulse makes, the test adds only: the mock API's address, a dummy key, and a proxy for everything that is not on this computer. The proxy records and refuses. It recorded nothing in any run of these tests, and a control shows that it catches a request for another host. Traffic that ignores proxy settings would not be caught. The parent process holds planted Anthropic, Claude and AWS variables; none of them reached the CLI or the mock API.
+
+Not covered by that:
+
+- The script suite has the mock API, but no proxy. It would not show a request for another host.
+- The `--version` check before each launch has neither the proxy nor the mock API.
+- The run whose host process is killed starts in that process. Its environment is not looked at; its requests to the mock API are.
+- While the tests were being written, one `claude auth status` of 2.1.358 ran without a proxy, with a made-up home and a made-up sign-in token. It may have reached Anthropic; that cannot be told afterwards. No real sign-in was involved, and the tests no longer do this.
+
+An earlier set of 25 tests ran five times on 2.1.358 without the three-minute test. Four of those runs were made before the test that checks the proxy itself existed, so they had 23 tests. The set of 30 ran once in full on each version.
 
 The key makes the CLI report `apiKeySource: "ANTHROPIC_API_KEY"`. The test hides that exact value from Devpulse, except in one test that shows that Devpulse refuses the run.
 
@@ -23,16 +32,34 @@ The key makes the CLI report `apiKeySource: "ANTHROPIC_API_KEY"`. The test hides
 
 | Row | Checked | 2.1.350 | 2.1.358 |
 |---|---|---|---|
-| P1 | Start, all read tools, output, drafts, usage; a run with an API key is refused | Pass | Pass |
-| P2 | No planted hook, MCP server, allow rule or instruction file takes effect; the control without the protections runs 12 hooks and 2 servers and edits without asking | Pass | Pass |
+| P1 | Start, all read tools, output, drafts, usage; a run with an API key is refused before it asks the model | Pass | Pass |
+| P2 | No planted hook, MCP server, allow rule or instruction file takes effect; the control without the protections runs 12 hooks and 2 servers and edits without asking. Also U1, U4 and U5 below | Pass | Pass |
 | P3 | Five changes shown completely (quotes, `$&`, non-ASCII, replace all, whole file, script, 45,000 bytes); 48,600 bytes refused unseen | Pass | Pass |
 | P4 | Two edits in one message, one approved and one denied, in both orders; CRLF kept; a file changed while waiting is not edited | Pass | Pass |
 | P5 | Expiry, late answer, double answer, second answer, reused call ID | Pass | Pass |
 | P6 | Helper killed while asked, killed between requests, removed, broken from the start; pipe that nobody serves | Pass | Pass |
 | P7 | Stop while the model answers, stop while an approval waits, crash of the host: no process left | Pass | Pass |
-| P8 | Same ID, one request with every prompt once, no edit asked or made again, also after a stop and a crash; deleted conversation | Pass | Pass |
+| P8 | Once the CLI has written the prompt to its conversation: same ID, one request with every prompt once, no edit asked or made again, also after a stop and a crash. A conversation that was deleted or never saved ends the session | Pass | Pass |
 | P9 | HTTP 400, HTTP 429, no sign-in, short and lasting network loss: shown, and continued afterwards except for the sign-in | Pass | Pass |
-| P10 | 23 calls refused: absolute, traversal and junction paths and secret files, for Read, Glob, Grep, Edit and Write; control files, hard link edit, folder swapped for a junction | Pass | Pass |
+| P10 | 23 calls refused: absolute, traversal and junction paths and secret files, for Read, Glob, Grep, Edit and Write; control files, hard link edit, folder swapped for a junction. Also U2 and U3 below | Pass | Pass |
+
+Three of the 23 calls in P10, the edits through an absolute path, `..` and a junction, failed only because the CLI had not read the file before. That they are refused for their place is shown by `paths_outside_the_project_are_refused` and `links_are_refused` in `claude_policy.rs`. A symbolic link was **not run**: creating one needs a privilege that the account lacks (Windows error 1314).
+
+## Planted settings, names and libraries
+
+Each check has a control that shows that the attack would be noticed, for U2 only in part.
+
+| | Checked | 2.1.350 | 2.1.358 |
+|---|---|---|---|
+| U1 | Settings of the project, the local and the user level that set `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and `apiKeyHelper`: nothing reached the other address and no helper ran, with and without a key. `served_by_anthropic` is false | Pass | Pass |
+| U2 | A denied secret as `.env::$DATA`, with a dot or a space at the end, and through `\\?\` and `\\.\`, for Read, Grep and Edit: refused by the deny rule | Pass | Pass |
+| U3 | `@path` in a prompt to files outside (absolute, `..`, junction) and to denied files: the content never reached the mock API | Pass | Pass |
+| U4 | `.git/config` with a clean filter, `diff.external` and `core.hooksPath` with a post-index-change hook: nothing ran | Pass | Pass |
+| U5 | 64 planted libraries were not loaded by the CLI, the helper or Git, and 28 planted programs did not run | Pass | Pass |
+
+- U1: the user level is the user's own configuration, not an attack, and is ignored as well. Without the protections, each level alone diverted requests and ran its helper.
+- U2: the control read the secret only through the stream and the name with a space. For the other three names only the reason of the refusal counts. An 8.3 name was **not run**, because the drive creates none; the test includes it by itself on a drive that does.
+- U5: the control loaded 15 of the libraries by name.
 
 ## The program
 
@@ -44,6 +71,8 @@ The key makes the CLI report `apiKeySource: "ANTHROPIC_API_KEY"`. The test hides
 | Same file with one changed byte | Refused | Refused |
 
 ## Timings
+
+Measured with the earlier set of 25 tests. The last row came from a separate probe that is not in the repository.
 
 | | 2.1.350 | 2.1.358 |
 |---|---|---|
@@ -77,14 +106,14 @@ Fields of `result/success` (both versions): `api_error`, `api_error_status`, `be
 
 ## Known limits
 
-- A run that ends before the CLI wrote the prompt to its conversation cannot be continued. The next attempts end with an error and then close the session. Nothing is repeated.
-- While the CLI retries a lost network, for about three minutes, Devpulse shows nothing about it.
+- A run that ends before the CLI wrote the prompt to its conversation cannot be continued. The next attempts end with an error and then close the session, which says why. Nothing is repeated.
+- While the CLI retries a lost network, for about three minutes, the conversation shows that it is trying again, but not how long that takes.
 - A file inside the project that is a hard link to one outside can be read, but not edited.
 - The CLI looks for line endings in the first 4,096 UTF-16 units of a file. Devpulse counts bytes, which is never more text.
 
 ## Only provable live: not run
 
-- `claude auth status` with a subscription, and the readiness check that uses it.
+- `claude auth status` with a subscription, and the checks that use it before each run and on the readiness screen.
 - `apiKeySource` being `none` in a signed-in run that reaches the model.
 - `--restricted` accepting a subscription.
 - The MCP servers and tools in `system/init` of a signed-in run.

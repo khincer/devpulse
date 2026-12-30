@@ -56,7 +56,7 @@ fails on its control instead of passing without proof.
 ## Programs planted in a project
 
 A run works inside the project, where Windows can look for a program such as `git`
-before it looks at `PATH`. `planted_programs_in_the_project_never_run` plants 20
+before it looks at `PATH`. `planted_programs_in_the_project_never_run` plants 28
 such programs and expects none to run, with and without
 `NoDefaultCurrentDirectoryInExePath=1`. Devpulse sets that variable in any case.
 The programs are built with the C# compiler of Windows, or with `rustc`. Without
