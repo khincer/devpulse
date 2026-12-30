@@ -1,6 +1,6 @@
 import type { SessionApproval, SessionEvent, SessionPrompt } from "../desktop";
 import { isSettled } from "./sessionReplay";
-import { sessionLabel } from "./sessionText";
+import { cannotTell, sessionLabel } from "./sessionText";
 
 export type ToolCall = { label: string; state: "running" | "succeeded" | "failed" | "unfinished" };
 
@@ -60,12 +60,12 @@ export function buildConversation(
         }
         if (payload.state === "starting") {
           if (!prompt) note("Session continued");
+        } else if (payload.state === "unknown" || (isSettled(payload.state) && payload.outcome === "unknown")) {
+          note(cannotTell, "bad");
         } else if (payload.state === "failed" || (payload.state === "idle" && payload.outcome === "failed")) {
           note("Run failed", "bad");
         } else if (payload.state === "interrupted") {
           note(payload.outcome === "cancelled" ? "Run stopped" : "Run interrupted");
-        } else if (payload.state === "unknown") {
-          note("The state of this run is unknown", "bad");
         }
         break;
       case "output_added":

@@ -16,7 +16,8 @@ export function useClaudeReadiness(needed: boolean) {
   });
 }
 
-function explain({ state, version, verified_version: verified }: ClaudeReadiness): ReactNode {
+/** Why Claude cannot be used, or null when it can. */
+export function explainReadiness({ state, version, verified_version: verified }: ClaudeReadiness): ReactNode {
   switch (state) {
     case "not_installed":
       return "Claude Code isn't installed. Install it, then check again.";
@@ -38,6 +39,7 @@ function explain({ state, version, verified_version: verified }: ClaudeReadiness
     case "check_failed":
       return "The check of Claude Code didn't finish. Check again.";
     case "gate_closed":
+      return "Claude sessions are not available in this version of Devpulse.";
     case "ready":
       return null;
   }
@@ -56,7 +58,7 @@ export function ClaudeAccess({ check, consent, onAct }: {
   onAct?: (control: HTMLElement) => void;
 }) {
   const id = useId();
-  const problem = check.isSuccess ? explain(check.data) : null;
+  const problem = check.isSuccess ? explainReadiness(check.data) : null;
   const ready = isClaudeReady(check);
   const status = check.isFetching ? "Checking Claude Code…"
     : problem ? problem

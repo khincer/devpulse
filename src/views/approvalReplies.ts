@@ -43,6 +43,8 @@ export function useApprovalReplies(fallback: RefObject<HTMLElement | null>) {
       keys.succeeded(request);
       if (outcome.status === "not_applied") {
         setError(new Error(`Your answer was not applied because ${notApplied[outcome.reason]}. Nothing was approved.`));
+      } else if (decision === "once" && outcome.status !== "applied") {
+        setError(new Error("The request was denied. Nothing was approved."));
       }
     } catch (reason) {
       keys.failed(request, reason);

@@ -14,12 +14,14 @@
 
 .session-choice { display: grid; gap: 2px; inline-size: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text); text-align: start; }
 .session-choice > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-origin { color: var(--muted); font-size: 13px; }
 .session-choice:hover { background: var(--surface); }
 .session-choice[aria-pressed="true"] { border-color: var(--selected-line); background: var(--surface-high); }
 .session-choice[aria-pressed="true"] > span:first-child { font-weight: 600; }
 .session-choice:focus-visible { outline-offset: -2px; }
 
-.session-state { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.session-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; }
+.session-state > svg { flex: none; }
 .session-state[data-tone="warn"] { color: var(--warning); }
 .session-state[data-tone="bad"] { color: var(--bad); }
 
@@ -29,7 +31,7 @@
 .conversation-title { min-inline-size: 0; }
 .conversation-title > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-title > p { color: var(--muted); font-size: 13px; }
-.session-picker, .session-new, .conversation-heading > .conversation-kind { display: none; }
+.session-picker, .conversation > .session-new, .conversation-heading > .conversation-kind { display: none; }
 
 .transcript { position: relative; overflow-y: auto; scroll-padding-block: 12px; overscroll-behavior: contain; padding: 20px 24px; border-block: 1px solid var(--line); }
 .transcript:focus-visible { outline-offset: -3px; }
@@ -41,6 +43,7 @@
 .message-prompt > p { padding: 10px 14px; border-radius: 14px 14px 4px; background: var(--surface-high); }
 .message-reply { display: grid; gap: 4px; max-inline-size: 82ch; }
 :is(.message-prompt, .message-reply) > p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-draft { color: var(--muted); }
 .message-note { color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-note[data-tone="bad"], .tool-failure { color: var(--bad); }
 .tool-failure { white-space: nowrap; }
@@ -50,12 +53,31 @@
 .tool-calls > ul { margin: 4px 0 0 5px; padding-inline-start: 14px; border-inline-start: 1px solid var(--line); list-style: none; }
 .tool-calls li { padding: 3px 0; overflow-wrap: anywhere; }
 
-.approval-request { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 16px; max-inline-size: 82ch; padding: 12px 14px; border: 1px solid var(--alert-line); border-radius: 12px; background: var(--alert-tint); }
-.approval-request > div:first-child { flex: 1; min-inline-size: min(100%, 18rem); }
-.approval-request h3 { overflow-wrap: anywhere; }
-.approval-request p { margin-block-start: 8px; color: var(--muted); font-size: 13px; }
+.approval-request { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-inline-size: 82ch; padding: 12px 14px; border: 1px solid var(--alert-line); border-radius: 12px; background: var(--alert-tint); }
+.approval-request :is(h2, h3) { overflow-wrap: anywhere; font-size: 1rem; }
+.approval-request p { color: var(--muted); font-size: 13px; }
+.approval-request > .row-actions { justify-content: flex-end; }
+.approval-request > .approval-resources { margin: 0; }
 /* HTML would otherwise collapse spaces, and the user would approve different text. */
 .approval-resource { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; }
+.approval-facts > div { min-inline-size: 0; }
+.approval-facts dt { color: var(--muted); font-size: 12px; }
+.approval-facts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.approval-facts .approval-resource { font: 13px/1.6 var(--mono); }
+.approval-request > :is(.approval-effect, .approval-problem) { color: var(--text); font-size: 14px; font-weight: 600; }
+.approval-risks { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--warning); font-size: 14px; }
+.approval-change { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.approval-change > p:empty { display: none; }
+.approval-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.approval-text > .approval-text-label { color: var(--text); font-weight: 600; }
+.approval-text strong { color: var(--text); font-weight: 600; }
+/* Long lines wrap, so nothing is out of reach at the side. */
+.approval-text-area { counter-reset: line; overflow-y: auto; max-block-size: min(320px, 40vh); padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.approval-line { counter-increment: line; position: relative; display: block; min-block-size: 1.5em; padding-inline-start: 5ch; }
+.approval-line::before { content: counter(line); position: absolute; inset-inline-start: 0; inline-size: 4ch; color: var(--muted); font-size: 11px; line-height: 19.5px; text-align: end; white-space: nowrap; }
+.approval-mark { outline: 1px solid var(--warning); outline-offset: -1px; color: var(--warning); }
+.inbox-list .approval-request { inline-size: 100%; padding: 0; border: 0; background: none; }
 
 .composer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 24px 14px; }
 .composer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
@@ -63,6 +85,7 @@
 .composer .button { min-block-size: 42px; }
 .composer-error { display: flex; align-items: center; gap: 10px; }
 .composer-error > .notice { flex: 1; min-inline-size: 0; }
+.composer > .button { justify-self: start; min-block-size: 34px; }
 .composer-hint { color: var(--muted); font-size: 13px; }
 
 .session-empty { display: grid; justify-items: start; gap: 8px; padding: 1.1rem; }
@@ -95,7 +118,7 @@
   .sessions-view { grid-template-columns: minmax(0, 1fr); }
   .session-browser { display: none; }
   .conversation { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .session-new { display: grid; align-self: center; margin-inline-start: 6px; }
+  .conversation > .session-new { display: grid; align-self: center; margin-inline-start: 6px; }
   .conversation > :is(.transcript, .composer) { grid-column: 1 / -1; }
   .session-picker { display: block; align-self: center; min-inline-size: 0; inline-size: calc(100% - 16px); min-block-size: 38px; margin: 8px 0 8px 16px; padding: .35rem .6rem; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); color: var(--text); text-overflow: ellipsis; }
   .conversation-heading { gap: 10px; padding: 10px 16px 10px 12px; }

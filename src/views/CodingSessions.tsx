@@ -6,6 +6,7 @@ import { ErrorNotice, Icon } from "../ui";
 import { Conversation, SessionStatus } from "./Conversation";
 import { NewSession } from "./NewSession";
 import { useSessionStops } from "./sessionStops";
+import { sessionOrigin } from "./sessionText";
 import "./Inbox.css";
 import "./CodingSessions.css";
 
@@ -49,9 +50,10 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
   }, [creating]);
 
   // Titles arrive newest first. A session without one follows, named by its ID.
-  const order = new Map(titles.data?.map((item, index) => [item.session_id, { index, title: item.title }]));
+  const order = new Map(titles.data?.map((item, index) => [item.session_id, { index, title: item.title, startedAt: item.started_at }]));
   const place = ({ id }: CodingSession) => order.get(id)?.index ?? order.size;
   const title = (id: string) => order.get(id)?.title.replace(/\s+/g, " ").trim() || id;
+  const origin = (session: CodingSession) => sessionOrigin(session.provider, order.get(session.id)?.startedAt);
   const list = [...sessions.data ?? []].sort((a, b) => place(a) - place(b));
   // Chosen once, so a session that appears later never replaces the one being read.
   if (!selected && list.length && !titles.isPending) setSelected(list[0].id);
@@ -134,6 +136,7 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
               <button type="button" className="session-choice" aria-pressed={selected === session.id}
                 title={title(session.id)} onClick={() => setSelected(session.id)}>
                 <span>{title(session.id)}</span>
+                <span className="session-origin">{origin(session)}</span>
                 <SessionStatus session={session} />
               </button>
             </li>
@@ -145,11 +148,11 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
         <select className="session-picker" aria-label="Session" value={selected}
           onChange={(event) => setSelected(event.target.value)}>
           {listed ? null : <option value={selected}>{title(selected)}</option>}
-          {list.map((session) => <option key={session.id} value={session.id}>{title(session.id)}</option>)}
+          {list.map((session) => <option key={session.id} value={session.id}>{`${title(session.id)} · ${origin(session)}`}</option>)}
         </select>
         <button type="button" className="add-icon session-new" aria-label="New session" title="New session" data-new-session
           onClick={open}><Icon name="add" /></button>
-        <Conversation key={selected} projectId={projectId} sessionId={selected} title={title(selected)} listed={listed}
+        <Conversation key={selected} projectId={projectId} sessionId={selected} title={title(selected)} listed={listed} onNewSession={open}
           draft={drafts[selected] ?? ""}
           onDraftChange={(update) => setDrafts((current) => ({ ...current, [selected]: update(current[selected] ?? "") }))} />
       </section>

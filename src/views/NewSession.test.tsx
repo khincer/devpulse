@@ -28,6 +28,7 @@ const backend = vi.hoisted(() => ({
   list: null as Promise<void> | null,
 }));
 vi.mock("../desktop", () => ({ desktop: {
+  onSessionDraft: async () => () => undefined,
   listProjects: async () => {
     await backend.projects;
     return [{ id: "p", name: "Demo", root_path: "\\\\?\\D:\\demo", trusted: backend.trusted }];

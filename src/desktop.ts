@@ -1,7 +1,8 @@
 import { commands, events } from "./bindings";
 import type {
   Decision, DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
-  ReminderInput, SessionCursor, SessionProviderKind, TaskInput_Serialize as TaskInput,
+  ReminderInput, SessionCursor, SessionDraft, SessionProviderKind,
+  TaskInput_Serialize as TaskInput,
 } from "./bindings";
 import { DesktopRequestError, type DesktopErrorCode } from "./desktopError";
 
@@ -15,8 +16,11 @@ export type {
   MilestoneState,
   ReminderInput,
   ReminderOccurrence_Serialize as ReminderOccurrence,
+  ApprovalDetail_Serialize as ApprovalDetail,
+  ApprovalRisk,
   Decision,
   SessionCursor,
+  SessionDraft,
   SessionProviderKind,
   WithdrawnReason,
   ClaudeReadiness_Serialize as ClaudeReadiness,
@@ -124,6 +128,8 @@ export const desktop = {
   ) => unwrap(commands.replySessionApproval(projectId, sessionId, approvalId, expectedRevision, key, decision)),
   onSessionsChanged: (notify: (projectId: string | null) => void) =>
     events.sessionsChanged.listen(({ payload }) => notify(payload.project_id)),
+  onSessionDraft: (notify: (draft: SessionDraft) => void) =>
+    events.sessionDraft.listen(({ payload }) => notify(payload)),
   getProjectPlan: (projectId: string) => unwrap(commands.getProjectPlan(projectId)),
   saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput) =>
     unwrap(commands.saveProjectTask(projectId, id, expectedRevision, input)),

@@ -103,6 +103,13 @@ it("turns usage, errors and recovery into notes and hides routine progress", () 
   ]);
 });
 
+it("never takes an unknown outcome for an interruption or a success", () => {
+  const unknown = (state: "idle" | "interrupted" | "unknown") => event({ type: "state_changed", state, outcome: "unknown" });
+  for (const state of ["idle", "interrupted", "unknown"] as const) {
+    expect(notes([unknown(state)])).toEqual(["Devpulse can't tell whether this finished"]);
+  }
+});
+
 it("reports runs and requests that did not end normally", () => {
   const command = (state: "failed" | "unknown" | "cancelled") => event({ type: "command_changed", operation_id: "o", state });
   expect(notes([
@@ -110,7 +117,7 @@ it("reports runs and requests that did not end normally", () => {
     event({ type: "state_changed", state: "unknown", outcome: "unknown" }),
     command("failed"), command("unknown"), command("cancelled"),
   ])).toEqual([
-    "Run interrupted", "Run failed", "Run failed", "The state of this run is unknown",
+    "Run interrupted", "Run failed", "Run failed", "Devpulse can't tell whether this finished",
     "A request failed", "Devpulse could not confirm a request", "A request was cancelled before it was sent",
   ]);
 });

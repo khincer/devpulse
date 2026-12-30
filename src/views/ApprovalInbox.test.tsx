@@ -3,18 +3,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ApprovalDetail } from "../desktop";
 import { ApprovalInbox } from "./ApprovalInbox";
 
 const state = vi.hoisted(() => ({
   pending: true, changed: false, decision: "", keys: [] as string[], failure: null as Error | null,
   outcome: null as { status: string; reason?: string } | null,
+  provider: "fake", detail: null as ApprovalDetail | null, sessions: null as Error | null,
 }));
 vi.mock("../desktop", () => ({ desktop: {
   listProjects: async () => [{ id: "p", name: "Staging API", root_path: "D:/api", trusted: true }],
   listSessionApprovals: async () => state.pending ? [{
-    id: "a", project_id: "p", session_id: "s", run_id: "r", revision: state.changed ? 2 : 1,
+    id: "a", project_id: "p", session_id: "s", run_id: "r", revision: state.changed ? 2 : 1, detail: state.detail,
     action: "Example inspection", resources: ["example.txt"], state: "pending",
   }] : [],
+  listCodingSessions: async () => {
+    if (state.sessions) throw state.sessions;
+    return [{ id: "s", project_id: "p", provider: state.provider }];
+  },
   replySessionApproval: async (_p: string, _s: string, _a: string, _r: number, key: string, decision: string) => {
     state.keys.push(key);
     const failure = state.failure;
@@ -26,7 +32,7 @@ vi.mock("../desktop", () => ({ desktop: {
   },
 } }));
 beforeEach(() => {
-  Object.assign(state, { pending: true, changed: false, decision: "", keys: [], failure: null, outcome: null });
+  Object.assign(state, { pending: true, changed: false, decision: "", keys: [], failure: null, outcome: null, provider: "fake", detail: null, sessions: null });
 });
 afterEach(cleanup);
 
@@ -94,7 +100,30 @@ it.each(["Approve once", "Deny"])("shows no error when the answer was passed on:
 
 it("names the project that owns the request", async () => {
   mount();
-  expect(await screen.findByText(/Project: Staging API/)).toBeTruthy();
+  expect((await screen.findByText("Staging API")).previousElementSibling?.textContent).toBe("Project");
+});
+
+const change: ApprovalDetail = {
+  tool: "Write", path: "example.txt", before: "old", after: "new", replace_all: false, creates_file: false,
+  risks: ["replaces_whole_file"], expires_at: "2999-01-01T00:00:00Z",
+};
+
+it("shows a request of Claude in full, without any simulation text", async () => {
+  Object.assign(state, { provider: "claude", detail: change });
+  mount();
+  await waitFor(() => expect((screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getByText("Claude")).toBeTruthy();
+  expect(screen.getByRole("region", { name: /^Before/ }).textContent).toBe("old");
+  expect(screen.getByRole("region", { name: /^After/ }).textContent).toBe("new");
+  expect(document.body.textContent).not.toMatch(/simulat/i);
+});
+
+it("does not approve for an agent that it cannot name", async () => {
+  Object.assign(state, { detail: change, sessions: new Error("Sessions could not be read.") });
+  mount();
+  expect((await screen.findByRole("alert")).textContent).toBe("Sessions could not be read.");
+  expect((screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Deny" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it("shows spaces in a request exactly as they would be applied", async () => {
@@ -110,4 +139,12 @@ it("shows spaces in a request exactly as they would be applied", async () => {
   } finally {
     style.remove();
   }
+});
+
+it("says so when an approval was taken for a denial", async () => {
+  Object.assign(state, { outcome: { status: "denied" } });
+  mount();
+  await waitFor(() => expect((screen.getByRole("button", { name: "Approve once" }) as HTMLButtonElement).disabled).toBe(false));
+  await userEvent.click(screen.getByRole("button", { name: "Approve once" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("The request was denied. Nothing was approved.");
 });

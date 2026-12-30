@@ -1,18 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
-import type { CodingSession, Decision, SessionApproval } from "../desktop";
+import type { CodingSession, SessionEvent, SessionProviderKind } from "../desktop";
 import { asError } from "../desktopError";
 import { displayPath, ErrorNotice, Icon } from "../ui";
+import { ApprovalRequest, type ApprovalReply } from "./ApprovalDetail";
 import { useApprovalReplies } from "./approvalReplies";
+import { explainReadiness, isClaudeReady, useClaudeReadiness } from "./ClaudeAccess";
 import { buildConversation, type ConversationItem, type ToolCall } from "./conversationItems";
 import { useFocusReturn } from "./focusReturn";
 import { useRetainedKeys } from "./retainedKeys";
 import { useSessionActivity } from "./sessionActivity";
 import { isSettled } from "./sessionReplay";
+import { useSessionConsent, type SessionConsent } from "./sessionConsent";
+import { useSessionDraft } from "./sessionDrafts";
 import { useSessionStops } from "./sessionStops";
-import { promptLimitMessage, promptTooLong, sessionLook } from "./sessionText";
+import { promptLimitMessage, promptTooLong, providerName, sessionLook } from "./sessionText";
 
 /** How many messages are drawn at first. Older ones are read but wait for the user to ask. */
 const VISIBLE_ITEMS = 200;
@@ -56,31 +60,9 @@ function ToolCalls({ calls }: { calls: ToolCall[] }) {
   );
 }
 
-type Reply = (approval: SessionApproval, decision: Decision, control: HTMLElement) => void;
+type Asked = { provider: SessionProviderKind | undefined; project: string; busy: boolean; onReply: ApprovalReply };
 
-function ApprovalRequest({ approval, busy, onReply }: { approval: SessionApproval; busy: boolean; onReply: Reply }) {
-  return (
-    <div className="approval-request">
-      <div>
-        <h3>{approval.action}</h3>
-        {approval.resources.length ? (
-          <ul className="approval-resources" aria-label="Requested resources">
-            {approval.resources.map((resource, index) => <li key={index} className="approval-resource">{resource}</li>)}
-          </ul>
-        ) : null}
-        <p>Simulation. Approving edits only a private temporary file.</p>
-      </div>
-      <div className="row-actions">
-        <button type="button" className="button secondary compact" disabled={busy}
-          onClick={(event) => onReply(approval, "reject", event.currentTarget)}>Deny</button>
-        <button type="button" className="button primary compact" disabled={busy}
-          onClick={(event) => onReply(approval, "once", event.currentTarget)}>Approve once</button>
-      </div>
-    </div>
-  );
-}
-
-function Message({ item, busy, onReply }: { item: ConversationItem; busy: boolean; onReply: Reply }) {
+function Message({ item, asked }: { item: ConversationItem; asked: Asked }) {
   switch (item.kind) {
     case "prompt":
     case "reply":
@@ -94,36 +76,61 @@ function Message({ item, busy, onReply }: { item: ConversationItem; busy: boolea
     case "tools":
       return <li><ToolCalls calls={item.calls} /></li>;
     case "approval":
-      return <li><ApprovalRequest approval={item.approval} busy={busy} onReply={onReply} /></li>;
+      return <li><ApprovalRequest approval={item.approval} {...asked} /></li>;
     case "note":
       return <li className="message-note" data-tone={item.tone}>{item.text}</li>;
   }
 }
 
+/** Text that is still being written. It keeps its own state, so that nothing else is drawn again. */
+function LiveDraft({ session, events, onGrow }: { session: CodingSession; events: SessionEvent[]; onGrow: () => void }) {
+  const text = useSessionDraft(session, events);
+  useLayoutEffect(onGrow, [text, onGrow]);
+  // The finished message is announced instead.
+  return text ? <li className="message-reply message-draft" aria-live="off"><p>{text}</p></li> : null;
+}
+
 /** Keeps the end in view while the reader is there, and leaves them alone when they have scrolled back. */
-function useFollowedEnd(area: RefObject<HTMLElement | null>, content: unknown) {
+function useFollowedEnd(area: RefObject<HTMLElement | null>, items: unknown, working: boolean, showAll: boolean) {
   const atEnd = useRef(true);
+  /** A request that is too tall to show whole, and where its start was put in view. */
+  const tall = useRef<{ request: HTMLElement; top: number } | null>(null);
   const lastHeight = useRef<number | null>(null);
+  const follow = useCallback(() => {
+    const element = area.current;
+    if (!element || !atEnd.current) return;
+    const request = [...element.querySelectorAll<HTMLElement>(".approval-request")].at(-1);
+    if (request && request.offsetHeight + BOTTOM_MARGIN > element.clientHeight) {
+      // Reading it starts at its top. The user scrolls from there.
+      if (tall.current?.request === request) return;
+      element.scrollTop = Math.max(0, request.offsetTop - BOTTOM_MARGIN / 2);
+      tall.current = { request, top: element.scrollTop };
+      return;
+    }
+    tall.current = null;
+    element.scrollTop = element.scrollHeight;
+  }, [area]);
   useLayoutEffect(() => {
     const element = area.current;
     if (!element) return;
     if (lastHeight.current !== null) {
       element.scrollTop += element.scrollHeight - lastHeight.current;
       lastHeight.current = null;
-    } else if (atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [area, content]);
+    } else follow();
+  }, [area, follow, items, working, showAll]);
   useEffect(() => {
     const element = area.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (atEnd.current) element.scrollTop = element.scrollHeight;
-    });
+    const observer = new ResizeObserver(follow);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [area]);
+  }, [area, follow]);
   return {
+    follow,
     onScroll() {
       const element = area.current;
+      // Putting a tall request in view is no sign that the reader went back.
+      if (tall.current?.request.isConnected && element && Math.abs(element.scrollTop - tall.current.top) <= 1) return;
       if (element) atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_MARGIN;
     },
     /** Call before adding messages above the ones being read. */
@@ -134,11 +141,21 @@ function useFollowedEnd(area: RefObject<HTMLElement | null>, content: unknown) {
   };
 }
 
-function composerHint(session: CodingSession | undefined, hasGrant: boolean | undefined) {
-  if (!session) return "";
-  switch (session.state) {
-    case "failed":
-      return "This session failed and can't be continued. Start a new one from a task in Plan.";
+/** Why nothing can continue this session any more, or null when something still can. */
+function whyEnded({ provider, state, grant_generation }: CodingSession, consent: SessionConsent): string | null {
+  if (state === "failed") return "This session failed and can't be continued.";
+  if (state !== "idle" && state !== "interrupted") return null;
+  if (consent.outdated) return `${consent.outdated} This session can't be continued.`;
+  if (!consent.isKnown) return null;
+  if (!consent.enabled) {
+    return `${provider === "claude" ? "Claude is" : "Simulated sessions are"} off for this project, so this session can't be continued.`;
+  }
+  return consent.generation === grant_generation ? null
+    : "Consent was given again after this session started, so this session can't be continued.";
+}
+
+function composerHint({ state, outcome }: CodingSession): ReactNode {
+  switch (state) {
     case "awaiting_approval":
       return "Approve or deny the request above to continue. You can already write your next message.";
     case "unknown":
@@ -146,15 +163,14 @@ function composerHint(session: CodingSession | undefined, hasGrant: boolean | un
     case "starting":
     case "running":
       return "You can write now and send when this run finishes.";
-    case "idle":
-    case "interrupted":
-      return hasGrant === false
-        ? "Simulated sessions are off for this project. Turn them on from a task in Plan to continue."
-        : "Enter to send, Shift+Enter for a new line.";
+    default:
+      return (outcome === "failed" ? "The last run failed. You can still continue. "
+        : outcome === "unknown" ? "Devpulse can't tell whether the last run finished. You can still continue. " : "")
+        + "Enter to send, Shift+Enter for a new line.";
   }
 }
 
-export function Conversation({ projectId, sessionId, title, listed, draft, onDraftChange }: {
+export function Conversation({ projectId, sessionId, title, listed, draft, onDraftChange, onNewSession }: {
   projectId: string;
   sessionId: string;
   title: string;
@@ -162,14 +178,21 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   listed: CodingSession | undefined;
   draft: string;
   onDraftChange: (update: (draft: string) => string) => void;
+  onNewSession: () => void;
 }) {
   const client = useQueryClient();
   const activity = useSessionActivity(projectId, sessionId);
   const { session, events, prompts, approvals } = activity;
-  const grant = useQuery({
-    queryKey: ["session-grant", projectId, "fake"],
-    queryFn: () => desktop.getSessionGrant(projectId, "fake"),
-  });
+  const shown = session ?? listed;
+  const provider = shown?.provider;
+  const projects = useQuery({ queryKey: ["projects"], queryFn: desktop.listProjects });
+  const project = projects.data?.find((item) => item.id === projectId)?.name ?? projectId;
+  const consent = useSessionConsent(projectId, provider ?? "claude", Boolean(provider));
+  const ended = session ? whyEnded(session, consent) : null;
+  const resumable = session?.state === "idle" || session?.state === "interrupted";
+  const allowed = resumable && !ended && consent.enabled;
+  const usesClaude = provider === "claude";
+  const check = useClaudeReadiness(usesClaude && allowed);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [stopped, setStopped] = useState(false);
@@ -177,13 +200,14 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   const transcript = useRef<HTMLDivElement>(null);
   const message = useRef<HTMLTextAreaElement>(null);
   const returnFocusTo = useFocusReturn(sending, message);
+  const returnFocusToCheck = useFocusReturn(check.isFetching, message);
   const keys = useRetainedKeys();
   const stops = useSessionStops(projectId, message);
   const replies = useApprovalReplies(message);
   const items = useMemo(() => buildConversation(events, prompts, approvals), [events, prompts, approvals]);
   const visible = showAll ? items : items.slice(-VISIBLE_ITEMS);
   const working = session?.state === "starting" || session?.state === "running";
-  const { onScroll, holdPosition } = useFollowedEnd(transcript, `${items.length}/${items.at(-1)?.id}/${working}/${showAll}`);
+  const { follow, onScroll, holdPosition } = useFollowedEnd(transcript, items, working, showAll);
 
   /** A failed action may still have changed the session, so its state is always read again. */
   async function refresh() {
@@ -198,20 +222,25 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
     setError(null);
     setStopped(false);
     stops.beginStart();
+    // A run that did not start may mean that Claude Code changed since it was checked.
+    let started = false;
     try {
-      await desktop.resumeCodingSession(projectId, sessionId, keys.keyFor(request), prompt);
+      const resumed = await desktop.resumeCodingSession(projectId, sessionId, keys.keyFor(request), prompt);
+      started = !usesClaude || resumed.outcome !== "failed";
       keys.succeeded(request);
       // Anything written while the request was pending is the next message.
       onDraftChange((current) => current === prompt ? "" : current);
     } catch (reason) {
       if (await stops.stoppedSince(new Set([runId]))) {
         keys.succeeded(request);
+        started = true;
         setStopped(true);
       } else {
         keys.failed(request, reason);
         setError(asError(reason, "Session action failed."));
       }
     }
+    if (usesClaude && !started) void check.refetch();
     await refresh();
     setSending(false);
   }
@@ -226,17 +255,21 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
 
   const settled = !session || isSettled(session.state);
   const tooLong = promptTooLong(draft);
-  const canSend = !sending && !!grant.data && !!draft.trim() && !tooLong
-    && (session?.state === "idle" || session?.state === "interrupted");
-  const shown = session ?? listed;
+  const canSend = !sending && allowed && (!usesClaude || isClaudeReady(check)) && !!draft.trim() && !tooLong;
+  const notReady = usesClaude && allowed && !isClaudeReady(check)
+    ? check.isFetching || !check.isFetched ? "Checking Claude Code…"
+      : check.isError ? "Devpulse couldn't check Claude Code, so you can't send yet."
+      : explainReadiness(check.data!) : null;
   return (
     <>
       <header className="conversation-heading">
         <div className="conversation-title">
           <h2 title={title}>{title}</h2>
-          <p>Simulation. Doesn't change task status or project health.</p>
+          {provider ? (
+            <p>{`${providerName(provider)}. ${usesClaude ? "Every edit needs your approval. " : ""}Doesn't change task status or project health.`}</p>
+          ) : null}
         </div>
-        <span className="status-pill conversation-kind">Simulation</span>
+        {provider ? <span className="status-pill conversation-kind">{providerName(provider)}</span> : null}
         {shown ? <SessionStatus session={shown} /> : null}
       </header>
       <div className="transcript" ref={transcript} onScroll={onScroll} tabIndex={0} role="log" aria-label="Messages"
@@ -251,12 +284,15 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
         ) : null}
         <ol>
           {session && visible.length === items.length ? (
-            <li className="message-note">{`Simulation in ${displayPath(session.root)}`}</li>
+            <li className="message-note">{`${providerName(session.provider)} in ${displayPath(session.root)}`}</li>
           ) : null}
           {visible.map((item) => (
-            <Message key={item.id} item={item} busy={replies.busy}
-              onReply={(approval, decision, control) => void replies.reply(approval, decision, control)} />
+            <Message key={item.id} item={item} asked={{
+              provider, project, busy: replies.busy,
+              onReply: (approval, decision, control) => void replies.reply(approval, decision, control),
+            }} />
           ))}
+          {session ? <LiveDraft session={session} events={events} onGrow={follow} /> : null}
           {working ? <li className="message-note">Working…</li> : null}
         </ol>
       </div>
@@ -270,7 +306,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
             <button type="button" className="button secondary compact" onClick={activity.retry}>Retry</button>
           </div>
         ) : null}
-        <ErrorNotice error={error ?? stops.error ?? replies.error} />
+        <ErrorNotice error={error ?? stops.error ?? replies.error ?? consent.error ?? (check.isFetching ? null : check.error)} />
         {stopped ? <p role="status">You stopped this run before it finished starting.</p> : null}
         <label className="visually-hidden" htmlFor="session-message">Message</label>
         <div className="composer-row">
@@ -289,8 +325,16 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
         </div>
         {tooLong ? <p role="alert" className="warning-text">{promptLimitMessage}</p> : null}
         <p className="composer-hint" id="session-message-hint">
-          {composerHint(session, grant.data === undefined ? undefined : !!grant.data)}
+          {session ? ended ?? notReady ?? composerHint(session) : null}
         </p>
+        {ended ? (
+          <button type="button" className="button secondary compact" onClick={onNewSession}>Start a new session</button>
+        ) : notReady && check.isFetched ? (
+          <button type="button" className="button secondary compact" disabled={check.isFetching} onClick={(event) => {
+            returnFocusToCheck(event.currentTarget);
+            void check.refetch();
+          }}>{check.isFetching ? "Checking…" : "Check again"}</button>
+        ) : null}
       </form>
     </>
   );

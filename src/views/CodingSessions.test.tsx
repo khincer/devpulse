@@ -33,6 +33,8 @@ const find = (id: string) => {
 };
 const coded = (message: string, code: string) => Object.assign(new Error(message), { code });
 vi.mock("../desktop", () => ({ desktop: {
+  onSessionDraft: async () => () => undefined,
+  listProjects: async () => [{ id: "p", name: "Demo", root_path: "D:/fixture", trusted: true }],
   getSessionGrant: async () => backend.grant ? { project_id: "p", generation: "g", root: "D:/fixture" } : null,
   listCodingSessions: async () => structuredClone(backend.sessions),
   listSessionTitles: async () => structuredClone(backend.titles),
@@ -159,7 +161,7 @@ it("names sessions by their first prompt, newest first, and falls back to the ID
   expect(names).toEqual(["Newest", "Older", "a"]);
   expect(within(list).getByRole("button", { pressed: true }).textContent).toContain("Newest");
   const picker = screen.getByLabelText("Session") as HTMLSelectElement;
-  expect([...picker.options].map((item) => item.text)).toEqual(["Newest", "Older", "a"]);
+  expect([...picker.options].map((item) => item.text)).toEqual(["Newest · Simulation", "Older · Simulation", "a · Simulation"]);
 });
 
 it("keeps the selected session, its draft and focus when another session appears", async () => {

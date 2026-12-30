@@ -8,7 +8,7 @@ import { useFocusReturn } from "./focusReturn";
 import { NewSession, trustFirst } from "./NewSession";
 import { isSettled } from "./sessionReplay";
 import { useSessionStops } from "./sessionStops";
-import { sessionLabel } from "./sessionText";
+import { providerName, sessionLabel, sessionLook } from "./sessionText";
 import "./CodingSessions.css";
 
 type TaskSessionsProps = {
@@ -73,9 +73,11 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
 
   const active = sessions.data?.filter((session) => !isSettled(session.state)) ?? [];
   const settled = sessions.data?.filter((session) => isSettled(session.state)) ?? [];
+  const progress = (session: CodingSession) => isSettled(session.state) || session.state === "unknown"
+    ? sessionLook(session).label : sessionLabel(session.state);
   const describe = (session: CodingSession) => (
     <>
-      {`${sessionLabel(session.state)} · ${sessionLabel(session.outcome)} · ${session.id}`}
+      {`${providerName(session.provider)} · ${progress(session)} · ${session.id}`}
       {onOpenSession ? (
         <button type="button" className="button secondary compact" aria-label={`Open activity for ${session.id}`}
           onClick={() => onOpenSession(session.id)}>Open activity</button>
@@ -125,7 +127,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
           <select value={link} onChange={(event) => setLink(event.target.value)}>
             <option value="">Choose saved session</option>
             {available.data?.map((session) => (
-              <option key={session.id} value={session.id}>{session.id} · {sessionLabel(session.state)}</option>
+              <option key={session.id} value={session.id}>{`${session.id} · ${providerName(session.provider)} · ${progress(session)}`}</option>
             ))}
           </select>
         </label>

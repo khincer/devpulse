@@ -13,6 +13,7 @@ const simulation = vi.hoisted(() => ({
   usedStops: new Set<string>(), startError: null as Error | null,
 }));
 vi.mock("../desktop", () => ({desktop: {
+  onSessionDraft: async () => () => undefined,
   listProjects: async () => [{id: "p", name: "Fixture", root_path: "\\\\?\\D:\\fixture", trusted: simulation.trusted}],
   getSessionGrant: async () => simulation.enabled ? {project_id: "p", generation: "g", root: "D:/fixture"} : null,
   setSessionEnabled: async (_p: string, provider: string, enabled: boolean, version: number) => {
@@ -194,7 +195,7 @@ it("stops a session while its start is still pending, without reporting a failur
   expect(confirm.matches(":disabled")).toBe(true);
   expect(stop.disabled).toBe(false);
   await user.click(stop);
-  expect(await screen.findByText(/interrupted.*cancelled.*session-1/)).toBeTruthy();
+  expect(await screen.findByText(/Stopped.*session-1/)).toBeTruthy();
   expect(await screen.findByText("You stopped this start before it finished.")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(simulation.stops).toEqual(["session-1"]);
@@ -221,7 +222,7 @@ it("reports a stop that failed and keeps both actions usable", async () => {
   // The next click is a new stop, not a repeat of the one that was never confirmed.
   simulation.stopFails = false;
   await user.click(stop);
-  await screen.findByText(/interrupted.*cancelled.*session-1/);
+  await screen.findByText(/Stopped.*session-1/);
   expect(screen.queryByText("Stop was not confirmed.")).toBeNull();
   expect(simulation.stops).toHaveLength(2);
 });
@@ -250,7 +251,7 @@ it("keeps focus in the panel after the last running session is stopped", async (
     const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
     render(<QueryClientProvider client={client}><TaskSessions projectId="p" taskId="t" /></QueryClientProvider>);
     await userEvent.click(await screen.findByRole("button", {name: "Stop session only"}));
-    await screen.findByText(/interrupted.*cancelled.*only/);
+    await screen.findByText(/Stopped.*only/);
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
     const focused = document.activeElement!;
     expect(focused.childElementCount).toBe(0);
@@ -303,7 +304,7 @@ it("confirms a stopped start where the user clicked and keeps focus there", asyn
   const {user, stop} = await pendingStart();
   await user.click(stop);
   const status = await screen.findByText("You stopped this start before it finished.");
-  await screen.findByText(/interrupted.*cancelled.*session-1/);
+  await screen.findByText(/Stopped.*session-1/);
   expect(screen.queryByText("Active sessions")).toBeNull();
   expect(screen.queryByText("No linked sessions.")).toBeNull();
   expect(follows(screen.getByRole("button", {name: "New session"}), status)).toBe(true);

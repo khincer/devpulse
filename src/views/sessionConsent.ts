@@ -57,6 +57,8 @@ export function useSessionConsent(projectId: string, provider: SessionProviderKi
     enabled: grant.isSuccess && Boolean(grant.data) && !outdated,
     /** Says that the terms changed, if the user agreed to other ones. */
     outdated,
+    /** Identifies this consent. A session can only be continued under the one it started with. */
+    generation: grant.data && "generation" in grant.data ? grant.data.generation : null,
     isLoading: grant.isLoading,
     /** Whether the answer is known, so that it makes sense to ask. */
     isKnown: grant.isSuccess,
