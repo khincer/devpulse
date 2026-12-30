@@ -1,6 +1,6 @@
 //! Owns one session service for each provider and passes every command on to the provider that
 //! the session was started with. Also decides whether Claude may be used at all.
-use std::{ffi::OsStr, future::Future, pin::Pin, sync::Arc};
+use std::{collections::HashSet, ffi::OsStr, future::Future, pin::Pin, sync::Arc};
 
 use devpulse_core::*;
 use uuid::Uuid;
@@ -304,19 +304,22 @@ impl<R: SessionRepository> SessionHub<R> {
         if blocked.len() == self.services.len() {
             return Err(SessionError::Recovering);
         }
-        let waiting = self.repository.list_approvals().await?;
+        let mut waiting = self.repository.list_approvals().await?;
         if blocked.is_empty() {
             return Ok(waiting);
         }
-        let mut current = vec![];
-        for approval in waiting {
-            let provider = self.provider_of(approval.project_id, approval.session_id);
-            // A session that was deleted meanwhile, or cannot be read, has nothing to answer.
-            if provider.await.is_ok_and(|p| !blocked.contains(&p)) {
-                current.push(approval);
+        // A session that was deleted meanwhile, or cannot be read, is not listed here and has
+        // nothing to answer. A storage error is passed on: it must not look like nothing waits.
+        let mut answerable = HashSet::new();
+        for service in &self.services {
+            let provider = service.provider.kind();
+            if !blocked.contains(&provider) {
+                let active = self.repository.active_sessions(provider, None).await?;
+                answerable.extend(active.sessions.into_iter().map(|session| session.id));
             }
         }
-        Ok(current)
+        waiting.retain(|approval| answerable.contains(&approval.session_id));
+        Ok(waiting)
     }
 
     /// Whether Claude could be used now. Nothing is started while the gate is closed.

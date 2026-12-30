@@ -446,6 +446,8 @@ pub struct Interposed {
     broken: Arc<Mutex<Option<SessionProviderKind>>>,
     /// Sessions that cannot be read, and why.
     lost: Arc<Mutex<HashMap<Uuid, SessionError>>>,
+    /// Active sessions cannot be listed.
+    unlisted: Arc<Mutex<bool>>,
 }
 
 impl Interposed {
@@ -455,6 +457,7 @@ impl Interposed {
             pause: Arc::default(),
             broken: Arc::default(),
             lost: Arc::default(),
+            unlisted: Arc::default(),
         }
     }
 
@@ -481,6 +484,10 @@ impl Interposed {
 
     pub fn find_again(&self, session: &CodingSession) {
         self.lost.lock().unwrap().remove(&session.id);
+    }
+
+    pub fn break_listing(&self, broken: bool) {
+        *self.unlisted.lock().unwrap() = broken;
     }
 
     pub fn break_recovery_of(&self, provider: Option<SessionProviderKind>) {
@@ -591,6 +598,9 @@ impl SessionRepository for Interposed {
         provider: SessionProviderKind,
         p: Option<Uuid>,
     ) -> Result<ActiveSessions, SessionError> {
+        if *self.unlisted.lock().unwrap() {
+            return Err(SessionError::Storage);
+        }
         let mut active = self.repo.active_sessions(provider, p).await?;
         let lost = self.lost.lock().unwrap();
         let listed = active.sessions.len();
