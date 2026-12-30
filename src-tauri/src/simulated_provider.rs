@@ -217,7 +217,7 @@ impl RunAdapter for SimulatedAdapter {
 
 fn with_state(outcome: RunOutcome) -> (SessionState, RunOutcome) {
     let state = match outcome {
-        RunOutcome::Succeeded | RunOutcome::Denied => SessionState::Idle,
+        RunOutcome::Succeeded | RunOutcome::Denied | RunOutcome::Refused => SessionState::Idle,
         RunOutcome::Failed => SessionState::Failed,
         _ => SessionState::Interrupted,
     };

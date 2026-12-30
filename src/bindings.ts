@@ -703,7 +703,11 @@ export type ReplyOutcome =
 /**  The request had ended, or could not be approved any more. Nothing was allowed.  */
 { status: "not_applied"; reason: WithdrawnReason };
 
-export type RunOutcome = "none" | "succeeded" | "denied" | "cancelled" | "failed" | "unknown";
+export type RunOutcome = "none" | "succeeded" | 
+/**  The user denied a request.  */
+"denied" | 
+/**  The user denied nothing, but not every request was allowed.  */
+"refused" | "cancelled" | "failed" | "unknown";
 
 export type SessionApproval = SessionApproval_Serialize | SessionApproval_Deserialize;
 
@@ -761,9 +765,13 @@ export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
 export type SessionEventPayload = SessionEventPayload_Serialize | SessionEventPayload_Deserialize;
 
-export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Deserialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
+export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Deserialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
+/**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
 
-export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Serialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
+export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Serialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
+/**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
 
 export type SessionEvent_Deserialize = {
 	id: string,

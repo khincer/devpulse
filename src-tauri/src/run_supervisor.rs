@@ -291,7 +291,10 @@ pub(crate) struct Run {
     pub(crate) job: ProcessJob,
     pub(crate) pending: Mutex<Option<Pending>>,
     pub(crate) pace: Pace,
+    /// Whether the user denied a request.
     pub(crate) denied: AtomicBool,
+    /// Whether a request was denied without the user.
+    pub(crate) refused: AtomicBool,
     pub(crate) bridge_lost: AtomicBool,
     /// Set before the processes are ended. Nothing is approved after that.
     ending: AtomicBool,
@@ -633,6 +636,7 @@ impl<A: RunAdapter> Supervisor<A> {
             pending: Mutex::default(),
             pace: Pace::new(),
             denied: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
             bridge_lost: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
@@ -716,7 +720,8 @@ impl<A: RunAdapter> Supervisor<A> {
         }
         let (ended, outcome, error) = if gone {
             let code = status.ok().and_then(|status| status.code());
-            facts.denied |= run.denied.load(Ordering::Acquire);
+            facts.denied = run.denied.load(Ordering::Acquire);
+            facts.refused |= run.refused.load(Ordering::Acquire);
             let session = &run.session;
             activity.close(self.adapter.closing(session, &facts, code, &stderr));
             let ended = self.adapter.ended(session, &facts, code, &stderr);

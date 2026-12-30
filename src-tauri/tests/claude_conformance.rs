@@ -26,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use support::{DENIED, HELPER_LOST, IDLE_FAILED, SUCCEEDED, UNKNOWN, ending, eventually};
+use support::{DENIED, HELPER_LOST, IDLE_FAILED, REFUSED, SUCCEEDED, UNKNOWN, ending, eventually};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -537,8 +537,10 @@ async fn complete_change(name: &str) {
     }
     let ended = world.settled(&started).await;
     // The last one cannot be shown completely, so nobody was asked.
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     assert_eq!(world.shown(&ended).await, ["e1", "e2", "w1", "w2", "w3"]);
+    let too_large = "The change is too large to show in full. Make smaller edits.";
+    assert_eq!(world.refusals(&ended).await, [too_large]);
     assert!(!world.path("too-long.txt").exists());
     assert_eq!(world.bytes("notes.txt"), edited);
     world.finish(name).await;
@@ -625,7 +627,7 @@ async fn changed_while_waiting(name: &str) {
     };
     let answer = app.reply(&asked, Uuid::new_v4(), Decision::Once).await;
     assert_eq!(answer, Ok(changed));
-    assert_eq!(ending(&world.settled(&started).await), DENIED);
+    assert_eq!(ending(&world.settled(&started).await), REFUSED);
     assert_eq!(world.bytes("file.txt"), theirs);
     world.finish(name).await;
 }
@@ -647,7 +649,7 @@ async fn expired(name: &str) {
     let ended = world.settled(&started).await;
     let expires_at = &asked.detail.as_ref().unwrap().expires_at;
     assert!(chrono::Utc::now() >= chrono::DateTime::parse_from_rfc3339(expires_at).unwrap());
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     assert_eq!(world.withdrawn(&ended).await, [WithdrawnReason::Expired]);
     let late = app.reply(&asked, Uuid::new_v4(), Decision::Once).await;
     let reason = WithdrawnReason::Expired;
@@ -789,7 +791,7 @@ async fn never_connected(name: &str) {
     let app = world.open(Change::NoPipe).await;
     let started = app.start(&world.project, "hello").await;
     let ended = world.settled(&started).await;
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     assert!(world.shown(&ended).await.is_empty());
     let unchanged = || {
         assert_eq!(world.bytes("file.txt"), DRAFT);
@@ -1535,7 +1537,7 @@ async fn control_files(name: &str) {
     let reason = WithdrawnReason::TargetChanged;
     assert_eq!(answer, Ok(ReplyOutcome::NotApplied { reason }));
     let ended = world.settled(&started).await;
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     assert_eq!(world.shown(&ended).await, ["moved"]);
     let expected = ["git", "claude", "rules", "read_link", "link", "moved"].map(|id| {
         let read = id == "read_link";

@@ -14,7 +14,7 @@ const approval = (id: string, state: SessionApproval["state"] = "pending"): Sess
 });
 const started = (call_id: string, tool: string, target = "") => event({ type: "tool_started", call_id, tool, target });
 const finished = (call_id: string, outcome: "succeeded" | "failed") => event({ type: "tool_finished", call_id, outcome });
-const ended = (state: "idle" | "interrupted" | "failed", outcome: "succeeded" | "cancelled" | "failed" | "none") =>
+const ended = (state: "idle" | "interrupted" | "failed", outcome: "succeeded" | "cancelled" | "failed" | "none" | "refused") =>
   event({ type: "state_changed", state, outcome });
 const build = (events: SessionEvent[], approvals: SessionApproval[] = [], prompts: [string, string][] = []) =>
   buildConversation(events, prompts.map(([operation_id, text]) => ({ operation_id, run_id: "r", text })), approvals);
@@ -101,6 +101,11 @@ it("turns usage, errors and recovery into notes and hides routine progress", () 
     "1,200 input and 45 output tokens, estimated cost $0.0123", "1,200 input and 45 output tokens",
     "Error: Rate limited", "Recovery blocked: provider unavailable",
   ]);
+});
+
+it("says that Devpulse and not the user refused a request", () => {
+  expect(notes([event({ type: "request_refused", reason: "This file does not exist." }), ended("idle", "refused")]))
+    .toEqual(["Devpulse refused a request without asking you. It told the agent: This file does not exist."]);
 });
 
 it("never takes an unknown outcome for an interruption or a success", () => {

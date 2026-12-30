@@ -112,7 +112,10 @@ impl<A: RunAdapter> Supervisor<A> {
             .take_pending(approval_id)
             .ok_or(SessionError::Conflict)?;
         let answer = match decision {
-            Decision::Reject => Answer::Deny("The user denied this.".into()),
+            Decision::Reject => {
+                run.denied.store(true, Ordering::Release);
+                Answer::Deny("The user denied this.".into())
+            }
             // Nothing waits between these checks and sending the answer.
             Decision::Once => match self.recheck(run, &pending).await {
                 Ok(()) => Answer::Allow,
@@ -195,7 +198,7 @@ impl<A: RunAdapter> Supervisor<A> {
         seen: &mut HashSet<String>,
     ) {
         let Ok(request) = receive(pipe, run.id).await else {
-            run.denied.store(true, Ordering::Release);
+            run.refused.store(true, Ordering::Release);
             return self.lose_bridge(run);
         };
         let id = request.tool_use_id.clone();
@@ -213,7 +216,7 @@ impl<A: RunAdapter> Supervisor<A> {
         };
         let shown = match shown {
             Ok(shown) => Arc::new(shown),
-            Err(reason) => return self.deny(run, pipe, reason).await,
+            Err(reason) => return self.refuse(run, pipe, reason).await,
         };
         let approval = SessionApproval {
             id: Uuid::new_v4(),
@@ -241,7 +244,7 @@ impl<A: RunAdapter> Supervisor<A> {
         if self.report(run, asked).await.is_err() {
             run.take_pending(approval_id);
             let reason = "Devpulse could not ask for approval.";
-            return self.deny(run, pipe, reason).await;
+            return self.refuse(run, pipe, reason).await;
         }
         let reason = tokio::select! {
             biased;
@@ -282,8 +285,16 @@ impl<A: RunAdapter> Supervisor<A> {
         }
     }
 
+    /// Denies a request that the user never saw, and tells the user why.
+    async fn refuse(&self, run: &Run, pipe: &mut NamedPipeServer, reason: &'static str) {
+        self.deny(run, pipe, reason).await;
+        let reason = reason.into();
+        let refused = vec![SessionEventPayload::RequestRefused { reason }];
+        let _ = self.report(run, refused).await;
+    }
+
     async fn deny(&self, run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
-        run.denied.store(true, Ordering::Release);
+        run.refused.store(true, Ordering::Release);
         if !answer(pipe, run.id, Answer::Deny(reason.into())).await {
             self.lose_bridge(run);
         }
@@ -307,7 +318,6 @@ impl<A: RunAdapter> Supervisor<A> {
             // Until the helper confirms, it may have denied what the user allowed.
             &run.uncertain
         } else {
-            run.denied.store(true, Ordering::Release);
             // Nothing is allowed, whatever the helper read. It is only lost.
             &run.bridge_lost
         };
@@ -345,6 +355,7 @@ async fn withdraw(run: &Run, pending: Pending, refused: Refused) -> Vec<SessionE
         Refused::Expired => (WithdrawnReason::Expired, EXPIRED),
         Refused::Changed => (WithdrawnReason::TargetChanged, CHANGED),
     };
+    run.refused.store(true, Ordering::Release);
     let (delivered, confirmation) = oneshot::channel();
     if pending
         .decide

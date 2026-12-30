@@ -762,6 +762,7 @@ impl SessionRepository for SqliteProjectRepository {
                 }
                 SessionEventPayload::StateChanged { .. }
                 | SessionEventPayload::ApprovalWithdrawn { .. }
+                | SessionEventPayload::RequestRefused { .. }
                 | SessionEventPayload::OutputAdded { .. }
                 | SessionEventPayload::ToolStarted { .. }
                 | SessionEventPayload::ToolFinished { .. }

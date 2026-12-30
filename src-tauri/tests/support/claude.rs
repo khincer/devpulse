@@ -26,6 +26,7 @@ pub const ORIGINAL: &str = "status: draft\n";
 pub const UNKNOWN: (SessionState, RunOutcome) = (SessionState::Interrupted, RunOutcome::Unknown);
 pub const SUCCEEDED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Succeeded);
 pub const DENIED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Denied);
+pub const REFUSED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Refused);
 pub const IDLE_FAILED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Failed);
 pub const LONG: Duration = Duration::from_secs(60);
 pub type Provider = SupervisedProvider<ClaudeAdapter>;

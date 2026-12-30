@@ -805,7 +805,7 @@ async fn slow_storage_after_a_confirmed_expiry_stays_denied() {
         }
     };
     assert!(unsaved.is_some(), "the request expired");
-    assert_eq!(outcome, (SessionState::Idle, RunOutcome::Denied));
+    assert_eq!(outcome, (SessionState::Idle, RunOutcome::Refused));
     assert_eq!(error, None);
 }
 

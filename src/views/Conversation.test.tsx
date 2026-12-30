@@ -169,7 +169,7 @@ it("labels each session by its own provider, with its start time", async () => {
 });
 
 it.each([
-  ["succeeded", "idle", "Finished"], ["denied", "idle", "Finished, denied"], ["failed", "idle", "Failed"],
+  ["succeeded", "idle", "Finished"], ["denied", "idle", "Finished, denied"], ["refused", "idle", "Finished, some edits refused"], ["failed", "idle", "Failed"],
   ["unknown", "interrupted", cannotTell], ["unknown", "unknown", cannotTell], ["none", "idle", cannotTell],
   ["cancelled", "interrupted", "Stopped"],
 ] as const)("labels the outcome %s of %s as %s", async (outcome, state, label) => {

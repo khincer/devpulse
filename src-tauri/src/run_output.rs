@@ -33,11 +33,14 @@ pub struct RunFacts {
     pub seen: HashSet<String>,
     /// Whether any output was not read, or was rejected by the adapter.
     pub unreadable: bool,
-    /// Whether any request was denied. Set when the run ends. An adapter may set it earlier,
-    /// for a denial that only the provider reports; the supervisor then keeps it.
+    /// Whether the user denied any request. Set when the run ends.
     pub denied: bool,
+    /// Whether any request was denied without the user. Set when the run ends. An adapter may
+    /// set it earlier, for a denial that the provider reports without saying whose it was; the
+    /// supervisor then keeps it.
+    pub refused: bool,
     /// Whether the connection to the approval helper failed during a request. Set when the
-    /// run ends, and kept like `denied`. The run then never ends as a success.
+    /// run ends, and kept like `refused`. The run then never ends as a success.
     pub bridge_lost: bool,
     /// Whether a result came before the run said how it started. Set by an adapter that does
     /// not trust such a run.

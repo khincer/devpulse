@@ -797,6 +797,17 @@ impl World {
             .collect()
     }
 
+    /// Why Devpulse denied requests that it never showed.
+    pub async fn refusals(&self, session: &CodingSession) -> Vec<String> {
+        let history = self.history(session).await.into_iter();
+        history
+            .filter_map(|payload| match payload {
+                SessionEventPayload::RequestRefused { reason } => Some(reason),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub async fn withdrawn(&self, session: &CodingSession) -> Vec<WithdrawnReason> {
         let history = self.history(session).await.into_iter();
         history

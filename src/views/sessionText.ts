@@ -47,6 +47,8 @@ export function sessionLook({ state, outcome }: Pick<CodingSession, "state" | "o
           return { label: "Finished", icon: "check" };
         case "denied":
           return { label: "Finished, denied", icon: "close" };
+        case "refused":
+          return { label: "Finished, some edits refused", icon: "close" };
         case "cancelled":
           return { label: "Stopped", icon: "close" };
         case "failed":

@@ -521,7 +521,8 @@ async fn what_a_run_reports_before_init_keeps_its_outcome_unknown() {
     let denied = json!({"type": "result", "permission_denials": [{"tool_name": "Edit"}]});
     let shown = adapter(&world).message(&session, &mut facts, &denied);
     assert_eq!(shown, Ok(vec![]));
-    assert!(facts.denied);
+    // It does not say who denied it.
+    assert!(facts.refused && !facts.denied);
 }
 
 /// Only what asks for permission can fail to ask.

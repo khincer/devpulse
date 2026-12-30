@@ -105,6 +105,10 @@ export function buildConversation(
               : "Approval request withdrawn, connection lost") + subject);
         break;
       }
+      case "request_refused":
+        // Written for the agent, which was told to do something else.
+        note(`Devpulse refused a request without asking you. It told the agent: ${payload.reason}`);
+        break;
       case "command_changed":
         if (payload.state === "failed") note("A request failed", "bad");
         else if (payload.state === "unknown") note("Devpulse could not confirm a request", "bad");

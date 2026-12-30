@@ -84,10 +84,14 @@ pub fn outcome(code: Option<i32>, facts: &RunFacts) -> RunOutcome {
         && result["is_error"] == false
         && result["terminal_reason"] == "completed"
         && !facts.bridge_lost;
-    match (completed, facts.denied) {
-        (false, _) => RunOutcome::Unknown,
-        (true, true) => RunOutcome::Denied,
-        (true, false) => RunOutcome::Succeeded,
+    if !completed {
+        RunOutcome::Unknown
+    } else if facts.denied {
+        RunOutcome::Denied
+    } else if facts.refused {
+        RunOutcome::Refused
+    } else {
+        RunOutcome::Succeeded
     }
 }
 

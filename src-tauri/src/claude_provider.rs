@@ -503,7 +503,7 @@ impl RunAdapter for ClaudeAdapter {
                 .into_iter()
                 .collect());
         }
-        run.denied |= !list(&message["permission_denials"]).is_empty();
+        run.refused |= !list(&message["permission_denials"]).is_empty();
         run.bridge_lost |=
             message["type"] == "user" && list(&message["message"]["content"]).iter().any(not_asked);
         if run.init.is_none() {
@@ -583,7 +583,10 @@ impl RunAdapter for ClaudeAdapter {
             outcome(code, facts)
         };
         let state = match outcome {
-            RunOutcome::Succeeded | RunOutcome::Denied | RunOutcome::Failed => SessionState::Idle,
+            RunOutcome::Succeeded
+            | RunOutcome::Denied
+            | RunOutcome::Refused
+            | RunOutcome::Failed => SessionState::Idle,
             _ => SessionState::Interrupted,
         };
         let early = facts.early_result.then(|| EARLY.into());

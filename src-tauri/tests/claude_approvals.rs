@@ -37,6 +37,17 @@ impl World {
             .collect()
     }
 
+    /// Why Devpulse denied requests that it never showed.
+    async fn refusals(&self, session: &CodingSession) -> Vec<String> {
+        let history = self.history(session).await.into_iter();
+        history
+            .filter_map(|payload| match payload {
+                SessionEventPayload::RequestRefused { reason } => Some(reason),
+                _ => None,
+            })
+            .collect()
+    }
+
     async fn decisions(&self, session: &CodingSession) -> Vec<Decision> {
         let history = self.history(session).await.into_iter();
         history
@@ -208,7 +219,7 @@ async fn a_file_changed_while_waiting_withdraws_the_request() {
         assert_eq!(answered.state, SessionState::Running);
         let changed = [WithdrawnReason::TargetChanged];
         assert_eq!(world.withdrawn(&started).await, changed);
-        assert_eq!(ending(&world.settled(&started).await), DENIED);
+        assert_eq!(ending(&world.settled(&started).await), REFUSED);
         assert_eq!(world.withdrawn(&started).await, changed);
         assert!(world.decisions(&started).await.is_empty());
         let snapshot = world.repo.snapshot(started.project_id, started.id).await;
@@ -249,7 +260,7 @@ async fn an_unanswered_request_expires_after_the_deadline() {
     let ended = world.settled(&started).await;
 
     assert!(chrono::Utc::now() >= expires_at);
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     let expired = [WithdrawnReason::Expired];
     assert_eq!(world.withdrawn(&started).await, expired);
     let late = world.reply(&asked, Decision::Once).await;
@@ -264,8 +275,10 @@ async fn a_duplicate_request_id_is_denied() {
     let started = world.start("repeated_id").await;
     let asked = world.asked(&started).await;
     world.reply(&asked, Decision::Once).await.unwrap();
-    assert_eq!(ending(&world.settled(&started).await), DENIED);
+    assert_eq!(ending(&world.settled(&started).await), REFUSED);
     assert_eq!(world.shown(&started).await.len(), 1);
+    let refusals = world.refusals(&started).await;
+    assert_eq!(refusals, ["This request was already made."]);
     assert_eq!(world.file(), REVIEWED);
 }
 
@@ -336,9 +349,12 @@ async fn a_request_before_a_valid_start_is_denied_without_being_shown() {
     let world = World::new().await;
     let ended = world.run("asks_before_init").await;
     // The start that followed was valid, and the run reported success.
-    assert_eq!(ending(&ended), DENIED);
+    assert_eq!(ending(&ended), REFUSED);
     assert!(ended.conversation_started);
     assert!(world.shown(&ended).await.is_empty());
+
+    const EARLY: &str = "Devpulse could not check how this run started.";
+    assert_eq!(world.refusals(&ended).await, [EARLY]);
 
     let ended = world.run("asks_after_bad_init").await;
     assert_eq!(ending(&ended), UNKNOWN);
