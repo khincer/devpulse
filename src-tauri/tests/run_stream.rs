@@ -451,6 +451,26 @@ async fn a_run_longer_than_the_old_limit_still_succeeds() {
 }
 
 #[tokio::test]
+async fn an_error_after_the_limit_is_stored_exactly_once() {
+    let part = "x".repeat(1024);
+    let mut messages = vec![init()];
+    messages.extend((0..5 * 1024).map(|i| text(&format!("m{i}"), &part)));
+    messages.push(
+        json!({"type": "result", "subtype": "error_during_execution",
+        "is_error": true, "result": "Out of credit"}),
+    );
+
+    let (stored, state, outcome) = printed(&lines(&messages), "", 1).await;
+
+    assert_eq!((state, outcome), (SessionState::Failed, RunOutcome::Failed));
+    let errors = stored.iter().filter(|p| matches!(p, ErrorReported { .. }));
+    let errors: Vec<_> = errors.collect();
+    // The notice about the limit, and the error that the result and the end both carry.
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(errors[1], &error("Out of credit"));
+}
+
+#[tokio::test]
 async fn one_large_line_is_read() {
     let long = "x".repeat(300 * 1024);
     let output = lines(&[init(), text("m1", &long), success()]);
@@ -679,6 +699,39 @@ async fn partial_text_is_a_draft_and_never_an_event() {
         }
         assert!(received.try_recv().is_err());
     }
+}
+
+#[tokio::test]
+async fn a_draft_stops_growing_at_64_kib_and_starts_again_with_the_next_block() {
+    const LIMIT: usize = 64 * 1024;
+    let message = streamed(json!({"type": "message_start", "message": {"id": "msg_1"}}));
+    let block = streamed(json!({"type": "content_block_start", "index": 0}));
+    let half = "x".repeat(LIMIT / 2);
+    let printed = lines(&[
+        init(),
+        message,
+        block.clone(),
+        delta(&half),
+        delta(&half),
+        delta("y"),
+        delta("z"),
+        block,
+        delta("Bye"),
+        success(),
+    ]);
+    let (drafts, mut received) = mpsc::channel(8);
+    let config = SupervisorConfig {
+        drafts: Some(drafts),
+        ..limits()
+    };
+    let run = Started::new(config, |_, folder| printing(folder, &printed, "", 0)).await;
+    let (_, state, outcome) = run.finish().await;
+    assert_eq!((state, outcome), SUCCEEDED);
+    let mut lengths = vec![];
+    while let Ok(draft) = received.try_recv() {
+        lengths.push(draft.text.len());
+    }
+    assert_eq!(lengths, [LIMIT / 2, LIMIT, 3]);
 }
 
 #[tokio::test]

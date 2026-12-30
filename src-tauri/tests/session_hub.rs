@@ -687,6 +687,54 @@ async fn an_unreadable_session_hides_only_its_own_request_but_a_storage_error_is
     assert_eq!(app.hub.approvals().await.unwrap().len(), 1);
 }
 
+// Retention
+
+#[tokio::test]
+async fn expired_sessions_are_removed_although_recovery_failed() {
+    let app = App::new(1, |_| vec![scripted(true).1]).await;
+    let session = app.start(0, Claude, "Explain").await;
+    app.stop(&session).await;
+    let active = app.start(0, Claude, "Explain").await;
+    let app = app.restarted(vec![scripted(true).1.0]);
+    app.repo.break_recovery_of(Some(Claude));
+    let later = chrono::Utc::now() + chrono::TimeDelta::days(31);
+    assert!(app.hub.start(later).await.is_err());
+    let left = app.world.repo.list_sessions(app.project(0), None).await;
+    assert_eq!(left, Ok(vec![active]));
+}
+
+#[tokio::test]
+async fn expired_sessions_are_removed_once_the_storage_works_again() {
+    let app = App::new(1, |_| vec![scripted(true).1]).await;
+    let session = app.start(0, Claude, "Explain").await;
+    app.stop(&session).await;
+    app.repo.break_listing(true);
+    let later = || chrono::Utc::now() + chrono::TimeDelta::days(31);
+    let removals = AtomicUsize::new(0);
+    let removed = || {
+        removals.fetch_add(1, Ordering::SeqCst);
+    };
+    let every = std::time::Duration::from_millis(10);
+    let checking = app.hub.keep_removing_expired(every, later, removed);
+    let test = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let left = app.world.repo.list_sessions(app.project(0), None).await;
+        assert_eq!(left.unwrap().len(), 1);
+        assert_eq!(removals.load(Ordering::SeqCst), 0);
+        app.repo.break_listing(false);
+        eventually("the old session to be removed", || async {
+            (removals.load(Ordering::SeqCst) == 1).then_some(())
+        })
+        .await;
+    };
+    tokio::select! {
+        () = checking => unreachable!("it never ends"),
+        () = test => {}
+    }
+    let left = app.world.repo.list_sessions(app.project(0), None).await;
+    assert_eq!(left, Ok(vec![]));
+}
+
 // Removing a project
 
 #[tokio::test]

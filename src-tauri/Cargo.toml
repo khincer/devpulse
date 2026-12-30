@@ -36,6 +36,13 @@ path = "src/bin/devpulse-fake-claude.rs"
 test = false
 required-features = ["fake-claude"]
 
+# For the tests of `process_job`. Not in the installer, for the same reason.
+[[bin]]
+name = "devpulse-test-process"
+path = "src/bin/devpulse-test-process.rs"
+test = false
+required-features = ["fake-claude"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

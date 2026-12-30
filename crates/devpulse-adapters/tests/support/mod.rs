@@ -446,7 +446,7 @@ pub struct Interposed {
     broken: Arc<Mutex<Option<SessionProviderKind>>>,
     /// Sessions that cannot be read, and why.
     lost: Arc<Mutex<HashMap<Uuid, SessionError>>>,
-    /// Active sessions cannot be listed.
+    /// Active and expired sessions cannot be listed.
     unlisted: Arc<Mutex<bool>>,
 }
 
@@ -664,6 +664,9 @@ impl SessionRepository for Interposed {
         self.repo.delete_session(p, s).await
     }
     async fn delete_expired_claude_sessions(&self, before: String) -> Result<u64, SessionError> {
+        if *self.unlisted.lock().unwrap() {
+            return Err(SessionError::Storage);
+        }
         self.repo.delete_expired_claude_sessions(before).await
     }
 }

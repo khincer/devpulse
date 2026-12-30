@@ -1115,7 +1115,7 @@ impl SessionRepository for SqliteProjectRepository {
             .map_err(|_| SessionError::InvalidInput)?;
         let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         // SQL that reads broken JSON fails as a whole, so each value is checked first.
-        let sessions: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT s.id,s.payload,(SELECT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.occurred_at') END FROM session_events e WHERE e.session_id=s.id ORDER BY e.seq DESC LIMIT 1) FROM coding_sessions s WHERE CASE WHEN json_valid(s.payload) THEN json_extract(s.payload,'$.provider')=? ELSE 1 END")
+        let sessions: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT s.id,s.payload,(SELECT CASE WHEN json_valid(e.payload) THEN CAST(json_extract(e.payload,'$.occurred_at') AS TEXT) END FROM session_events e WHERE e.session_id=s.id ORDER BY e.seq DESC LIMIT 1) FROM coding_sessions s WHERE CASE WHEN json_valid(s.payload) THEN json_extract(s.payload,'$.provider')=? ELSE 1 END")
             .bind(SessionProviderKind::Claude.as_str())
             .fetch_all(&mut *tx)
             .await

@@ -896,7 +896,7 @@ async fn a_late_conversation_start_changes_nothing_but_the_mark() {
 async fn unreadable_rows_do_not_stop_expiry() {
     let live = Live::new().await;
     let mut ended = vec![];
-    for _ in 0..5 {
+    for _ in 0..6 {
         let session = live.f.start(&live.service).await;
         live.stop(&session).await;
         ended.push(session.id.to_string());
@@ -917,6 +917,10 @@ async fn unreadable_rows_do_not_stop_expiry() {
         (
             "UPDATE session_events SET payload=json_set(payload,'$.occurred_at','soon') WHERE session_id=?",
             &ended[3],
+        ),
+        (
+            "UPDATE session_events SET payload=json_set(payload,'$.occurred_at',5) WHERE session_id=?",
+            &ended[4],
         ),
     ] {
         sqlx::query(sql).bind(id).execute(&live.pool).await.unwrap();
