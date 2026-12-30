@@ -374,7 +374,7 @@ fn hold(path: &Path, project_roots: &[PathBuf]) -> Result<CheckedCli, ReadinessS
 }
 
 /// The path of an open file, without any link.
-fn final_path(file: &File) -> io::Result<PathBuf> {
+pub(crate) fn final_path(file: &File) -> io::Result<PathBuf> {
     let mut path = vec![0_u16; 512];
     loop {
         // SAFETY: The handle is live and the buffer is writable for the length passed.

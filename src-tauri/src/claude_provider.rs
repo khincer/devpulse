@@ -34,17 +34,21 @@ use crate::{
     approval_mcp::{PIPE_VARIABLE, RUN_VARIABLE},
     approval_request::Shown,
     claude_cli::{
-        CheckedCli, Lookup, ReadinessState, Variables, child_environment, find, user_path, verify,
+        CheckedCli, Lookup, ReadinessState, Variables, child_environment, final_path, find,
+        user_path, verify,
     },
     run_stream::{activity, failure_text, outcome},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunFacts},
 };
 
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
+const EARLY: &str =
+    "Claude reported a result before it reported how it started, so its outcome is unknown.";
 const NOT_STARTED: &str = "Claude could not be started. Try again.";
 const SLOW: &str = "Claude Code took too long to check, so it was not started. Try again.";
 const NOT_ALLOWED: &str = "Claude is not allowed to work in this project.";
 const MOVED: &str = "The project folder is not where it was when you allowed Claude to work in it.";
+const NOT_LOCAL: &str = "Claude can only work in a folder on a drive of this computer.";
 const PROJECT_BUSY: &str =
     "Claude is already working in this project. Wait until it is done, or stop it first.";
 const APP_BUSY: &str =
@@ -73,9 +77,13 @@ const DENIED: [&str; 12] = [
     "**/*.tfvars",
     "**/credentials*.json",
 ];
-/// How a tool result starts when Claude Code could not ask for permission. An ordinary failure
-/// of a tool never starts like this.
-const NOT_ASKED: &str = "<tool_use_error>Error calling tool (";
+/// How the result of a change starts when Claude Code could not ask for permission, as recorded
+/// for `Edit`. No ordinary failure that was recorded starts like this, but one could. The
+/// outcome would then be unknown instead of a success.
+const NOT_ASKED: [&str; 2] = [
+    "<tool_use_error>Error calling tool (Edit): ",
+    "<tool_use_error>Error calling tool (Write): ",
+];
 /// Waits before removing a folder again. Windows can hold one for a moment.
 const REMOVAL_RETRIES: [Duration; 8] = [
     Duration::from_millis(50),
@@ -242,8 +250,7 @@ impl ClaudeAdapter {
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal> {
         let mut preparing = self.admit(session)?;
-        let conversation = session.external_id.as_deref();
-        let conversation = conversation.ok_or(Refusal::new("the session has no conversation"))?;
+        let conversation = conversation(session)?;
         let projects = self.config.stored.projects().await?;
         let root = self.allowed_root(session, &projects).await?;
         let opened = spawn_blocking(move || open_root(&root)).await;
@@ -363,11 +370,11 @@ impl ClaudeAdapter {
         args
     }
 
-    /// Whether the run says that it started exactly as it was told to.
-    fn started_as_expected(&self, session: &CodingSession, init: &Value) -> bool {
+    /// The first setting in an `init` message that is not exactly what the run was told.
+    fn unexpected(&self, session: &CodingSession, init: &Value) -> Option<&'static str> {
         let live = self.live();
         let Some(run) = live.get(&session.run_id) else {
-            return false;
+            return Some("run");
         };
         let mut tools: Vec<_> = list(&init["tools"]).iter().map(Value::as_str).collect();
         tools.sort_unstable();
@@ -377,19 +384,37 @@ impl ClaudeAdapter {
             let source = name.map(|name| format!("{name}@builtin"));
             source.is_some_and(|source| plugin["source"] == source) && plugin["path"] == "builtin"
         };
-        tools == TOOLS.map(Some)
-            && servers.len() == 1
-            && servers[0]["name"] == SERVER
-            && servers[0]["status"] == "connected"
-            && init["permissionMode"] == "default"
-            && init["claude_code_version"] == run.version
-            && init["cwd"] == run.folder
-            && init["additional_directories"] == json!([])
-            && session.external_id.is_some()
-            && init["session_id"].as_str() == session.external_id.as_deref()
-            && init["apiKeySource"] == "none"
-            && init["plugins"].is_array()
-            && list(&init["plugins"]).iter().all(built_in)
+        let expected = [
+            ("tools", tools == TOOLS.map(Some)),
+            (
+                "mcp_servers",
+                servers.len() == 1
+                    && servers[0]["name"] == SERVER
+                    && servers[0]["status"] == "connected",
+            ),
+            ("permissionMode", init["permissionMode"] == "default"),
+            (
+                "claude_code_version",
+                init["claude_code_version"] == run.version,
+            ),
+            ("cwd", init["cwd"] == run.folder),
+            (
+                "additional_directories",
+                init["additional_directories"] == json!([]),
+            ),
+            (
+                "session_id",
+                session.external_id.is_some()
+                    && init["session_id"].as_str() == session.external_id.as_deref(),
+            ),
+            ("apiKeySource", init["apiKeySource"] == "none"),
+            (
+                "plugins",
+                init["plugins"].is_array() && list(&init["plugins"]).iter().all(built_in),
+            ),
+        ];
+        let wrong = expected.into_iter().find(|(_, as_expected)| !as_expected);
+        wrong.map(|(field, _)| field)
     }
 }
 
@@ -432,7 +457,9 @@ impl RunAdapter for ClaudeAdapter {
         message: &Value,
     ) -> Result<Vec<SessionEventPayload>, String> {
         if message["type"] == "system" && message["subtype"] == "init" {
-            if !self.started_as_expected(session, message) {
+            if let Some(field) = self.unexpected(session, message) {
+                // Never its value, which can be a private path.
+                tracing::warn!(field, "Claude reported an unexpected setting");
                 return Err(UNEXPECTED.into());
             }
             // From here on, only `--resume` continues the conversation.
@@ -442,12 +469,13 @@ impl RunAdapter for ClaudeAdapter {
                 .into_iter()
                 .collect());
         }
-        if run.init.is_none() {
-            return Ok(vec![]);
-        }
         run.denied |= !list(&message["permission_denials"]).is_empty();
         run.bridge_lost |=
             message["type"] == "user" && list(&message["message"]["content"]).iter().any(not_asked);
+        if run.init.is_none() {
+            run.early_result |= message["type"] == "result";
+            return Ok(vec![]);
+        }
         Ok(activity(message))
     }
 
@@ -480,7 +508,7 @@ impl RunAdapter for ClaudeAdapter {
     ) -> (SessionState, RunOutcome, Option<String>) {
         let outcome = if conversation_exists(session, facts, code, stderr) {
             RunOutcome::Failed
-        } else if facts.init.is_none() {
+        } else if facts.init.is_none() || facts.early_result {
             RunOutcome::Unknown
         } else {
             outcome(code, facts)
@@ -489,7 +517,8 @@ impl RunAdapter for ClaudeAdapter {
             RunOutcome::Succeeded | RunOutcome::Denied | RunOutcome::Failed => SessionState::Idle,
             _ => SessionState::Interrupted,
         };
-        (state, outcome, failure_text(facts, stderr))
+        let early = facts.early_result.then(|| EARLY.into());
+        (state, outcome, failure_text(facts, stderr).or(early))
     }
 
     fn finished(&self, session: &CodingSession) {
@@ -519,6 +548,14 @@ impl ClaudeAdapter {
             _ => Err(refusal("the project has no current consent", NOT_ALLOWED)),
         }
     }
+}
+
+/// Only a UUID as Devpulse creates it, because it becomes an argument.
+fn conversation(session: &CodingSession) -> Result<&str, Refusal> {
+    let id = session.external_id.as_deref();
+    let is_uuid = |id: &&str| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == **id);
+    id.filter(is_uuid)
+        .ok_or(Refusal::new("the session has no usable conversation ID"))
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -557,7 +594,7 @@ fn not_usable(state: ReadinessState) -> Refusal {
 fn open_root(root: &Path) -> Result<(String, File), Refusal> {
     let moved = || refusal("the project folder was moved", MOVED);
     if !local_drive(root) {
-        return Err(moved());
+        return Err(refusal("the project folder is not local", NOT_LOCAL));
     }
     let missing = |error: io::Error| match error.kind() {
         io::ErrorKind::NotFound => moved(),
@@ -569,7 +606,8 @@ fn open_root(root: &Path) -> Result<(String, File), Refusal> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(root)
         .map_err(missing)?;
-    let resolved = root.canonicalize().map_err(missing)?;
+    // Of the opened folder, because the path can lead somewhere else by now.
+    let resolved = final_path(&folder).map_err(missing)?;
     if resolved.as_os_str() != root.as_os_str() || !folder.metadata()?.is_dir() {
         return Err(moved());
     }
@@ -604,7 +642,9 @@ fn conversation_exists(
 
 fn not_asked(block: &Value) -> bool {
     let text = block["content"].as_str().unwrap_or_default();
-    block["type"] == "tool_result" && block["is_error"] == true && text.starts_with(NOT_ASKED)
+    block["type"] == "tool_result"
+        && block["is_error"] == true
+        && NOT_ASKED.iter().any(|start| text.starts_with(start))
 }
 
 /// Removes the folders of runs that are over. A link is removed without touching what it leads

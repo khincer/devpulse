@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     process::Stdio,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, Once,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -251,7 +251,8 @@ impl<'a> Reservation<'a> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         let mut runs = lock(self.runs);
-        if let Some(Slot::Reserved(_)) = runs.get(&self.session_id) {
+        let own = |slot: &Slot| matches!(slot, Slot::Reserved(reserved) if Arc::ptr_eq(reserved, &self.reserved));
+        if runs.get(&self.session_id).is_some_and(own) {
             runs.remove(&self.session_id);
         }
         drop(runs);
@@ -274,8 +275,8 @@ pub(crate) struct Run {
     /// the provider reports afterwards cannot be trusted.
     uncertain: AtomicBool,
     over: watch::Sender<bool>,
-    /// Whether the adapter was told that the run is finished.
-    finished: AtomicBool,
+    /// Tells the adapter once that the run is finished.
+    finished: Once,
 }
 
 /// The one request that waits for the user. Whoever takes it decides how it ends.
@@ -590,9 +591,9 @@ impl<A: RunAdapter> Supervisor<A> {
     /// Releases everything of a run without processes. The session comes last, so that its
     /// next run finds the rest released.
     fn finish(&self, run: &Run) {
-        if !run.finished.swap(true, Ordering::AcqRel) {
-            self.adapter.finished(&run.session);
-        }
+        // A second caller waits here until the first is done.
+        run.finished
+            .call_once(|| self.adapter.finished(&run.session));
         let mut runs = lock(&self.runs);
         if matches!(runs.get(&run.session_id), Some(Slot::Live(live)) if live.id == run.id) {
             runs.remove(&run.session_id);
@@ -626,7 +627,7 @@ impl<A: RunAdapter> Supervisor<A> {
             bridge_lost: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
             over: watch::Sender::new(false),
-            finished: AtomicBool::new(false),
+            finished: Once::new(),
         });
         // Takes the place of the reservation. Before supervision, which removes it again.
         lock(&self.runs).insert(session.id, Slot::Live(run.clone()));

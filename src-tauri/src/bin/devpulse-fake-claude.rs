@@ -84,6 +84,19 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             draft("hidden");
             say("hidden", "msg_0");
         }
+        "early" => {
+            match detail {
+                "result" => drop(success(&[])),
+                "denial" => drop(success(&[json!({"tool_name": "Edit"})])),
+                "failed_call" => failed_call("toolu_0", "Connection closed"),
+                _ => return Err("unknown detail".into()),
+            }
+            print(&init);
+            say("shown", "msg_1");
+            // Not a repetition of the early one.
+            print_success(&[], "result-2");
+            return Ok(ExitCode::SUCCESS);
+        }
         "bad_init" => {
             print(&changed(init, detail)?);
             say("hidden", "msg_1");
@@ -316,12 +329,16 @@ fn draft(text: &str) {
 }
 
 fn success(denied: &[Value]) -> ExitCode {
+    print_success(denied, "result-1");
+    ExitCode::SUCCESS
+}
+
+fn print_success(denied: &[Value], id: &str) {
     print(
         &json!({"type": "result", "subtype": "success", "is_error": false,
         "terminal_reason": "completed", "result": "done", "permission_denials": denied,
-        "num_turns": 1, "uuid": "result-1"}),
+        "num_turns": 1, "uuid": id}),
     );
-    ExitCode::SUCCESS
 }
 
 fn edit_input(new: &str) -> Outcome<Value> {

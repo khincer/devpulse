@@ -39,6 +39,9 @@ pub struct RunFacts {
     /// Whether the connection to the approval helper failed during a request. Set when the
     /// run ends, and kept like `denied`. The run then never ends as a success.
     pub bridge_lost: bool,
+    /// Whether a result came before the run said how it started. Set by an adapter that does
+    /// not trust such a run.
+    pub early_result: bool,
 }
 
 /// The text of one block so far, which replaces the draft before it. Never stored or logged.

@@ -28,6 +28,8 @@ struct Calls {
     /// How many processes were created.
     created: Mutex<usize>,
     finished: Mutex<Vec<Uuid>>,
+    /// How many `finished` calls have returned.
+    released: Mutex<usize>,
 }
 
 struct TestAdapter {
@@ -44,6 +46,8 @@ struct TestAdapter {
     refuses: Option<Option<String>>,
     /// Whether a session whose run was not launched can be continued.
     resumable: bool,
+    /// How long `finished` takes.
+    release: Duration,
 }
 
 impl TestAdapter {
@@ -58,6 +62,7 @@ impl TestAdapter {
             program: None,
             refuses: None,
             resumable: false,
+            release: Duration::ZERO,
         }
     }
 }
@@ -130,6 +135,8 @@ impl RunAdapter for TestAdapter {
 
     fn finished(&self, session: &CodingSession) {
         self.calls.finished.lock().unwrap().push(session.run_id);
+        std::thread::sleep(self.release);
+        *self.calls.released.lock().unwrap() += 1;
     }
 
     fn not_started(&self) -> (SessionState, Option<&'static str>) {
@@ -250,6 +257,45 @@ async fn two_starts_prepared_at_once_launch_one_run() {
         assert_eq!(report.run_id, winner.run_id);
         assert_eq!(*calls.finished.lock().unwrap(), [winner.run_id]);
     }
+}
+
+/// A stop and the end of the process release the run at the same time. Whichever comes second
+/// must not free the session while the first is still releasing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_is_free_only_once_its_run_is_released() {
+    let folder = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Calls::default());
+    let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
+    adapter.release = Duration::from_millis(700);
+    let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, limits());
+    let session = session(Uuid::new_v4());
+    let launch = provider.dispatch(operation(&session, start()), session.clone());
+    launch.await.unwrap();
+
+    // A task of its own, because `finished` blocks the one that calls it.
+    let provider = Arc::new(provider);
+    let (watched, watching, count) = (session.clone(), provider.clone(), calls.clone());
+    let freed = tokio::spawn(async move {
+        while watching
+            .inspect_session(watched.clone())
+            .await
+            .unwrap()
+            .status
+            == TruthStatus::Applied
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        *count.released.lock().unwrap()
+    });
+    let stop = operation(&session, CommandKind::Stop);
+    timeout(LONG, provider.dispatch(stop, session.clone()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(*calls.released.lock().unwrap(), 1);
+    assert_eq!(timeout(LONG, freed).await.unwrap().unwrap(), 1);
+    timeout(LONG, reports.recv()).await.unwrap().unwrap();
+    assert_eq!(*calls.finished.lock().unwrap(), [session.run_id]);
 }
 
 #[tokio::test]

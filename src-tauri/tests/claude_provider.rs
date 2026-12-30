@@ -10,9 +10,11 @@ use devpulse_adapters::SqliteProjectRepository;
 use devpulse_core::*;
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
-    claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, LaunchLimits, remove_leftovers},
+    claude_provider::{
+        ClaudeAdapter, ClaudeConfig, CliSource, LaunchLimits, StoredProjects, remove_leftovers,
+    },
     run_supervisor::{
-        LaunchSpec, Refusal, RunAdapter, RunDraft, SupervisedProvider, SupervisorConfig,
+        LaunchSpec, Refusal, RunAdapter, RunDraft, RunFacts, SupervisedProvider, SupervisorConfig,
     },
 };
 use serde_json::{Value, json};
@@ -31,6 +33,8 @@ use uuid::Uuid;
 
 const LONG: Duration = Duration::from_secs(60);
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
+const EARLY: &str =
+    "Claude reported a result before it reported how it started, so its outcome is unknown.";
 const HELPER_LOST: &str = "The approval helper stopped during this run, so its outcome is unknown.";
 const IDLE_FAILED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Failed);
 const DENIED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Denied);
@@ -736,6 +740,112 @@ async fn nothing_before_init_is_shown() {
 }
 
 #[tokio::test]
+async fn what_a_run_reports_before_init_keeps_its_outcome_unknown() {
+    let world = World::new().await;
+    for (prompt, error) in [
+        ("early result", EARLY),
+        ("early denial", EARLY),
+        ("early failed_call", HELPER_LOST),
+    ] {
+        // A valid start, a successful result and exit code 0 follow.
+        let ended = world.run(prompt).await;
+        assert_eq!(ending(&ended), UNKNOWN, "{prompt}");
+        assert_eq!(world.errors(&ended).await, [error], "{prompt}");
+        assert_eq!(world.output(&ended).await, ["shown"]);
+        assert!(ended.conversation_started);
+    }
+    let session = stored_session(&world, false).await;
+    let mut facts = RunFacts::default();
+    let denied = json!({"type": "result", "permission_denials": [{"tool_name": "Edit"}]});
+    let shown = adapter(&world).message(&session, &mut facts, &denied);
+    assert_eq!(shown, Ok(vec![]));
+    assert!(facts.denied);
+}
+
+/// Only what asks for permission can fail to ask.
+#[tokio::test]
+async fn only_a_failed_change_means_that_the_helper_was_lost() {
+    let world = World::new().await;
+    let adapter = adapter(&world);
+    let session = stored_session(&world, false).await;
+    for (tool, lost) in [
+        ("Edit", true),
+        ("Write", true),
+        ("Read", false),
+        ("Grep", false),
+    ] {
+        let text = format!("<tool_use_error>Error calling tool ({tool}): failed</tool_use_error>");
+        let block = json!({"type": "tool_result", "is_error": true, "content": text});
+        let message = json!({"type": "user", "message": {"content": [block]}});
+        let mut facts = RunFacts::default();
+        adapter.message(&session, &mut facts, &message).unwrap();
+        assert_eq!(facts.bridge_lost, lost, "{tool}");
+    }
+}
+
+/// Collects what is logged on this thread.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend(part);
+        Ok(part.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_log_names_the_unexpected_setting_but_not_its_value() {
+    let world = World::new().await;
+    let adapter = adapter(&world);
+    let session = stored_session(&world, false).await;
+    let _spec = prepared(&adapter, &session).await;
+    let folder = world.projects[0].folder.to_str().unwrap();
+    let init = json!({
+        "type": "system", "subtype": "init", "cwd": folder,
+        "session_id": session.external_id, "tools": ["Read", "Glob", "Grep", "Edit", "Write"],
+        "mcp_servers": [{"name": "devpulse_approvals", "status": "connected"}],
+        "permissionMode": "default", "apiKeySource": "none", "claude_code_version": "2.1.350",
+        "plugins": [], "additional_directories": [],
+    });
+    let check = |init: &Value| adapter.message(&session, &mut RunFacts::default(), init);
+    assert_eq!(
+        check(&init),
+        Ok(vec![SessionEventPayload::ConversationStarted])
+    );
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+    for field in [
+        "cwd",
+        "session_id",
+        "tools",
+        "mcp_servers",
+        "permissionMode",
+        "apiKeySource",
+        "claude_code_version",
+        "plugins",
+        "additional_directories",
+    ] {
+        let mut wrong = init.clone();
+        wrong[field] = json!(["PRIVATE"]);
+        assert_eq!(check(&wrong), Err(UNEXPECTED.into()), "{field}");
+        let logged = std::mem::take(&mut *log.0.lock().unwrap());
+        let logged = String::from_utf8(logged).unwrap();
+        assert!(logged.contains(field), "{field}: {logged}");
+        assert!(!logged.contains("PRIVATE"), "{field}");
+    }
+    adapter.finished(&session);
+}
+
+#[tokio::test]
 async fn replayed_messages_are_not_stored_again() {
     let world = World::new().await;
     let ended = world.run("replays_old_messages").await;
@@ -1129,13 +1239,92 @@ async fn the_program_is_checked_again_at_every_launch() {
     let ended = world.run("hello").await;
     assert_eq!(ending(&ended), SUCCEEDED);
 
-    // It now reports another version, which no one has checked.
+    // Another program that does not even report a version.
     fs::copy(env!("CARGO_BIN_EXE_devpulse-simulated-provider"), &program).unwrap();
     world.resume(&ended, "hello").await;
     let ended = world.session(&ended).await;
     assert_eq!(ending(&ended), IDLE_FAILED);
     let text = "Claude Code could not be checked, so it was not started.";
     assert_eq!(world.errors(&ended).await, [text]);
+}
+
+#[tokio::test]
+async fn a_version_that_was_not_checked_is_not_started() {
+    let program = Program::new();
+    fs::write(program.path.with_extension("version"), "2.1.351").unwrap();
+    let world = program.world(None).await;
+    let ended = world.start("hello").await;
+    assert_eq!(ending(&ended), IDLE_FAILED);
+    let text =
+        "The installed version of Claude Code was not checked for Devpulse, so it was not started.";
+    assert_eq!(world.errors(&ended).await, [text]);
+    world.assert_nothing_left().await;
+}
+
+/// One project whose folder has this path, with consent.
+struct OneProject(CodingSession);
+
+#[async_trait::async_trait]
+impl StoredProjects for OneProject {
+    async fn projects(&self) -> Result<Vec<devpulse_core::Project>, Refusal> {
+        Ok(vec![devpulse_core::Project {
+            id: self.0.project_id,
+            name: "Fixture".into(),
+            root_path: self.0.root.clone().into(),
+            trusted: true,
+        }])
+    }
+
+    async fn consent(&self, project_id: Uuid) -> Result<Option<SessionGrant>, Refusal> {
+        Ok(Some(SessionGrant {
+            project_id,
+            provider: SessionProviderKind::Claude,
+            generation: self.0.grant_generation,
+            root: self.0.root.clone(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_folder_on_another_computer_is_refused() {
+    let world = World::new().await;
+    let mut session = stored_session(&world, false).await;
+    for root in [
+        r"\\?\UNC\localhost\share\project",
+        r"\\localhost\share\project",
+    ] {
+        session.root = root.into();
+        let mut config = config(&world.repo, &world.work);
+        config.stored = Arc::new(OneProject(session.clone()));
+        let launch = ClaudeAdapter::new(config)
+            .launch(&session, "hello", PIPE)
+            .await;
+        let text = "Claude can only work in a folder on a drive of this computer.";
+        assert_eq!(refused(launch), text);
+        assert_eq!(run_folders(&world.work), 0);
+    }
+}
+
+#[tokio::test]
+async fn only_a_uuid_is_passed_on_as_the_conversation() {
+    let world = World::new().await;
+    let adapter = adapter(&world);
+    let good = stored_session(&world, true).await;
+    let id = good.external_id.clone().unwrap();
+    for id in [
+        None,
+        Some(String::new()),
+        Some("--dangerously-skip-permissions".into()),
+        Some(format!("{{{id}}}")),
+        Some(format!("{id} ")),
+    ] {
+        let mut session = good.clone();
+        session.external_id = id;
+        assert!(adapter.launch(&session, "hello", PIPE).await.is_err());
+        assert_eq!(run_folders(&world.work), 0);
+    }
+    let _spec = prepared(&adapter, &good).await;
+    adapter.finished(&good);
 }
 
 // A slow check
