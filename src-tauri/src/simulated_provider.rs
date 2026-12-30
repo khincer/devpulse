@@ -201,7 +201,7 @@ impl RunAdapter for SimulatedAdapter {
         stderr: &str,
     ) -> (SessionState, RunOutcome, Option<String>) {
         let (state, outcome) = with_state(outcome(code, facts));
-        (state, outcome, failure_text(facts, stderr))
+        (state, outcome, failure_text(facts, code, stderr))
     }
 
     async fn before_input(&self) {

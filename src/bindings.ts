@@ -767,11 +767,15 @@ export type SessionEventPayload = SessionEventPayload_Serialize | SessionEventPa
 
 export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Deserialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
 /**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
-{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | 
+/**  The provider is asking its model again after a request failed.  */
+{ type: "retry_reported" } | { type: "conversation_started" };
 
 export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Serialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
 /**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
-{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | 
+/**  The provider is asking its model again after a request failed.  */
+{ type: "retry_reported" } | { type: "conversation_started" };
 
 export type SessionEvent_Deserialize = {
 	id: string,

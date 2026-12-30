@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 /// The event contract that new events and cursors use. Version 2 added run activity, version 3
-/// the start of a conversation, requests whose target changed, and refused requests.
+/// the start of a conversation, requests whose target changed, refused requests and retries.
 pub const SESSION_SCHEMA_VERSION: u16 = 3;
 /// The text a user accepts before Claude Code may run. Raising it withdraws older consent.
 pub const CLAUDE_DISCLOSURE_VERSION: i64 = 1;
@@ -37,7 +37,7 @@ pub struct SessionOperation {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid
 /// What became of a user's answer to a request.
 #[serde(tag="status",rename_all="snake_case")] pub enum ReplyOutcome {/** The approval was passed on. */ Applied,/** The denial was passed on. */ Denied,/** The request had ended, or could not be approved any more. Nothing was allowed. */ NotApplied{reason:WithdrawnReason}}
 // Requests are rare and short-lived, so their size does not justify a box in the contract.
-#[allow(clippy::large_enum_variant)] #[serde(tag="type",rename_all="snake_case")] pub enum SessionEventPayload {SessionCreated,StateChanged{state:SessionState,outcome:RunOutcome},ApprovalAsked{approval:SessionApproval},ApprovalResolved{approval_id:Uuid,decision:Decision},ApprovalWithdrawn{approval_id:Uuid,reason:WithdrawnReason},/** Devpulse denied a request without asking the user. The reason is one of its own fixed texts. */ RequestRefused{reason:String},CommandChanged{operation_id:Uuid,state:CommandState},RecoveryBlocked{code:String},OutputAdded{text:String},ToolStarted{call_id:String,tool:String,target:String},ToolFinished{call_id:String,outcome:ToolOutcome},UsageReported{input_tokens:u32,output_tokens:u32,cost_microusd:Option<u32>},ErrorReported{message:String},ConversationStarted}
+#[allow(clippy::large_enum_variant)] #[serde(tag="type",rename_all="snake_case")] pub enum SessionEventPayload {SessionCreated,StateChanged{state:SessionState,outcome:RunOutcome},ApprovalAsked{approval:SessionApproval},ApprovalResolved{approval_id:Uuid,decision:Decision},ApprovalWithdrawn{approval_id:Uuid,reason:WithdrawnReason},/** Devpulse denied a request without asking the user. The reason is one of its own fixed texts. */ RequestRefused{reason:String},CommandChanged{operation_id:Uuid,state:CommandState},RecoveryBlocked{code:String},OutputAdded{text:String},ToolStarted{call_id:String,tool:String,target:String},ToolFinished{call_id:String,outcome:ToolOutcome},UsageReported{input_tokens:u32,output_tokens:u32,cost_microusd:Option<u32>},ErrorReported{message:String},/** The provider is asking its model again after a request failed. */ RetryReported,ConversationStarted}
 pub struct SessionEvent {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub seq:String,pub schema_version:u16,pub operation_id:Option<Uuid>,pub causation_id:Option<Uuid>,pub occurred_at:String,pub payload:SessionEventPayload}
 pub struct SessionCursor {pub log_id:Uuid,pub session_id:Uuid,pub schema_version:u16,pub after_seq:String,pub as_of_seq:String}
 pub struct SessionSnapshot {pub session:CodingSession,pub approvals:Vec<SessionApproval>,pub cursor:SessionCursor}

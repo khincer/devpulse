@@ -861,7 +861,7 @@ async fn a_restart_closes_a_waiting_request_and_deletes_its_detail() {
 }
 
 #[tokio::test]
-async fn a_late_conversation_start_is_skipped_only_when_already_marked() {
+async fn a_late_conversation_start_changes_nothing_but_the_mark() {
     let live = Live::new().await;
     for marked in [true, false] {
         let session = live.f.start(&live.service).await;
@@ -874,15 +874,21 @@ async fn a_late_conversation_start_is_skipped_only_when_already_marked() {
         }
         live.stop(&session).await;
         let before = live.f.snapshot(session.id).await;
-        let expected = if marked {
-            Ok(())
-        } else {
-            Err(SessionError::Conflict)
-        };
         for e in [started, repeated] {
-            assert_eq!(live.ingest(&session, e).await, expected);
+            live.ingest(&session, e).await.unwrap();
         }
-        assert_eq!(live.f.snapshot(session.id).await, before);
+        let after = live.f.snapshot(session.id).await;
+        if marked {
+            assert_eq!(after, before);
+            continue;
+        }
+        let expected = CodingSession {
+            conversation_started: true,
+            // Once, although it was reported twice.
+            revision: before.session.revision + 1,
+            ..before.session
+        };
+        assert_eq!(after.session, expected);
     }
 }
 

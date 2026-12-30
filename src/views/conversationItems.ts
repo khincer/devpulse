@@ -120,6 +120,12 @@ export function buildConversation(
       case "error_reported":
         note(`Error: ${payload.message}`, "bad");
         break;
+      case "retry_reported": {
+        const text = "A request to the model failed. The agent is trying again.";
+        const last = items.at(-1);
+        if (last?.kind !== "note" || last.text !== text) note(text);
+        break;
+      }
       case "recovery_blocked":
         note(`Recovery blocked: ${sessionLabel(payload.code)}`, "bad");
         break;

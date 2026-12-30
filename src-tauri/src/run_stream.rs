@@ -95,11 +95,18 @@ pub fn outcome(code: Option<i32>, facts: &RunFacts) -> RunOutcome {
     }
 }
 
-/// Why a run failed, for the user: what its result says or, without a result, the end of its
-/// error output.
-pub fn failure_text(facts: &RunFacts, stderr: &str) -> Option<String> {
+const FAILED_AFTERWARDS: &str =
+    "The program reported success but then ended with an error, so its outcome is unknown.";
+
+/// Why a run failed or its outcome is unknown, for the user: what its result or its exit code
+/// says or, without a result, the end of its error output.
+pub fn failure_text(facts: &RunFacts, code: Option<i32>, stderr: &str) -> Option<String> {
     if let Some(result) = &facts.result {
-        return is_failure(result).then(|| error_text(result));
+        return if is_failure(result) {
+            Some(error_text(result))
+        } else {
+            (code != Some(0)).then(|| FAILED_AFTERWARDS.into())
+        };
     }
     let text: Vec<char> = stderr.trim().chars().collect();
     let end = &text[text.len().saturating_sub(ERROR_TEXT_LIMIT)..];
@@ -141,6 +148,9 @@ pub fn activity(message: &Value) -> Vec<SessionEventPayload> {
     match message["type"].as_str() {
         Some("assistant") => blocks(message).flat_map(said).collect(),
         Some("user") => blocks(message).filter_map(finished).collect(),
+        Some("system") if message["subtype"] == "api_retry" => {
+            vec![SessionEventPayload::RetryReported]
+        }
         Some("result") => used(message).into_iter().chain(failed(message)).collect(),
         _ => vec![],
     }

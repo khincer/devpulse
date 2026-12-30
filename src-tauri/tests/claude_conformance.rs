@@ -39,7 +39,7 @@ const SIGNED_OUT: &str =
 /// Where a project or a user can have settings.
 const LEVELS: [&str; 3] = ["local", "project", "user"];
 const EVERY_TOOL: [&str; 5] = ["r1", "g1", "g2", "e1", "w1"];
-const GONE: &str = "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse.";
+const GONE: &str = "This conversation can't be continued. Either it was stopped before Claude Code saved it, or it was deleted outside Devpulse. Start a new session.";
 
 macro_rules! offline_tests {
     ($($name:ident: $check:ident,)*) => {$(
@@ -1100,6 +1100,8 @@ async fn conversation_exists(name: &str) {
         world.errors(&ended).await
     );
     assert!(ended.conversation_started);
+    let found = "Devpulse found the conversation again. Send your message again.";
+    assert_eq!(world.errors(&ended).await.last().unwrap(), found);
     app.resume(&ended, "THIRD_PROMPT").await;
     let ended = world.settled(&ended).await;
     assert_eq!(
@@ -1226,6 +1228,8 @@ async fn network_lost(name: &str) {
     });
     let ended = ended.await.unwrap();
     let took = began.elapsed().as_secs();
+    let retry = |shown: &&SessionEventPayload| **shown == SessionEventPayload::RetryReported;
+    assert!(world.history(&ended).await.iter().filter(retry).count() >= 2);
     assert_eq!(
         ending(&ended),
         IDLE_FAILED,

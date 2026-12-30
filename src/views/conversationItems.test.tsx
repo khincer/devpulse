@@ -108,6 +108,13 @@ it("says that Devpulse and not the user refused a request", () => {
     .toEqual(["Devpulse refused a request without asking you. It told the agent: This file does not exist."]);
 });
 
+it("shows once that the agent keeps trying to reach its model", () => {
+  const retry = () => event({ type: "retry_reported" });
+  const text = "A request to the model failed. The agent is trying again.";
+  expect(notes([retry(), retry(), event({ type: "error_reported", message: "Rate limited" }), retry()]))
+    .toEqual([text, "Error: Rate limited", text]);
+});
+
 it("never takes an unknown outcome for an interruption or a success", () => {
   const unknown = (state: "idle" | "interrupted" | "unknown") => event({ type: "state_changed", state, outcome: "unknown" });
   for (const state of ["idle", "interrupted", "unknown"] as const) {

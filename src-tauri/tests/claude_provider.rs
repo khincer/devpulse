@@ -353,6 +353,8 @@ async fn a_conversation_that_already_exists_is_resumed_next() {
     let ended = world.run("already_in_use").await;
     assert_eq!(ending(&ended), IDLE_FAILED);
     assert!(ended.conversation_started);
+    let found = "Devpulse found the conversation again. Send your message again.";
+    assert_eq!(world.errors(&ended).await, [found]);
     world.resume(&ended, "flags").await;
     let ended = world.settled(&ended).await;
     assert_eq!(ending(&ended), SUCCEEDED);
@@ -379,7 +381,7 @@ async fn a_session_whose_conversation_was_deleted_can_never_be_continued() {
         assert_eq!(
             world.errors(&ended).await,
             [
-                "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse."
+                "This conversation can't be continued. Either it was stopped before Claude Code saved it, or it was deleted outside Devpulse. Start a new session."
             ]
         );
         let (project, id) = (ended.project_id, Some(ended.id));

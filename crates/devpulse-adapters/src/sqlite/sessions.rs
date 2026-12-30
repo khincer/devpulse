@@ -750,7 +750,9 @@ impl SessionRepository for SqliteProjectRepository {
             if s.conversation_started && e.payload == SessionEventPayload::ConversationStarted {
                 continue;
             }
-            if s.state.is_settled() {
+            // A stop can settle a run before its start is read. That the conversation exists is
+            // then still news, because the next run has to continue it.
+            if s.state.is_settled() && e.payload != SessionEventPayload::ConversationStarted {
                 return Err(SessionError::Conflict);
             }
             match &e.payload {
@@ -768,6 +770,7 @@ impl SessionRepository for SqliteProjectRepository {
                 | SessionEventPayload::ToolFinished { .. }
                 | SessionEventPayload::UsageReported { .. }
                 | SessionEventPayload::ErrorReported { .. }
+                | SessionEventPayload::RetryReported
                 | SessionEventPayload::ConversationStarted => {}
                 // Decisions and command results only come from commands.
                 _ => return Err(SessionError::InvalidInput),

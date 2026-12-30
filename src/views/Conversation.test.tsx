@@ -432,11 +432,11 @@ it.each<[string, () => void, RegExp, boolean]>([
 
 it("offers a new session when this one can never be continued", async () => {
   states({ state: "failed", outcome: "failed" });
-  record({ type: "error_reported", message: "Claude Code no longer has this conversation, so it can't be continued." });
+  record({ type: "error_reported", message: "This conversation can't be continued. Start a new session." });
   record({ type: "state_changed", state: "failed", outcome: "failed" });
   mount();
   await loaded();
-  expect(screen.getByText(/no longer has this conversation/)).toBeTruthy();
+  expect(screen.getByText(/This conversation can't be continued/)).toBeTruthy();
   await userEvent.click(button("Start a new session"));
   expect(await screen.findByRole("group", { name: "New session" })).toBeTruthy();
 });

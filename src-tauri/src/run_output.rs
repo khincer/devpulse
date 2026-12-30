@@ -181,6 +181,7 @@ fn activity_size(payload: &SessionEventPayload) -> usize {
         | ToolStarted { .. }
         | ToolFinished { .. }
         | UsageReported { .. }
+        | RetryReported
         | ErrorReported { .. } => serde_json::to_vec(payload).map_or(usize::MAX, |json| json.len()),
         _ => 0,
     }

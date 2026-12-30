@@ -47,7 +47,8 @@ use crate::{
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
 const EARLY: &str =
     "Claude reported a result before it reported how it started, so its outcome is unknown.";
-const GONE: &str = "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse.";
+const GONE: &str = "This conversation can't be continued. Either it was stopped before Claude Code saved it, or it was deleted outside Devpulse. Start a new session.";
+const FOUND: &str = "Devpulse found the conversation again. Send your message again.";
 const SIGNED_OUT: &str =
     "Claude Code isn't signed in. Run claude auth login in a terminal, then try again.";
 const NOT_LOGGED_IN: &str = "Not logged in · Please run /login";
@@ -575,9 +576,10 @@ impl RunAdapter for ClaudeAdapter {
         if conversation_is_gone(session, facts, code, stderr) {
             return (SessionState::Failed, RunOutcome::Failed, Some(GONE.into()));
         }
-        let outcome = if conversation_exists(session, facts, code, stderr) {
-            RunOutcome::Failed
-        } else if facts.init.is_none() || facts.early_result {
+        if conversation_exists(session, facts, code, stderr) {
+            return (SessionState::Idle, RunOutcome::Failed, Some(FOUND.into()));
+        }
+        let outcome = if facts.init.is_none() || facts.early_result {
             RunOutcome::Unknown
         } else {
             outcome(code, facts)
@@ -590,7 +592,7 @@ impl RunAdapter for ClaudeAdapter {
             _ => SessionState::Interrupted,
         };
         let early = facts.early_result.then(|| EARLY.into());
-        let error = failure_text(facts, stderr).map(explained);
+        let error = failure_text(facts, code, stderr).map(explained);
         (state, outcome, error.or(early))
     }
 

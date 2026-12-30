@@ -266,7 +266,7 @@ impl RunAdapter for Script {
             _ => SessionState::Idle,
         };
         let text = self.final_text.clone();
-        (state, outcome, text.or(failure_text(facts, stderr)))
+        (state, outcome, text.or(failure_text(facts, code, stderr)))
     }
 }
 
@@ -560,6 +560,22 @@ async fn an_api_error_is_a_failure_even_when_its_subtype_is_success() {
     }
 }
 
+#[tokio::test]
+async fn a_success_that_ends_with_an_error_code_says_why_it_is_unknown() {
+    let (stored, state, outcome) = printed(format!("{}\n", success()).as_bytes(), "noise", 1).await;
+    assert_eq!((state, outcome), UNKNOWN);
+    let expected =
+        "The program reported success but then ended with an error, so its outcome is unknown.";
+    assert_eq!(stored.last(), Some(&error(expected)));
+}
+
+#[test]
+fn a_repeated_request_to_the_model_is_shown_without_its_details() {
+    let retry = json!({"type": "system", "subtype": "api_retry", "attempt": 2,
+        "error": "private"});
+    assert_eq!(activity(&retry), [SessionEventPayload::RetryReported]);
+}
+
 #[test]
 fn errors_array_is_used_when_result_has_no_text() {
     let result = |text: Value, errors: Value| {
@@ -577,7 +593,10 @@ fn errors_array_is_used_when_result_has_no_text() {
             result: Some(result),
             ..Default::default()
         };
-        assert_eq!(failure_text(&facts, "noise").as_deref(), Some(expected));
+        assert_eq!(
+            failure_text(&facts, Some(1), "noise").as_deref(),
+            Some(expected)
+        );
     }
 }
 
@@ -597,8 +616,8 @@ async fn a_run_without_a_result_reports_the_end_of_its_error_output() {
         result: Some(success()),
         ..Default::default()
     };
-    assert_eq!(failure_text(&done, "a warning"), None);
-    assert_eq!(failure_text(&RunFacts::default(), " \n"), None);
+    assert_eq!(failure_text(&done, Some(0), "a warning"), None);
+    assert_eq!(failure_text(&RunFacts::default(), Some(1), " \n"), None);
 }
 
 fn streamed(event: Value) -> Value {
