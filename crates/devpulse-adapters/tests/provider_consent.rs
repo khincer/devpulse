@@ -135,6 +135,25 @@ async fn withdrawing_one_consent_leaves_the_other_and_its_approval() {
 }
 
 #[tokio::test]
+async fn waiting_approvals_are_listed_oldest_first() {
+    let f = Fixture::new().await;
+    allow(&f, Claude).await;
+    let (simulated, real) = (f.service(ScriptedProvider::durable()), f.service(claude()));
+    let mut asked = vec![];
+    for simulate in [true, false, false, true, false, true] {
+        let session = if simulate {
+            f.start(&simulated).await
+        } else {
+            f.start(&real).await
+        };
+        asked.push(session.id);
+    }
+    let listed = f.repo.list_approvals().await.unwrap();
+    let listed: Vec<_> = listed.iter().map(|approval| approval.session_id).collect();
+    assert_eq!(listed, asked);
+}
+
+#[tokio::test]
 async fn granting_consent_again_closes_what_the_old_consent_asked() {
     let f = Fixture::new().await;
     let session = f.start(&f.service(ScriptedProvider::durable())).await;

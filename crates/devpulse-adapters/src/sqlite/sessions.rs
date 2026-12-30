@@ -1061,7 +1061,7 @@ impl SessionRepository for SqliteProjectRepository {
             .collect()
     }
     async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
-        sqlx::query_as("SELECT a.payload,d.payload FROM session_approvals a LEFT JOIN session_approval_details d ON d.approval_id=a.id JOIN(SELECT id,project_id,CASE WHEN json_valid(payload) THEN payload END payload FROM coding_sessions) s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id AND g.provider=json_extract(s.payload,'$.provider') WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation') AND (g.provider<>?1 OR g.disclosure_version=?2)")
+        sqlx::query_as("SELECT a.payload,d.payload FROM session_approvals a LEFT JOIN session_approval_details d ON d.approval_id=a.id JOIN(SELECT id,project_id,CASE WHEN json_valid(payload) THEN payload END payload FROM coding_sessions) s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id AND g.provider=json_extract(s.payload,'$.provider') WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation') AND (g.provider<>?1 OR g.disclosure_version=?2) ORDER BY a.rowid")
             .bind(SessionProviderKind::Claude.as_str())
             .bind(CLAUDE_DISCLOSURE_VERSION)
             .fetch_all(&self.pool)
