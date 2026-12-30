@@ -30,6 +30,8 @@ mod project_planning;
 mod pull_requests;
 mod reminder_dispatch;
 #[cfg(windows)]
+mod run_approvals;
+#[cfg(windows)]
 pub mod run_output;
 #[cfg(windows)]
 pub mod run_pace;

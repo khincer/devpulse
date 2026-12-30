@@ -1,8 +1,8 @@
 //! Supervises one process per run, for any provider that runs as a command-line program: its
-//! job, its private approval pipe, its one-time approvals, stopping it and saving what it
-//! reports. What is specific to a provider comes from its [`RunAdapter`].
+//! job, its private approval pipe, stopping it and saving what it reports. Its requests are
+//! answered in [`crate::run_approvals`]. What is specific to a provider comes from its [`RunAdapter`].
 use std::{
-    collections::{HashMap, HashSet, hash_map},
+    collections::{HashMap, hash_map},
     ffi::OsString,
     fs::File,
     io,
@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use devpulse_core::*;
 use serde_json::Value;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncWriteExt,
     net::windows::named_pipe::NamedPipeServer,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot, watch},
@@ -28,9 +28,10 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    approval_ipc::{Answer, ApprovalEndpoint, ApprovalRequest, answer, receive},
+    approval_ipc::{ApprovalEndpoint, ApprovalRequest},
     approval_request::Shown,
     process_job::ProcessJob,
+    run_approvals::Pending,
     run_output::{Doubt, Follower, settle},
     run_stream::{is_failure, read_errors},
 };
@@ -195,9 +196,9 @@ pub type Reports = mpsc::Receiver<RunReport>;
 
 pub struct SupervisedProvider<A: RunAdapter>(Arc<Supervisor<A>>);
 
-struct Supervisor<A> {
-    adapter: A,
-    config: SupervisorConfig,
+pub(crate) struct Supervisor<A> {
+    pub(crate) adapter: A,
+    pub(crate) config: SupervisorConfig,
     reports: mpsc::Sender<RunReport>,
     /// What occupies each session. Never locked while a process is created.
     runs: Runs,
@@ -267,22 +268,16 @@ pub(crate) struct Run {
     /// As it was when the run started.
     pub(crate) session: CodingSession,
     pub(crate) job: ProcessJob,
-    pending: Mutex<Option<Pending>>,
+    pub(crate) pending: Mutex<Option<Pending>>,
     pub(crate) pace: Pace,
-    denied: AtomicBool,
-    bridge_lost: AtomicBool,
+    pub(crate) denied: AtomicBool,
+    pub(crate) bridge_lost: AtomicBool,
     /// Set when an approval may have ended differently for Devpulse and the provider. What
     /// the provider reports afterwards cannot be trusted.
-    uncertain: AtomicBool,
-    over: watch::Sender<bool>,
+    pub(crate) uncertain: AtomicBool,
+    pub(crate) over: watch::Sender<bool>,
     /// Tells the adapter once that the run is finished.
     finished: Once,
-}
-
-/// The one request that waits for the user. Whoever takes it decides how it ends.
-struct Pending {
-    approval_id: Uuid,
-    decide: oneshot::Sender<(Decision, oneshot::Sender<bool>)>,
 }
 
 /// Ends the processes unless the start completed, so dropping a start cannot orphan them.
@@ -296,19 +291,7 @@ impl Drop for Unfinished<'_> {
     }
 }
 
-/// Ends the run if approvals stop being served while its processes still live.
-struct Serving<'a>(&'a Run);
-
-impl Drop for Serving<'_> {
-    fn drop(&mut self) {
-        if !*self.0.over.borrow() {
-            self.0.uncertain.store(true, Ordering::Release);
-            self.0.job.terminate();
-        }
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
@@ -316,7 +299,7 @@ fn cancelled() -> Vec<SessionEventPayload> {
     vec![state(SessionState::Interrupted, RunOutcome::Cancelled)]
 }
 
-fn state(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
+pub(crate) fn state(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
     SessionEventPayload::StateChanged { state, outcome }
 }
 
@@ -411,37 +394,6 @@ impl<A: RunAdapter> SupervisedProvider<A> {
         error.into_iter().chain([ended]).collect()
     }
 
-    /// Succeeds only once the helper confirmed that it read the decision.
-    async fn deliver(
-        &self,
-        operation: &SessionOperation,
-        approval_id: Uuid,
-        decision: Decision,
-    ) -> Result<Vec<SessionEventPayload>, SessionError> {
-        let slot = self.0.slot(operation.session_id, operation.run_id);
-        let Some(Slot::Live(run)) = slot else {
-            return Err(SessionError::Conflict);
-        };
-        let pending = run
-            .take_pending(approval_id)
-            .ok_or(SessionError::Conflict)?;
-        let (delivered, confirmation) = oneshot::channel();
-        pending
-            .decide
-            .send((decision.clone(), delivered))
-            .map_err(|_| SessionError::Unavailable)?;
-        if confirmation.await != Ok(true) {
-            return Err(SessionError::Unavailable);
-        }
-        Ok(vec![
-            SessionEventPayload::ApprovalResolved {
-                approval_id,
-                decision,
-            },
-            state(SessionState::Running, RunOutcome::None),
-        ])
-    }
-
     async fn stop(
         &self,
         operation: &SessionOperation,
@@ -504,7 +456,13 @@ impl<A: RunAdapter> SessionProvider for SupervisedProvider<A> {
                 approval_id,
                 decision,
                 ..
-            } => self.deliver(&operation, approval_id, decision).await?,
+            } => {
+                let slot = self.0.slot(operation.session_id, operation.run_id);
+                let Some(Slot::Live(run)) = slot else {
+                    return Err(SessionError::Conflict);
+                };
+                self.0.deliver(&run, approval_id, decision).await?
+            }
             CommandKind::Stop => self.stop(&operation).await?,
         };
         Ok(events(session.id, session.run_id, payloads))
@@ -559,11 +517,7 @@ pub(crate) type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
 type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
 
 impl Run {
-    fn take_pending(&self, approval_id: Uuid) -> Option<Pending> {
-        lock(&self.pending).take_if(|pending| pending.approval_id == approval_id)
-    }
-
-    async fn ended(&self) {
+    pub(crate) async fn ended(&self) {
         // The sender lives in this run, so waiting cannot fail.
         let _ = self.over.subscribe().wait_for(|over| *over).await;
     }
@@ -732,7 +686,7 @@ impl<A: RunAdapter> Supervisor<A> {
         }
     }
 
-    async fn report(
+    pub(crate) async fn report(
         &self,
         run: &Run,
         payloads: Vec<SessionEventPayload>,
@@ -756,123 +710,6 @@ impl<A: RunAdapter> Supervisor<A> {
             .map_err(|_| SessionError::Unavailable)?;
         result.await.unwrap_or(Err(SessionError::Unavailable))
     }
-
-    /// Answers the run's requests one at a time until its processes are gone.
-    async fn serve(self: Arc<Self>, run: Arc<Run>, mut pipe: NamedPipeServer) {
-        let _serving = Serving(&run);
-        let mut seen = HashSet::new();
-        loop {
-            tokio::select! {
-                connected = pipe.connect() => if connected.is_err() { return },
-                () = run.ended() => return,
-            }
-            self.exchange(&run, &mut pipe, &mut seen).await;
-            if !self.adapter.keep_serving() {
-                return;
-            }
-            if pipe.disconnect().is_err() {
-                return;
-            }
-        }
-    }
-
-    async fn exchange(&self, run: &Run, pipe: &mut NamedPipeServer, seen: &mut HashSet<String>) {
-        let Ok(request) = receive(pipe, run.id).await else {
-            run.bridge_lost.store(true, Ordering::Release);
-            run.denied.store(true, Ordering::Release);
-            return;
-        };
-        let id = &request.tool_use_id;
-        let shown = if id.is_empty() || id.len() > 200 || !id.bytes().all(|b| b.is_ascii_graphic())
-        {
-            Err("Devpulse could not read this request.")
-        } else if !seen.insert(id.clone()) {
-            Err("This request was already made.")
-        } else {
-            self.adapter.present(&run.session, &request)
-        };
-        let shown = match shown {
-            Ok(shown) => shown,
-            Err(reason) => return deny(run, pipe, reason).await,
-        };
-        let approval = SessionApproval {
-            id: Uuid::new_v4(),
-            project_id: run.project_id,
-            session_id: run.session_id,
-            run_id: run.id,
-            revision: 1,
-            provider_request_id: request.tool_use_id,
-            action: shown.action,
-            resources: shown.resources,
-            state: ApprovalState::Pending,
-            detail: None,
-        };
-        let approval_id = approval.id;
-        let (decide, mut decision) = oneshot::channel();
-        let _waiting = run.pace.waiting();
-        // Before the request is visible, because an answer can follow at once.
-        *lock(&run.pending) = Some(Pending {
-            approval_id,
-            decide,
-        });
-        let asked = vec![SessionEventPayload::ApprovalAsked { approval }];
-        if self.report(run, asked).await.is_err() {
-            run.take_pending(approval_id);
-            return deny(run, pipe, "Devpulse could not ask for approval.").await;
-        }
-        let withdrawn = tokio::select! {
-            biased;
-            decided = &mut decision => return finish(run, pipe, decided).await,
-            () = sleep(self.config.approval_deadline) => WithdrawnReason::Expired,
-            _ = pipe.read_u8() => {
-                run.bridge_lost.store(true, Ordering::Release);
-                WithdrawnReason::ConnectionLost
-            }
-            () = run.ended() => WithdrawnReason::ConnectionLost,
-        };
-        if run.take_pending(approval_id).is_none() {
-            // A decision or a stop took the request first.
-            return finish(run, pipe, decision.await).await;
-        }
-        deny(run, pipe, "Nobody approved this in time.").await;
-        let withdrawn = SessionEventPayload::ApprovalWithdrawn {
-            approval_id,
-            reason: withdrawn,
-        };
-        let running = state(SessionState::Running, RunOutcome::None);
-        let _ = self.report(run, vec![withdrawn, running]).await;
-    }
-}
-
-async fn deny(run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
-    run.denied.store(true, Ordering::Release);
-    if !answer(pipe, run.id, Answer::Deny(reason.into())).await {
-        run.bridge_lost.store(true, Ordering::Release);
-    }
-}
-
-async fn finish(
-    run: &Run,
-    pipe: &mut NamedPipeServer,
-    decided: Result<(Decision, oneshot::Sender<bool>), oneshot::error::RecvError>,
-) {
-    let (reply, confirm) = match decided {
-        Ok((Decision::Once, confirm)) => (Answer::Allow, confirm),
-        Ok((Decision::Reject, confirm)) => {
-            run.denied.store(true, Ordering::Release);
-            (Answer::Deny("The user denied this.".into()), confirm)
-        }
-        Err(_) => return deny(run, pipe, "The run was stopped.").await,
-    };
-    // Until the helper confirms, it may have denied what the user allowed.
-    run.uncertain.store(true, Ordering::Release);
-    let confirmed = answer(pipe, run.id, reply).await;
-    if confirmed {
-        run.uncertain.store(false, Ordering::Release);
-    } else {
-        run.job.terminate();
-    }
-    let _ = confirm.send(confirmed);
 }
 
 fn command(spec: &LaunchSpec) -> Command {
