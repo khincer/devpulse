@@ -45,8 +45,8 @@ pub struct SessionPage {pub events:Vec<SessionEvent>,pub cursor:SessionCursor,pu
 /// What the user typed to start or continue a session. For the user's own screen: never for agent tools or logs.
 pub struct SessionPrompt {/** Matches the operation of the events that the prompt caused. */ pub operation_id:Uuid,pub run_id:Uuid,pub text:String}
 pub struct SessionPromptPage {pub prompts:Vec<SessionPrompt>,pub has_more:bool}
-/// The start of a session's first prompt.
-pub struct SessionTitle {pub session_id:Uuid,pub title:String}
+/// The start of a session's first prompt, and when that was sent.
+pub struct SessionTitle {pub session_id:Uuid,pub title:String,/** When the session began, in RFC 3339. */ pub started_at:Option<String>}
 pub struct ProviderEvent {pub id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub payload:SessionEventPayload}
 #[serde(rename_all="snake_case")] pub enum TruthStatus {NotDispatched,Applied,Unknown,PermissionUnavailable}
 pub struct ProviderTruth {pub status:TruthStatus,pub events:Vec<ProviderEvent>}

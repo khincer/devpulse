@@ -105,16 +105,22 @@ async fn titles_use_the_first_prompt_and_list_the_newest_session_first() {
             .unwrap();
         ids.push(session.id);
     }
+    let mut started = vec![];
+    for id in &ids {
+        started.push(Some(f.history(*id).await[0].occurred_at.clone()));
+    }
     assert_eq!(
         f.repo.titles(f.project).await.unwrap(),
         [
             SessionTitle {
                 session_id: ids[1],
-                title: "é".repeat(SESSION_TITLE_LIMIT)
+                title: "é".repeat(SESSION_TITLE_LIMIT),
+                started_at: started[1].clone(),
             },
             SessionTitle {
                 session_id: ids[0],
-                title: "First session".into()
+                title: "First session".into(),
+                started_at: started[0].clone(),
             },
         ]
     );

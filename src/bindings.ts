@@ -35,7 +35,7 @@ export const commands = {
 	getSessionSnapshot: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<SessionSnapshot_Serialize, SessionError>(__TAURI_INVOKE("get_session_snapshot", { projectId, sessionId }, options)),
 	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
 	getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit: number, options?: InvokeOptions) => typedError<SessionPromptPage, SessionError>(__TAURI_INVOKE("get_session_prompts", { projectId, sessionId, after, limit }, options)),
-	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
+	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle_Serialize[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
 	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval_Serialize[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
 	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<ReplyOutcome, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
 	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
@@ -817,10 +817,23 @@ export type SessionSnapshot_Serialize = {
 
 export type SessionState = "starting" | "running" | "awaiting_approval" | "idle" | "interrupted" | "failed" | "unknown";
 
-/**  The start of a session's first prompt. */
-export type SessionTitle = {
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle = SessionTitle_Serialize | SessionTitle_Deserialize;
+
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle_Deserialize = {
 	session_id: string,
 	title: string,
+	/**  When the session began, in RFC 3339.  */
+	started_at?: string | null,
+};
+
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle_Serialize = {
+	session_id: string,
+	title: string,
+	/**  When the session began, in RFC 3339.  */
+	started_at: string | null,
 };
 
 export type SessionsChanged = SessionsChanged_Serialize | SessionsChanged_Deserialize;

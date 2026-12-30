@@ -1044,17 +1044,18 @@ impl SessionRepository for SqliteProjectRepository {
         Ok(SessionPromptPage { prompts, has_more })
     }
     async fn titles(&self, p: Uuid) -> Result<Vec<SessionTitle>, SessionError> {
-        sqlx::query_as::<_, (String, String)>("SELECT c.session_id,substr(json_extract(c.payload,'$.kind.prompt'),1,?) FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE s.project_id=? AND json_extract(c.payload,'$.kind.kind')='start' ORDER BY c.rowid DESC")
+        sqlx::query_as::<_, (String, String, Option<String>)>("SELECT c.session_id,substr(json_extract(c.payload,'$.kind.prompt'),1,?),(SELECT json_extract(e.payload,'$.occurred_at') FROM session_events e WHERE e.session_id=c.session_id ORDER BY e.seq LIMIT 1) FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE s.project_id=? AND json_extract(c.payload,'$.kind.kind')='start' ORDER BY c.rowid DESC")
             .bind(SESSION_TITLE_LIMIT as i64)
             .bind(p.to_string())
             .fetch_all(&self.pool)
             .await
             .map_err(er)?
             .into_iter()
-            .map(|(id, title)| {
+            .map(|(id, title, started_at)| {
                 Ok(SessionTitle {
                     session_id: id.parse().map_err(|_| SessionError::Storage)?,
                     title,
+                    started_at,
                 })
             })
             .collect()
