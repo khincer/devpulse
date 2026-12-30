@@ -167,7 +167,7 @@ pub fn run() -> tauri::Result<()> {
         .setup(move |app| {
             let data_dir = runtime::data_directory(app.handle())?;
             let (state, streams) = tauri::async_runtime::block_on(AppState::new(&data_dir))?;
-            coding_sessions::start_change_feed(app.handle());
+            crate::coding_sessions::start_change_feed(app.handle());
             app.manage(state);
             runtime::start_session_streams(app.handle(), streams);
             api.mount_events(app);
