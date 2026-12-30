@@ -13,6 +13,7 @@ use devpulse_core::*;
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
     approval_request::Shown,
+    claude_cli::{CheckedCli, Lookup, Variables, child_environment, find, verify},
     claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, EXIT_LIMIT, LaunchLimits},
     claude_readiness::ReadinessState,
     run_slots::RunSlots,
@@ -366,7 +367,20 @@ struct Offline {
     claude: ClaudeAdapter,
     change: Change,
     api: Vec<(OsString, OsString)>,
+    /// Answers in place of Claude Code when Devpulse asks for the version and the sign-in. The real
+    /// program is never asked for the sign-in here: Devpulse asks without a proxy, and with a
+    /// sign-in Claude Code then wants to reach Anthropic.
+    stand_in: PathBuf,
+    repo: SqliteProjectRepository,
     seen: Arc<Mutex<Seen>>,
+}
+
+/// Finds and checks the installed program as the app does.
+async fn installed(lookup: &Lookup) -> CheckedCli {
+    let program =
+        find(&lookup.env, &lookup.project_roots).unwrap_or_else(|state| panic!("{state:?}"));
+    let checked = verify(&program, lookup).await;
+    checked.unwrap_or_else(|state| panic!("{state:?}"))
 }
 
 #[async_trait]
@@ -391,7 +405,20 @@ impl RunAdapter for Offline {
         } else {
             pipe
         };
+        let projects = self.repo.list_projects().await.unwrap();
+        let lookup = Lookup {
+            env: Variables::from_iter(std::env::vars_os()),
+            project_roots: projects.into_iter().map(|p| p.root_path).collect(),
+            folder: std::env::current_dir().unwrap(),
+        };
+        let real = installed(&lookup).await;
+        fs::write(self.stand_in.with_extension("version"), &real.version).unwrap();
         let mut spec = self.claude.launch(session, prompt, pipe).await?;
+        // From here on, everything is as if the real program had also answered for the sign-in.
+        assert_eq!(spec.program, self.stand_in);
+        assert_eq!(spec.env, child_environment(&lookup.env, &real));
+        spec.program = real.path;
+        spec.held.push(real.file);
         if self.change.is_unprotected() {
             spec.args = unprotected(spec.args);
         }
@@ -915,9 +942,13 @@ pub async fn open(
         ..limits()
     };
     adjust(&mut limits);
+    let stand_in = root.join("stand-in").join("claude.exe");
+    if !stand_in.exists() {
+        fs::create_dir(root.join("stand-in")).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_devpulse-fake-claude"), &stand_in).unwrap();
+    }
     let claude = ClaudeAdapter::new(ClaudeConfig {
-        // Found in the home of this process, with its signature and version checked.
-        cli: CliSource::Installed,
+        cli: CliSource::Test(stand_in.clone()),
         helper: root.join("helper").join("devpulse-approvals.exe"),
         work: root.join("claude-runs"),
         stored: Arc::new(repo.clone()),
@@ -941,6 +972,8 @@ pub async fn open(
     let offline = Offline {
         claude,
         change,
+        stand_in,
+        repo: repo.clone(),
         api: api.iter().map(|(n, v)| (n.into(), v.into())).collect(),
         seen: seen.clone(),
     };

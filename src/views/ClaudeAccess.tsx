@@ -28,7 +28,7 @@ export function explainReadiness({ state, version, verified_version: verified }:
     case "unsupported_sign_in":
       return <>Devpulse uses only a Claude subscription sign-in, so it won't use the current one. Run <code>claude auth login</code> in a terminal, then check again.</>;
     case "version_not_verified":
-      return `${version ? `Claude Code ${version}` : "This version of Claude Code"} hasn't been verified with Devpulse yet. Verified version: ${verified}.`;
+      return `${version ? `Claude Code ${version}` : "This version of Claude Code"} hasn't been verified with Devpulse yet. ${verified.includes(",") ? "Verified versions" : "Verified version"}: ${verified}.`;
     case "untrusted_executable":
       return "Devpulse couldn't confirm that this Claude Code comes from Anthropic, so it won't run it.";
     case "unsupported_config_folder":

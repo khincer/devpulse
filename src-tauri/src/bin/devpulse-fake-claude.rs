@@ -17,6 +17,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_WRITE_DATA, SYNCHRONIZE,
 };
 
+const SIGNED_IN: &str = r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}"#;
+
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 const VERSION: &str = "2.1.350";
@@ -34,7 +36,7 @@ fn main() -> ExitCode {
         }
         Some("--child") => wait_forever(),
         Some("auth") => {
-            println!("{}", beside("auth").unwrap_or_default());
+            println!("{}", beside("auth").unwrap_or(SIGNED_IN.into()));
             ExitCode::SUCCESS
         }
         _ => run(&args).unwrap_or_else(|error| {
@@ -53,6 +55,10 @@ fn beside(extension: &str) -> Option<String> {
 fn run(args: &[String]) -> Outcome<ExitCode> {
     let mut prompt = String::new();
     std::io::stdin().read_to_string(&mut prompt)?;
+    if beside("prompt").is_some() {
+        // For a test that wants to know what this program was told.
+        fs::write(std::env::current_exe()?.with_extension("prompt"), &prompt)?;
+    }
     let (scenario, detail) = prompt.split_once(' ').unwrap_or((&prompt, ""));
     let (flag, conversation) = ["--session-id", "--resume"]
         .into_iter()

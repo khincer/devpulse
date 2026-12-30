@@ -35,8 +35,8 @@ use crate::{
     approval_mcp::{PIPE_VARIABLE, RUN_VARIABLE},
     approval_request::Shown,
     claude_cli::{
-        CheckedCli, ClaudeReadiness, Lookup, ReadinessState, Variables, child_environment,
-        final_path, find, readiness, user_path, verify,
+        CheckedCli, ClaudeReadiness, Lookup, ReadinessState, VERIFIED_VERSIONS, Variables,
+        child_environment, final_path, find, readiness, sign_in, user_path, verify,
     },
     claude_policy,
     run_approvals::RECHECK_LIMIT,
@@ -48,6 +48,9 @@ const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect."
 const EARLY: &str =
     "Claude reported a result before it reported how it started, so its outcome is unknown.";
 const GONE: &str = "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse.";
+const SIGNED_OUT: &str =
+    "Claude Code isn't signed in. Run claude auth login in a terminal, then try again.";
+const NOT_LOGGED_IN: &str = "Not logged in · Please run /login";
 const NOT_STARTED: &str = "Claude could not be started. Try again.";
 const SLOW: &str = "Claude Code took too long to check, so it was not started. Try again.";
 const NOT_ALLOWED: &str = "Claude is not allowed to work in this project.";
@@ -280,20 +283,30 @@ impl ClaudeAdapter {
         })
     }
 
-    /// Finds, checks and holds the program.
+    /// Finds, checks and holds the program, and refuses it unless it is signed in with a
+    /// subscription right now. Otherwise the prompt could be sent under a key that the user set
+    /// up since Devpulse last looked.
     async fn cli(&self, lookup: &Lookup) -> Result<CheckedCli, ReadinessState> {
-        match &self.config.cli {
+        let (cli, signed_in) = match &self.config.cli {
             CliSource::Installed => {
                 let place = lookup.clone();
                 let found = spawn_blocking(move || find(&place.env, &place.project_roots));
                 let path = found.await.map_err(|_| ReadinessState::CheckFailed)??;
-                verify(&path, lookup).await
+                let cli = verify(&path, lookup).await?;
+                let signed_in = sign_in(&cli, lookup).await;
+                (cli, signed_in)
             }
             #[cfg(debug_assertions)]
             CliSource::Test(path) => {
                 let checks = crate::claude_cli::Checks::stand_in(|_, _| true, STAND_IN_LIMIT);
-                checks.verify(path, lookup).await
+                let cli = checks.verify(path, lookup).await?;
+                let signed_in = checks.sign_in(&cli, lookup).await;
+                (cli, signed_in)
             }
+        };
+        match signed_in {
+            ReadinessState::Ready => Ok(cli),
+            refused => Err(refused),
         }
     }
 
@@ -491,7 +504,18 @@ impl RunAdapter for ClaudeAdapter {
             run.early_result |= message["type"] == "result";
             return Ok(vec![]);
         }
-        Ok(activity(message))
+        // The end of the run says the same in a way that helps.
+        let is_repeated = |shown: &SessionEventPayload| matches!(shown, SessionEventPayload::OutputAdded { text } if text == NOT_LOGGED_IN);
+        let mut shown = activity(message);
+        if message["error"] == "authentication_failed" {
+            shown.retain(|shown| !is_repeated(shown));
+        }
+        for shown in &mut shown {
+            if let SessionEventPayload::ErrorReported { message } = shown {
+                *message = explained(std::mem::take(message));
+            }
+        }
+        Ok(shown)
     }
 
     fn present(
@@ -557,7 +581,8 @@ impl RunAdapter for ClaudeAdapter {
             _ => SessionState::Interrupted,
         };
         let early = facts.early_result.then(|| EARLY.into());
-        (state, outcome, failure_text(facts, stderr).or(early))
+        let error = failure_text(facts, stderr).map(explained);
+        (state, outcome, error.or(early))
     }
 
     fn finished(&self, session: &CodingSession) {
@@ -603,6 +628,14 @@ fn conversation(session: &CodingSession) -> Result<&str, Refusal> {
         .ok_or(Refusal::new("the session has no usable conversation ID"))
 }
 
+/// Claude Code names a command that only its own terminal has.
+fn explained(error: String) -> String {
+    match error.as_str() {
+        NOT_LOGGED_IN => SIGNED_OUT.into(),
+        _ => error,
+    }
+}
+
 fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -621,15 +654,25 @@ fn not_usable(state: ReadinessState) -> Refusal {
             "This installation of Claude Code is not supported. Install the native version."
         }
         ReadinessState::UntrustedExecutable => {
-            "The Claude Code program on this computer is not signed by Anthropic, so it was not started."
+            "Devpulse couldn't confirm that this Claude Code comes from Anthropic, so it won't run it."
         }
         ReadinessState::VersionNotVerified => {
-            "The installed version of Claude Code was not checked for Devpulse, so it was not started."
+            return refusal(
+                "Claude Code is not usable: its version is not verified",
+                &format!(
+                    "This version of Claude Code hasn't been verified with Devpulse yet. Verified versions: {}.",
+                    VERIFIED_VERSIONS.join(", ")
+                ),
+            );
+        }
+        ReadinessState::NotSignedIn => SIGNED_OUT,
+        ReadinessState::UnsupportedSignIn => {
+            "Devpulse uses only a Claude subscription sign-in, so it won't use the current one. Run claude auth login in a terminal, then try again."
         }
         ReadinessState::UnsupportedConfigFolder => {
             "CLAUDE_CONFIG_DIR names a folder that Devpulse cannot use, so Claude was not started."
         }
-        _ => "Claude Code could not be checked, so it was not started.",
+        _ => "The check of Claude Code didn't finish, so it was not started. Try again.",
     };
     refusal(&format!("Claude Code is not usable: {state:?}"), text)
 }

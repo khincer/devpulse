@@ -34,7 +34,8 @@ const DRAFT: &str = "status: draft\n";
 const OTHER: &str = "other: draft\n";
 const CANCELLED: (SessionState, RunOutcome) = (SessionState::Interrupted, RunOutcome::Cancelled);
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
-const NOT_SIGNED_IN: &str = "Not logged in · Please run /login";
+const SIGNED_OUT: &str =
+    "Claude Code isn't signed in. Run claude auth login in a terminal, then try again.";
 /// Where a project or a user can have settings.
 const LEVELS: [&str; 3] = ["local", "project", "user"];
 const EVERY_TOOL: [&str; 5] = ["r1", "g1", "g2", "e1", "w1"];
@@ -338,7 +339,7 @@ async fn diverted(name: &str) {
     let started = app.start(&world.project, "hello").await;
     let ended = world.settled(&started).await;
     assert_eq!(ending(&ended), IDLE_FAILED);
-    assert_eq!(world.errors(&ended).await, [NOT_SIGNED_IN]);
+    assert_eq!(world.errors(&ended).await, [SIGNED_OUT]);
     assert_eq!(world.asked_model().len(), 1);
     world.finish(name).await;
 
@@ -1162,14 +1163,15 @@ async fn api_errors(name: &str) {
     world.finish(name).await;
 }
 
-/// Nothing is hidden from Devpulse here, so the real `init` message passes every check of the app.
+/// The sign-in is lost right after Devpulse asked for it. Nothing is hidden from Devpulse here, so the real `init` message passes every check of the app.
 async fn not_signed_in(name: &str) {
     let world = World::new().await;
     let app = world.open(Change::NoKey).await;
     let started = app.start(&world.project, "hello").await;
     let ended = world.settled(&started).await;
     assert_eq!(ending(&ended), IDLE_FAILED);
-    assert_eq!(world.errors(&ended).await, [NOT_SIGNED_IN]);
+    assert_eq!(world.errors(&ended).await, [SIGNED_OUT]);
+    assert!(world.output(&ended).await.is_empty());
     assert!(ended.conversation_started);
     assert!(world.asked_model().is_empty());
     world.finish(name).await;

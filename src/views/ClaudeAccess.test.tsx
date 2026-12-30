@@ -80,6 +80,13 @@ it.each<[ClaudeReadiness["state"], string | null, string]>([
   expect(screen.getAllByRole("button").map((item) => item.textContent)).toEqual(["Check again"]);
 });
 
+it("names every verified version", async () => {
+  backend.readiness = { state: "version_not_verified", version: "2.2.0", verified_version: "2.1.350, 2.1.358" };
+  mount();
+  await waitFor(() => expect(status()).toBe(
+    "Claude Code 2.2.0 hasn't been verified with Devpulse yet. Verified versions: 2.1.350, 2.1.358."));
+});
+
 it("checks once, and again only when asked", async () => {
   backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350" };
   mount();

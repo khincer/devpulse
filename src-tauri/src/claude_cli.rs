@@ -168,6 +168,11 @@ pub async fn verify(path: &Path, lookup: &Lookup) -> Result<CheckedCli, Readines
     INSTALLED.verify(path, lookup).await
 }
 
+/// Asks a checked program for the sign-in. Anything but `Ready` means that it must not be used.
+pub async fn sign_in(cli: &CheckedCli, lookup: &Lookup) -> ReadinessState {
+    INSTALLED.sign_in(cli, lookup).await
+}
+
 /// Finds and checks the installed program and asks it for the sign-in. The sign-in is never
 /// remembered, because the user can change it at any time outside Devpulse.
 pub async fn readiness(lookup: &Lookup) -> ClaudeReadiness {
@@ -260,7 +265,8 @@ impl Checks {
         Ok(cli)
     }
 
-    async fn sign_in(&self, cli: &CheckedCli, lookup: &Lookup) -> ReadinessState {
+    /// See [`sign_in`].
+    pub async fn sign_in(&self, cli: &CheckedCli, lookup: &Lookup) -> ReadinessState {
         match self.run(cli, lookup, &["auth", "status"]).await {
             Some((code, output)) => sign_in_state(code, &output),
             None => ReadinessState::CheckFailed,

@@ -632,12 +632,17 @@ async fn an_edit_without_a_change_is_refused() {
 async fn a_failed_turn_can_be_continued() {
     let world = World::new().await;
     for (prompt, error) in [
-        ("not_signed_in", "Not logged in · Please run /login"),
+        (
+            "not_signed_in",
+            "Claude Code isn't signed in. Run claude auth login in a terminal, then try again.",
+        ),
         ("budget", "Reached maximum budget ($5)"),
     ] {
         let ended = world.run(prompt).await;
         assert_eq!(ending(&ended), IDLE_FAILED, "{prompt}");
         assert_eq!(world.errors(&ended).await, [error]);
+        // Claude Code also says it as if it were an answer.
+        assert!(world.output(&ended).await.is_empty(), "{prompt}");
         assert!(ended.conversation_started);
         world.resume(&ended, "hello").await;
         assert_eq!(ending(&world.settled(&ended).await), SUCCEEDED);
@@ -946,7 +951,7 @@ async fn the_program_is_checked_again_at_every_launch() {
     world.resume(&ended, "hello").await;
     let ended = world.session(&ended).await;
     assert_eq!(ending(&ended), IDLE_FAILED);
-    let text = "Claude Code could not be checked, so it was not started.";
+    let text = "The check of Claude Code didn't finish, so it was not started. Try again.";
     assert_eq!(world.errors(&ended).await, [text]);
 }
 
@@ -957,10 +962,51 @@ async fn a_version_that_was_not_checked_is_not_started() {
     let world = program.world(None).await;
     let ended = world.start("hello").await;
     assert_eq!(ending(&ended), IDLE_FAILED);
-    let text =
-        "The installed version of Claude Code was not checked for Devpulse, so it was not started.";
+    let text = "This version of Claude Code hasn't been verified with Devpulse yet. Verified versions: 2.1.350, 2.1.358.";
     assert_eq!(world.errors(&ended).await, [text]);
     world.assert_nothing_left().await;
+}
+
+#[tokio::test]
+async fn a_prompt_is_never_given_to_a_claude_that_uses_no_subscription() {
+    let program = Program::new();
+    let prompted = program.path.with_extension("prompt");
+    fs::write(&prompted, "").unwrap();
+    let world = program.world(None).await;
+    let ended = world.run("hello").await;
+    assert_eq!(ending(&ended), SUCCEEDED);
+    assert_eq!(fs::read_to_string(&prompted).unwrap(), "hello");
+    fs::write(&prompted, "").unwrap();
+
+    // Changed since the last run, which Devpulse is not told.
+    let signed_out =
+        "Claude Code isn't signed in. Run claude auth login in a terminal, then try again.";
+    let key = "Devpulse uses only a Claude subscription sign-in, so it won't use the current one. Run claude auth login in a terminal, then try again.";
+    let failed = "The check of Claude Code didn't finish, so it was not started. Try again.";
+    for (sign_in, text) in [
+        (r#"{"loggedIn":false}"#, signed_out),
+        (
+            r#"{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty"}"#,
+            key,
+        ),
+        (
+            r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}"#,
+            key,
+        ),
+        ("nothing that can be read", failed),
+    ] {
+        fs::write(program.path.with_extension("auth"), sign_in).unwrap();
+        world.resume(&ended, "SECRET PROMPT").await;
+        assert_eq!(ending(&world.session(&ended).await), IDLE_FAILED);
+        assert_eq!(world.errors(&ended).await.last().unwrap(), text);
+        world.assert_nothing_left().await;
+        assert_eq!(fs::read_to_string(&prompted).unwrap(), "");
+    }
+
+    fs::remove_file(program.path.with_extension("auth")).unwrap();
+    world.resume(&ended, "hello again").await;
+    assert_eq!(ending(&world.settled(&ended).await), SUCCEEDED);
+    assert_eq!(fs::read_to_string(&prompted).unwrap(), "hello again");
 }
 
 /// One project whose folder has this path, with consent.
