@@ -68,6 +68,20 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             eprintln!("Someone wrote: {in_use}");
             return Ok(ExitCode::FAILURE);
         }
+        ("conversation_gone", "said") => {
+            eprintln!("Someone wrote: No conversation found with session ID: {conversation}");
+            return Ok(ExitCode::FAILURE);
+        }
+        ("conversation_gone", detail) => {
+            if detail == "with_result" {
+                print(
+                    &json!({"type": "result", "subtype": "error_during_execution",
+                    "is_error": true, "errors": ["No conversation found"], "uuid": "result-1"}),
+                );
+            }
+            eprintln!("No conversation found with session ID: {conversation}");
+            return Ok(ExitCode::FAILURE);
+        }
         ("already_in_use", _) => {
             eprintln!("{in_use}");
             return Ok(ExitCode::FAILURE);

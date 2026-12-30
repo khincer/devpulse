@@ -361,6 +361,40 @@ async fn a_conversation_that_already_exists_is_resumed_next() {
     }
 }
 
+#[tokio::test]
+async fn a_session_whose_conversation_was_deleted_can_never_be_continued() {
+    for prompt in ["conversation_gone", "conversation_gone with_result"] {
+        let world = World::new().await;
+        let first = world.run("hello").await;
+        world.resume(&first, prompt).await;
+        let ended = world.settled(&first).await;
+        let failed = (SessionState::Failed, RunOutcome::Failed);
+        assert_eq!(ending(&ended), failed, "{prompt}");
+        assert_eq!(
+            world.errors(&ended).await,
+            [
+                "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse."
+            ]
+        );
+        let (project, id) = (ended.project_id, Some(ended.id));
+        let kind = CommandKind::Resume {
+            prompt: "hello".into(),
+        };
+        let again = world
+            .service
+            .execute(project, None, id, Uuid::new_v4(), kind, now());
+        assert_eq!(again.await, Err(SessionError::Conflict));
+    }
+
+    // Only for a conversation that existed, and only in the program's own words.
+    let world = World::new().await;
+    let never_existed = world.run("conversation_gone").await;
+    assert_eq!(ending(&never_existed), UNKNOWN);
+    let first = world.run("hello").await;
+    world.resume(&first, "conversation_gone said").await;
+    assert_eq!(ending(&world.settled(&first).await), UNKNOWN);
+}
+
 // What the run reports about itself
 
 async fn assert_rejected(prompt: &str) {

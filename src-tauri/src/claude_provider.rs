@@ -40,13 +40,14 @@ use crate::{
     },
     claude_policy,
     run_approvals::RECHECK_LIMIT,
-    run_stream::{activity, failure_text, outcome},
+    run_stream::{activity, failure_text, is_failure, outcome},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunFacts},
 };
 
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
 const EARLY: &str =
     "Claude reported a result before it reported how it started, so its outcome is unknown.";
+const GONE: &str = "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse.";
 const NOT_STARTED: &str = "Claude could not be started. Try again.";
 const SLOW: &str = "Claude Code took too long to check, so it was not started. Try again.";
 const NOT_ALLOWED: &str = "Claude is not allowed to work in this project.";
@@ -532,7 +533,8 @@ impl RunAdapter for ClaudeAdapter {
             .collect()
     }
 
-    /// A failed turn leaves a conversation that can be continued, so the session stays idle.
+    /// A failed turn leaves a conversation that can be continued, so the session stays idle. Only
+    /// one whose conversation is gone ends as failed, which nothing can continue.
     fn ended(
         &self,
         session: &CodingSession,
@@ -540,6 +542,9 @@ impl RunAdapter for ClaudeAdapter {
         code: Option<i32>,
         stderr: &str,
     ) -> (SessionState, RunOutcome, Option<String>) {
+        if conversation_is_gone(session, facts, code, stderr) {
+            return (SessionState::Failed, RunOutcome::Failed, Some(GONE.into()));
+        }
         let outcome = if conversation_exists(session, facts, code, stderr) {
             RunOutcome::Failed
         } else if facts.init.is_none() || facts.early_result {
@@ -678,6 +683,22 @@ fn conversation_exists(
         && facts.init.is_none()
         && facts.result.is_none()
         && stderr.lines().any(|line| line.trim_end() == text)
+}
+
+/// Whether Claude Code did not find the conversation that it was told to continue.
+fn conversation_is_gone(
+    session: &CodingSession,
+    facts: &RunFacts,
+    code: Option<i32>,
+    stderr: &str,
+) -> bool {
+    session.conversation_started
+        && code == Some(1)
+        && facts.init.is_none()
+        && facts.result.as_ref().is_none_or(is_failure)
+        && stderr
+            .lines()
+            .any(|line| line.starts_with("No conversation found"))
 }
 
 fn not_asked(block: &Value) -> bool {
