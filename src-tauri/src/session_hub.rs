@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::{
     claude_readiness::{ClaudeReadiness, ReadinessState},
-    session_runtime::stop_active,
+    run_slots::RunSlots,
+    session_runtime::{can_quit, stop_active},
 };
 
 /// Whether this version of Devpulse lets users run Claude.
@@ -35,6 +36,8 @@ pub struct SessionHub<R> {
     services: Vec<Arc<ProviderService<R>>>,
     claude_open: bool,
     check_claude: ReadinessCheck,
+    /// The live runs of every provider.
+    runs: Vec<RunSlots>,
 }
 
 /// Whether Claude may be used: in a version that offers it, or for tests in a debug build with
@@ -70,12 +73,14 @@ impl<R: SessionRepository> SessionHub<R> {
         services: Vec<Arc<ProviderService<R>>>,
         claude_open: bool,
         check_claude: ReadinessCheck,
+        runs: Vec<RunSlots>,
     ) -> Self {
         Self {
             repository,
             services,
             claude_open,
             check_claude,
+            runs,
         }
     }
 
@@ -142,11 +147,22 @@ impl<R: SessionRepository> SessionHub<R> {
             expected_revision,
             decision,
         };
-        self.execute(project_id, Target::Session(session_id), key, kind, recorded)
-            .await?;
+        let target = Target::Session(session_id);
+        let sent = self.execute(project_id, target, key, kind, recorded).await;
+        if let Err(error) = &sent
+            && *error != SessionError::Conflict
+        {
+            return Err(error.clone());
+        }
         let outcome = self.repository.reply_outcome(session_id, approval_id);
-        // Never taken for a success if the history does not say what happened.
-        outcome.await?.ok_or(SessionError::Unavailable)
+        match (sent, outcome.await?) {
+            (Ok(_), Some(outcome)) => Ok(outcome),
+            // Never taken for a success if the history does not say what happened.
+            (Ok(_), None) => Err(SessionError::Unavailable),
+            // It was too late: the request had already ended by itself.
+            (Err(_), Some(outcome @ ReplyOutcome::NotApplied { .. })) => Ok(outcome),
+            (Err(error), _) => Err(error),
+        }
     }
 
     /// Gives or withdraws the consent for one provider. Returns the consent that counts now, so
@@ -186,6 +202,48 @@ impl<R: SessionRepository> SessionHub<R> {
             }
         }
         result
+    }
+
+    /// Withdraws every consent for a project and stops its sessions.
+    pub async fn end_project(&self, project_id: Uuid) -> Result<(), SessionError> {
+        let mut result = Ok(());
+        for service in &self.services {
+            // First, so that nothing can start while the others stop.
+            let provider = service.provider.kind();
+            let withdrawn =
+                self.repository
+                    .set_grant(project_id, provider, false, String::new(), 0);
+            if let Err(error) = withdrawn.await {
+                result = Err(error);
+            }
+        }
+        self.stop_project(project_id).await.and(result)
+    }
+
+    /// Whether a project has a session that may be running, also if that cannot be read.
+    pub async fn has_active(&self, project_id: Uuid) -> bool {
+        for service in &self.services {
+            let provider = service.provider.kind();
+            let active = self.repository.active_sessions(provider, Some(project_id));
+            if active.await != Ok(ActiveSessions::default()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether nothing is running any more. A session that cannot be read does not count by
+    /// itself, or it would block this forever. If this process runs it, its run is live, and the
+    /// runs of an earlier process ended with that process.
+    pub async fn may_quit(&self) -> bool {
+        for service in &self.services {
+            let provider = service.provider.kind();
+            match self.repository.active_sessions(provider, None).await {
+                Ok(active) if can_quit(active.sessions.iter().map(|s| s.state.clone())) => {}
+                _ => return false,
+            }
+        }
+        !self.runs.iter().any(RunSlots::in_use)
     }
 
     /// Deletes a settled session.
@@ -244,7 +302,8 @@ impl<R: SessionRepository> SessionHub<R> {
         let mut current = vec![];
         for approval in waiting {
             let provider = self.provider_of(approval.project_id, approval.session_id);
-            if !blocked.contains(&provider.await?) {
+            // A session that was deleted meanwhile, or cannot be read, has nothing to answer.
+            if provider.await.is_ok_and(|p| !blocked.contains(&p)) {
                 current.push(approval);
             }
         }

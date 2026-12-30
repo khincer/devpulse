@@ -35,9 +35,9 @@ use uuid::Uuid;
 use SessionProviderKind::{Claude, Simulation};
 
 const PROJECT_BUSY: &str =
-    "A session is already running in this project. Wait until it is done, or stop it first.";
+    "Claude is already working in this project. Wait until it is done, or stop it first.";
 const APP_BUSY: &str =
-    "Sessions are already running in three projects. Wait until one is done, or stop it first.";
+    "Claude is already working in three projects. Wait until one is done, or stop it first.";
 
 type Service = Arc<ProviderService<Interposed>>;
 type Provider = (Box<dyn SessionProvider>, Option<mpsc::Receiver<RunReport>>);
@@ -48,6 +48,7 @@ struct App {
     services: Vec<Service>,
     hub: SessionHub<Interposed>,
     checks: Arc<AtomicUsize>,
+    runs: Vec<RunSlots>,
 }
 
 fn scripted(claude: bool) -> (ScriptedProvider, Provider) {
@@ -64,7 +65,7 @@ fn simulation(world: &World, slots: &RunSlots) -> Provider {
         scenario: Scenario::Normal,
         approval_deadline: claude::LONG,
     };
-    let (provider, reports) = SimulatedProvider::sharing(config, slots.clone());
+    let (provider, reports) = SimulatedProvider::counting(config, slots.clone());
     (Box::new(provider), Some(reports))
 }
 
@@ -98,13 +99,14 @@ impl App {
             services.push(service);
         }
         let checks = Arc::new(AtomicUsize::new(0));
-        let hub = hub(&repo, &services, true, &checks);
+        let hub = hub(&repo, &services, true, &checks, &[]);
         let app = Self {
             world,
             repo,
             services,
             hub,
             checks,
+            runs: vec![],
         };
         for project in 0..projects {
             app.enable(project, Simulation, true, 0).await.unwrap();
@@ -114,18 +116,36 @@ impl App {
 
     /// Both providers with their real processes.
     async fn running(projects: usize) -> Self {
-        let slots = RunSlots::default();
-        Self::new(projects, |world| {
+        let runs = [RunSlots::unlimited(), RunSlots::limited()];
+        let mut app = Self::new(projects, |world| {
             vec![
-                simulation(world, &slots),
-                fake_claude(world, &slots, |_| {}),
+                simulation(world, &runs[0]),
+                fake_claude(world, &runs[1], |_| {}),
             ]
         })
-        .await
+        .await;
+        app.runs = runs.into();
+        app.hub = hub(&app.repo, &app.services, true, &app.checks, &app.runs);
+        app
+    }
+
+    /// Devpulse starts again, with providers that know nothing.
+    fn restarted(self, providers: Vec<Box<dyn SessionProvider>>) -> Self {
+        let restarted = |provider| {
+            let service = SessionService::awaiting_recovery(self.repo.clone(), provider);
+            Arc::new(service)
+        };
+        let services: Vec<Service> = providers.into_iter().map(restarted).collect();
+        Self {
+            hub: hub(&self.repo, &services, true, &self.checks, &[]),
+            services,
+            runs: vec![],
+            ..self
+        }
     }
 
     fn close_gate(&mut self) {
-        self.hub = hub(&self.repo, &self.services, false, &self.checks);
+        self.hub = hub(&self.repo, &self.services, false, &self.checks, &self.runs);
     }
 
     fn project(&self, project: usize) -> Uuid {
@@ -220,13 +240,15 @@ fn hub(
     services: &[Service],
     open: bool,
     checks: &Arc<AtomicUsize>,
+    runs: &[RunSlots],
 ) -> SessionHub<Interposed> {
     let checks = checks.clone();
     let check = move || -> std::pin::Pin<Box<dyn Future<Output = ClaudeReadiness> + Send>> {
         checks.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { ReadinessState::NotSignedIn.into() })
     };
-    SessionHub::new(repo.clone(), services.to_vec(), open, Box::new(check))
+    let services = services.to_vec();
+    SessionHub::new(repo.clone(), services, open, Box::new(check), runs.to_vec())
 }
 
 // Routing
@@ -278,13 +300,13 @@ async fn a_session_of_another_project_is_not_found() {
 
 #[tokio::test]
 async fn simulation_works_when_claude_is_not_installed() {
-    let slots = RunSlots::default();
+    let runs = [RunSlots::unlimited(), RunSlots::limited()];
     let app = App::new(1, |world| {
         let missing = world.work.with_file_name("missing.exe");
         let change = |config: &mut ClaudeConfig| config.cli = CliSource::Test(missing);
         vec![
-            simulation(world, &slots),
-            fake_claude(world, &slots, change),
+            simulation(world, &runs[0]),
+            fake_claude(world, &runs[1], change),
         ]
     })
     .await;
@@ -479,21 +501,11 @@ async fn a_failed_claude_recovery_does_not_block_the_simulation() {
         let real = app.start(0, Claude, "Explain").await;
         let simulated = app.start(0, Simulation, "Explain").await;
 
-        // Devpulse starts again.
         let mut providers = vec![scripted(false).1.0, scripted(true).1.0];
         if claude_first {
             providers.reverse();
         }
-        let restarted = |provider| {
-            let service = SessionService::awaiting_recovery(app.repo.clone(), provider);
-            Arc::new(service)
-        };
-        let services: Vec<Service> = providers.into_iter().map(restarted).collect();
-        let app = App {
-            hub: hub(&app.repo, &services, true, &app.checks),
-            services,
-            ..app
-        };
+        let app = app.restarted(providers);
         app.repo.break_recovery_of(Some(Claude));
         assert!(app.hub.recover().await.is_err());
         assert!(app.world.session(&simulated).await.state.is_settled());
@@ -519,42 +531,136 @@ async fn a_failed_claude_recovery_does_not_block_the_simulation() {
 // Limits
 
 #[tokio::test]
-async fn a_project_has_one_live_run_across_both_providers() {
+async fn a_project_has_one_live_run_of_claude() {
     let app = App::running(1).await;
-    for (live, prompt, other) in [
-        (Claude, "silent", Simulation),
-        (Simulation, "hello", Claude),
-    ] {
-        let first = app.start(0, live, prompt).await;
-        let second = app.start(0, other, "hello").await;
-        assert_eq!(ending(&second), IDLE_FAILED);
-        assert_eq!(app.world.errors(&second).await, [PROJECT_BUSY]);
-        app.stop(&first).await;
-        // Nothing was lost: it can go on now.
-        let resumed = app.send(&second, support::resume("hello")).await.unwrap();
-        assert_eq!(resumed.state, SessionState::Running);
-        app.send(&second, CommandKind::Stop).await.ok();
-        app.world.settled(&second).await;
+    let first = app.start(0, Claude, "silent").await;
+    let second = app.start(0, Claude, "hello").await;
+    assert_eq!(ending(&second), IDLE_FAILED);
+    assert_eq!(app.world.errors(&second).await, [PROJECT_BUSY]);
+    app.stop(&first).await;
+    // Nothing was lost: it can go on now.
+    app.send(&second, support::resume("hello")).await.unwrap();
+    assert_eq!(ending(&app.world.settled(&second).await), SUCCEEDED);
+}
+
+#[tokio::test]
+async fn the_app_has_three_live_runs_of_claude() {
+    let app = App::running(4).await;
+    let mut live = vec![];
+    for project in 0..3 {
+        live.push(app.start(project, Claude, "silent").await);
+    }
+    let fourth = app.start(3, Claude, "hello").await;
+    assert_eq!(ending(&fourth), IDLE_FAILED);
+    assert_eq!(app.world.errors(&fourth).await, [APP_BUSY]);
+    for session in &live {
+        app.stop(session).await;
     }
 }
 
 #[tokio::test]
-async fn the_app_has_three_live_runs_across_both_providers() {
-    let app = App::running(4).await;
-    let claude = app.start(0, Claude, "silent").await;
-    let second = app.start(1, Simulation, "Explain").await;
-    let third = app.start(2, Claude, "silent").await;
-    for provider in [Simulation, Claude] {
-        let fourth = app.start(3, provider, "hello").await;
-        assert_eq!(ending(&fourth), IDLE_FAILED);
-        assert_eq!(app.world.errors(&fourth).await, [APP_BUSY]);
+async fn the_simulation_neither_has_a_limit_nor_counts_for_claude() {
+    let app = App::running(1).await;
+    let mut live = vec![];
+    for _ in 0..4 {
+        live.push(app.start(0, Simulation, "Explain").await);
     }
-    app.stop(&claude).await;
-    let fourth = app.start(3, Simulation, "Explain").await;
-    assert_eq!(fourth.state, SessionState::Running);
-    for session in [&second, &third, &fourth] {
+    live.push(app.start(0, Claude, "silent").await);
+    live.push(app.start(0, Simulation, "Explain").await);
+    for session in &live {
+        let now = app.world.session(session).await;
+        assert!(!now.state.is_settled(), "{:?}", ending(&now));
         app.stop(session).await;
     }
+}
+
+// Sessions that cannot be read
+
+#[tokio::test]
+async fn stopping_a_project_stops_what_can_be_read_and_reports_the_rest() {
+    let app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    let lost = app.start(0, Claude, "Explain").await;
+    let others = [
+        app.start(0, Claude, "Explain").await,
+        app.start(0, Simulation, "Explain").await,
+    ];
+    app.repo.lose(&lost, SessionError::Storage);
+    let stopped = app.hub.stop_project(app.project(0)).await;
+    assert_eq!(stopped, Err(SessionError::Storage));
+    for session in &others {
+        assert!(app.world.session(session).await.state.is_settled());
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_read_blocks_quit_only_while_something_runs() {
+    let app = App::running(1).await;
+    assert!(app.hub.may_quit().await);
+    for (provider, prompt) in [(Claude, "silent"), (Simulation, "Explain")] {
+        let session = app.start(0, provider, prompt).await;
+        assert!(!app.hub.may_quit().await);
+        app.repo.lose(&session, SessionError::Storage);
+        assert!(!app.hub.may_quit().await, "its run is live");
+
+        app.repo.find_again(&session);
+        app.stop(&session).await;
+        eventually("the run to be gone", || async {
+            app.hub.may_quit().await.then_some(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_stale_session_that_cannot_be_read_does_not_block_quit() {
+    // No run is live, because the process that had it is gone.
+    let app = App::new(1, |_| vec![scripted(true).1]).await;
+    let session = app.start(0, Claude, "Explain").await;
+    assert!(!app.hub.may_quit().await);
+    app.repo.lose(&session, SessionError::Storage);
+    assert!(app.hub.may_quit().await);
+}
+
+#[tokio::test]
+async fn a_session_deleted_meanwhile_does_not_hide_other_requests() {
+    let app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    let gone = app.start(0, Claude, "Explain").await;
+    let app = app.restarted(vec![scripted(false).1.0, scripted(true).1.0]);
+    app.repo.break_recovery_of(Some(Claude));
+    assert!(app.hub.recover().await.is_err());
+    let session = app.start(0, Simulation, "Explain").await;
+    app.repo.lose(&gone, SessionError::NotFound);
+    let offered = app.hub.approvals().await.unwrap();
+    assert_eq!(offered.len(), 1);
+    assert_eq!(offered[0].session_id, session.id);
+}
+
+// Removing a project
+
+#[tokio::test]
+async fn removing_a_project_ends_its_sessions_and_lets_none_start_meanwhile() {
+    let app = App::new(2, |_| vec![scripted(false).1, scripted(true).1]).await;
+    let project = app.project(0);
+    assert!(!app.hub.has_active(project).await);
+    app.start(0, Claude, "Explain").await;
+    assert!(app.hub.has_active(project).await);
+    assert!(!app.hub.has_active(app.project(1)).await);
+    app.start(0, Simulation, "Explain").await;
+
+    let starts = |kind: &CommandKind| matches!(kind, CommandKind::Start { .. });
+    let (reached, go) = app.repo.hold_next(starts, false);
+    let start = app.start_with(0, Simulation, Uuid::new_v4(), "Explain");
+    let remove = async {
+        reached.notified().await;
+        app.hub.end_project(project).await.unwrap();
+        go.notify_one();
+    };
+    let (started, ()) = tokio::join!(start, remove);
+    assert_eq!(started, Err(SessionError::ConsentRequired));
+    assert_eq!(app.consent(Simulation).await, None);
+    assert_eq!(app.consent(Claude).await, None);
+    assert!(!app.hub.has_active(project).await);
+    app.world.repo.remove_project(project).await.unwrap();
 }
 
 // Replies
@@ -607,6 +713,30 @@ async fn a_reply_whose_result_is_not_known_is_an_error() {
     assert_eq!(lost, Err(SessionError::Unavailable));
     let repeated = app.reply(&waiting, key, Decision::Once).await;
     assert_eq!(repeated, Err(SessionError::Conflict));
+}
+
+#[tokio::test]
+async fn a_late_reply_says_that_the_request_had_expired() {
+    let app = App::new(1, |world| {
+        let limits = SupervisorConfig {
+            approval_deadline: std::time::Duration::from_secs(1),
+            ..limits()
+        };
+        let adapter = ClaudeAdapter::new(claude::config(&world.repo, &world.work));
+        let (provider, reports) = SupervisedProvider::with_adapter(adapter, limits);
+        vec![(Box::new(provider), Some(reports))]
+    })
+    .await;
+    let session = app.start(0, Claude, "edit").await;
+    let waiting = app.world.asked(&session).await;
+    app.world.settled(&session).await;
+    let key = Uuid::new_v4();
+    for _ in 0..2 {
+        let late = app.reply(&waiting, key, Decision::Once).await;
+        let reason = WithdrawnReason::Expired;
+        assert_eq!(late, Ok(ReplyOutcome::NotApplied { reason }));
+    }
+    assert_eq!(app.world.file_of(0), claude::ORIGINAL);
 }
 
 // Deletion

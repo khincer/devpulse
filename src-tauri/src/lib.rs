@@ -28,6 +28,7 @@ mod local_health;
 pub mod process_job;
 mod project_notes;
 mod project_planning;
+mod project_removal;
 mod pull_requests;
 mod reminder_dispatch;
 #[cfg(windows)]
@@ -36,7 +37,6 @@ mod run_approvals;
 pub mod run_output;
 #[cfg(windows)]
 pub mod run_pace;
-#[cfg(windows)]
 pub mod run_slots;
 #[cfg(windows)]
 pub mod run_stream;

@@ -24,11 +24,17 @@ pub(crate) async fn stop_active<R: SessionRepository, P: SessionProvider>(
     sessions: &SessionService<R, P>,
     project_id: Uuid,
 ) -> Result<(), SessionError> {
-    let mut result = Ok(());
-    for session in sessions.repository.list_sessions(project_id, None).await? {
-        if session.state.is_settled() || session.provider != sessions.provider.kind() {
-            continue;
-        }
+    let provider = sessions.provider.kind();
+    let active = sessions
+        .repository
+        .active_sessions(provider, Some(project_id))
+        .await?;
+    // One that cannot be read may still be running.
+    let mut result = match active.unreadable {
+        0 => Ok(()),
+        _ => Err(SessionError::Storage),
+    };
+    for session in active.sessions {
         let stopped = sessions
             .execute(
                 project_id,

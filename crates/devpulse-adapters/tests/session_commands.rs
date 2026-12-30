@@ -114,7 +114,11 @@ async fn invalid_provider_output_leaves_the_command_unknown() {
         .unwrap()
         .remove(0);
     assert_eq!(session.state, SessionState::Unknown);
-    let pending = f.repo.pending_operations().await.unwrap();
+    let pending = f
+        .repo
+        .pending_operations(SessionProviderKind::Simulation)
+        .await
+        .unwrap();
     assert_eq!(pending[0].state, CommandState::Unknown);
     let history = serde_json::to_string(&f.history(session.id).await).unwrap();
     assert!(!history.contains("xxxx"));

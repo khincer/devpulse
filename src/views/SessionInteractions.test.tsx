@@ -301,3 +301,13 @@ it("confirms a stopped start where the user clicked and keeps focus there", asyn
   expect(follows(status, screen.getByLabelText("Initial prompt"))).toBe(true);
   await waitFor(() => expect(document.activeElement).toBe(status.parentElement));
 });
+
+it("keeps the consent of each provider apart", async () => {
+  const {client} = mount();
+  await screen.findByText("No linked sessions.");
+  const other = ["session-grant", "p", "claude"];
+  client.setQueryData(other, null);
+  await userEvent.click(screen.getByRole("button", {name: "Enable simulated sessions"}));
+  await waitFor(() => expect(client.getQueryData(["session-grant", "p", "fake"])).toMatchObject({generation: "g"}));
+  expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+});

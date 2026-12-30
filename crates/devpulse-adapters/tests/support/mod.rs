@@ -444,6 +444,8 @@ pub struct Interposed {
     pause: Arc<Mutex<Option<Pause>>>,
     /// The sessions of this provider cannot be recovered.
     broken: Arc<Mutex<Option<SessionProviderKind>>>,
+    /// Sessions that cannot be read, and why.
+    lost: Arc<Mutex<HashMap<Uuid, SessionError>>>,
 }
 
 impl Interposed {
@@ -452,6 +454,7 @@ impl Interposed {
             repo: repo.clone(),
             pause: Arc::default(),
             broken: Arc::default(),
+            lost: Arc::default(),
         }
     }
 
@@ -470,6 +473,14 @@ impl Interposed {
             go: go.clone(),
         });
         (reached, go)
+    }
+
+    pub fn lose(&self, session: &CodingSession, error: SessionError) {
+        self.lost.lock().unwrap().insert(session.id, error);
+    }
+
+    pub fn find_again(&self, session: &CodingSession) {
+        self.lost.lock().unwrap().remove(&session.id);
     }
 
     pub fn break_recovery_of(&self, provider: Option<SessionProviderKind>) {
@@ -569,11 +580,23 @@ impl SessionRepository for Interposed {
     async fn mark_uncertain(&self, id: Uuid, now: String) -> Result<(), SessionError> {
         self.repo.mark_uncertain(id, now).await
     }
-    async fn pending_operations(&self) -> Result<Vec<SessionOperation>, SessionError> {
-        self.repo.pending_operations().await
+    async fn pending_operations(
+        &self,
+        provider: SessionProviderKind,
+    ) -> Result<Vec<SessionOperation>, SessionError> {
+        self.repo.pending_operations(provider).await
     }
-    async fn recovery_sessions(&self) -> Result<Vec<CodingSession>, SessionError> {
-        self.repo.recovery_sessions().await
+    async fn active_sessions(
+        &self,
+        provider: SessionProviderKind,
+        p: Option<Uuid>,
+    ) -> Result<ActiveSessions, SessionError> {
+        let mut active = self.repo.active_sessions(provider, p).await?;
+        let lost = self.lost.lock().unwrap();
+        let listed = active.sessions.len();
+        active.sessions.retain(|s| !lost.contains_key(&s.id));
+        active.unreadable += listed - active.sessions.len();
+        Ok(active)
     }
     async fn reconcile_session(
         &self,
@@ -582,17 +605,20 @@ impl SessionRepository for Interposed {
         now: String,
     ) -> Result<(), SessionError> {
         let broken = *self.broken.lock().unwrap();
-        let sessions = self.repo.recovery_sessions().await?;
-        if sessions
-            .iter()
-            .any(|s| s.id == id && Some(s.provider) == broken)
-        {
-            return Err(SessionError::Storage);
+        if let Some(provider) = broken {
+            let active = self.repo.active_sessions(provider, None).await?;
+            if active.sessions.iter().any(|s| s.id == id) {
+                return Err(SessionError::Storage);
+            }
         }
         self.repo.reconcile_session(id, truth, now).await
     }
     async fn snapshot(&self, p: Uuid, s: Uuid) -> Result<SessionSnapshot, SessionError> {
-        self.repo.snapshot(p, s).await
+        let lost = self.lost.lock().unwrap().get(&s).cloned();
+        match lost {
+            Some(error) => Err(error),
+            None => self.repo.snapshot(p, s).await,
+        }
     }
     async fn page(
         &self,

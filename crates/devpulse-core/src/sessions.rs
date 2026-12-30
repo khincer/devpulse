@@ -186,6 +186,15 @@ impl ProviderEvent {
         }
     }
 }
+/// See [`SessionRepository::active_sessions`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ActiveSessions {
+    pub sessions: Vec<CodingSession>,
+    /// How many stored sessions cannot be read, so that nobody knows whether they are active.
+    /// One that does not say whose it is counts as Claude's.
+    pub unreadable: usize,
+}
+
 #[async_trait]
 pub trait SessionRepository: Send + Sync {
     async fn grant(
@@ -240,8 +249,18 @@ pub trait SessionRepository: Send + Sync {
     /// The provider confirmed that a claimed command never reached it.
     async fn mark_not_dispatched(&self, id: Uuid, now: String) -> Result<(), SessionError>;
     async fn mark_uncertain(&self, id: Uuid, now: String) -> Result<(), SessionError>;
-    async fn pending_operations(&self) -> Result<Vec<SessionOperation>, SessionError>;
-    async fn recovery_sessions(&self) -> Result<Vec<CodingSession>, SessionError>;
+    /// The commands of a provider that still have to be reconciled. Leaves out those of sessions
+    /// that cannot be read, which [`Self::active_sessions`] counts.
+    async fn pending_operations(
+        &self,
+        provider: SessionProviderKind,
+    ) -> Result<Vec<SessionOperation>, SessionError>;
+    /// The unsettled sessions of a provider, in one project or in all of them.
+    async fn active_sessions(
+        &self,
+        provider: SessionProviderKind,
+        p: Option<Uuid>,
+    ) -> Result<ActiveSessions, SessionError>;
     async fn reconcile_session(
         &self,
         id: Uuid,

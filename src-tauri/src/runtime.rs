@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::{
     activity_gate::ActivityGates,
+    run_slots::RunSlots,
     session_hub::{ReadinessCheck, SessionHub, claude_is_open},
     terraform_check::TerraformChecks,
 };
@@ -36,7 +37,6 @@ use crate::{
     claude_provider::{
         ClaudeAdapter, ClaudeConfig, CliSource, EXIT_LIMIT, LaunchLimits, installed_readiness,
     },
-    run_slots::RunSlots,
     run_supervisor::{
         APPROVAL_DEADLINE, RunDraft, STALL_LIMIT, START_LIMIT, SupervisedProvider, SupervisorConfig,
     },
@@ -296,10 +296,12 @@ fn connect(
     repository: &SqliteProjectRepository,
     providers: Vec<Box<dyn SessionProvider>>,
     check_claude: ReadinessCheck,
+    runs: Vec<RunSlots>,
 ) -> DesktopSessions {
     let service = |provider| SessionService::awaiting_recovery(repository.clone(), provider);
     let services = providers.into_iter().map(service).map(Arc::new).collect();
-    SessionHub::new(repository.clone(), services, claude_is_open(), check_claude)
+    let open = claude_is_open();
+    SessionHub::new(repository.clone(), services, open, check_claude, runs)
 }
 
 #[cfg(windows)]
@@ -312,9 +314,9 @@ fn session_hub(
     if work.exists() && std::fs::remove_dir_all(&work).is_err() {
         tracing::warn!("Old simulated run folders could not be removed");
     }
-    let slots = RunSlots::default();
+    let (simulated_runs, claude_runs) = (RunSlots::unlimited(), RunSlots::limited());
     let (simulation, simulation_reports) =
-        SimulatedProvider::sharing(SimulationConfig::installed(work)?, slots.clone());
+        SimulatedProvider::counting(SimulationConfig::installed(work)?, simulated_runs.clone());
 
     let helper = std::env::current_exe()?.with_file_name("devpulse-approvals.exe");
     let stored = Arc::new(repository.clone());
@@ -332,7 +334,7 @@ fn session_hub(
         start_limit: START_LIMIT,
         stall_limit: STALL_LIMIT,
         drafts: Some(sender),
-        slots,
+        slots: claude_runs.clone(),
     };
     let (claude, claude_reports) = SupervisedProvider::with_adapter(adapter, limits);
 
@@ -342,7 +344,8 @@ fn session_hub(
         Box::pin(async move { installed_readiness(&*stored, &helper, &folder).await })
     };
     let providers: Vec<Box<dyn SessionProvider>> = vec![Box::new(simulation), Box::new(claude)];
-    let hub = connect(repository, providers, Box::new(check_claude));
+    let runs = vec![simulated_runs, claude_runs];
+    let hub = connect(repository, providers, Box::new(check_claude), runs);
     let reports = vec![simulation_reports, claude_reports];
     Ok((hub, SessionStreams { reports, drafts }))
 }
@@ -358,7 +361,7 @@ fn session_hub(
     let check_claude = Box::new(|| -> std::pin::Pin<Box<dyn Future<Output = _> + Send>> {
         Box::pin(async { NotInstalled.into() })
     });
-    let hub = connect(repository, vec![simulation], check_claude);
+    let hub = connect(repository, vec![simulation], check_claude, vec![]);
     Ok((hub, SessionStreams { reports: vec![] }))
 }
 

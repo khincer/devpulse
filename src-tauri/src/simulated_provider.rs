@@ -99,11 +99,11 @@ pub type SimulatedProvider = SupervisedProvider<SimulatedAdapter>;
 
 impl SimulatedProvider {
     pub fn new(config: SimulationConfig) -> (Self, Reports) {
-        Self::sharing(config, RunSlots::default())
+        Self::counting(config, RunSlots::unlimited())
     }
 
-    /// Counts its runs together with those of other providers.
-    pub fn sharing(config: SimulationConfig, slots: RunSlots) -> (Self, Reports) {
+    /// Counts its live runs in `slots`.
+    pub fn counting(config: SimulationConfig, slots: RunSlots) -> (Self, Reports) {
         let limits = SupervisorConfig {
             approval_deadline: config.approval_deadline,
             exit_limit: EXIT_LIMIT,

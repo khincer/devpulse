@@ -208,7 +208,7 @@ pub struct SupervisorConfig {
     pub stall_limit: Duration,
     /// Receives text while it is written. A draft is lost when this is full.
     pub drafts: Option<mpsc::Sender<RunDraft>>,
-    /// Limits the live runs of all providers that share it.
+    /// Counts the live runs, and limits them if it was made to.
     pub slots: RunSlots,
 }
 

@@ -28,7 +28,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   const projects = useQuery({ queryKey: ["projects"], queryFn: desktop.listProjects });
   const project = projects.data?.find((item) => item.id === projectId);
   const grant = useQuery({
-    queryKey: ["session-grant", projectId],
+    queryKey: ["session-grant", projectId, "fake"],
     queryFn: () => desktop.getSessionGrant(projectId, "fake"),
   });
   const sessions = useQuery({
@@ -55,7 +55,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
 
   async function refresh() {
     await client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
-    await client.invalidateQueries({ queryKey: ["session-grant", projectId] });
+    await client.invalidateQueries({ queryKey: ["session-grant", projectId, "fake"] });
     await client.invalidateQueries({ queryKey: ["session-approvals"] });
   }
 

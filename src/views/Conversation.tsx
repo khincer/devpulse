@@ -167,7 +167,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   const activity = useSessionActivity(projectId, sessionId);
   const { session, events, prompts, approvals } = activity;
   const grant = useQuery({
-    queryKey: ["session-grant", projectId],
+    queryKey: ["session-grant", projectId, "fake"],
     queryFn: () => desktop.getSessionGrant(projectId, "fake"),
   });
   const [sending, setSending] = useState(false);

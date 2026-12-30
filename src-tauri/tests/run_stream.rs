@@ -285,7 +285,7 @@ fn limits() -> SupervisorConfig {
         start_limit: LONG,
         stall_limit: LONG,
         drafts: None,
-        slots: RunSlots::default(),
+        slots: RunSlots::unlimited(),
     }
 }
 

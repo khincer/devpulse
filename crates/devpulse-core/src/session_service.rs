@@ -315,21 +315,20 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
     }
 
     /// Asks the provider what happened. Never dispatches. Bad provider answers only
-    /// affect their own session; storage failures abort the pass. Stops can run between
+    /// affect their own session; storage failures abort the pass, and a session that cannot be
+    /// read fails it once the others are done. Stops can run between
     /// and during these queries, so each item is read again once its turn is held.
     async fn reconcile(&self, now: &str) -> Result<(), SessionError> {
-        for listed in self.repository.pending_operations().await? {
+        let kind = self.provider.kind();
+        for listed in self.repository.pending_operations(kind).await? {
             let id = listed.id;
             let turn = self.turn(listed.session_id);
             let _turn = turn.take().await;
-            let pending = self.repository.pending_operations().await?;
+            let pending = self.repository.pending_operations(kind).await?;
             let Some(operation) = pending.into_iter().find(|o| o.id == id) else {
                 continue;
             };
             let session = self.current(&operation).await?;
-            if session.provider != self.provider.kind() {
-                continue;
-            }
             if operation.state == CommandState::Prepared {
                 self.repository.cancel_prepared(id, now.into()).await?;
                 continue;
@@ -358,14 +357,12 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 _ => self.repository.mark_uncertain(id, now.into()).await?,
             }
         }
-        for listed in self.repository.recovery_sessions().await? {
-            if listed.provider != self.provider.kind() {
-                continue;
-            }
+        let active = self.repository.active_sessions(kind, None).await?;
+        for listed in active.sessions {
             let id = listed.id;
             let turn = self.turn(id);
             let _turn = turn.take().await;
-            let active = self.repository.recovery_sessions().await?;
+            let active = self.repository.active_sessions(kind, None).await?.sessions;
             let Some(session) = active.into_iter().find(|s| s.id == id) else {
                 continue;
             };
@@ -390,6 +387,10 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 }
                 Ok(()) => {}
             }
+        }
+        if active.unreadable > 0 {
+            // Any of them may have a run that nobody has asked about.
+            return Err(SessionError::Storage);
         }
         self.recovered.store(true, Ordering::Release);
         Ok(())

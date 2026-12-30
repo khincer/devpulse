@@ -722,9 +722,9 @@ async fn a_run_folder_that_windows_still_holds_is_removed_later() {
 // Limits and refusals
 
 const PROJECT_BUSY: &str =
-    "A session is already running in this project. Wait until it is done, or stop it first.";
+    "Claude is already working in this project. Wait until it is done, or stop it first.";
 const APP_BUSY: &str =
-    "Sessions are already running in three projects. Wait until one is done, or stop it first.";
+    "Claude is already working in three projects. Wait until one is done, or stop it first.";
 
 #[tokio::test]
 async fn a_second_run_in_the_same_project_is_refused_and_can_be_retried() {

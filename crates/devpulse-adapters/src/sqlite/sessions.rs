@@ -24,6 +24,13 @@ fn event(s: &CodingSession, payload: SessionEventPayload) -> ProviderEvent {
 fn state_changed(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
     SessionEventPayload::StateChanged { state, outcome }
 }
+/// Whose the session `s` is. One that does not say it counts as Claude's, so that it never
+/// blocks the simulation. SQL that reads broken JSON fails as a whole, so that is checked first.
+macro_rules! owner {
+    () => {
+        "CASE CASE WHEN json_valid(s.payload) THEN json_extract(s.payload,'$.provider') END WHEN 'fake' THEN 'fake' ELSE 'claude' END"
+    };
+}
 fn enc<T: serde::Serialize>(v: &T) -> Result<String, SessionError> {
     serde_json::to_string(v).map_err(|_| SessionError::Storage)
 }
@@ -441,7 +448,7 @@ impl SessionRepository for SqliteProjectRepository {
             .map_err(er)?;
         }
         // Requests belong to the consent they were made under, even if a new one follows.
-        sqlx::query("UPDATE session_approvals SET payload=json_set(payload,'$.state','unavailable') WHERE session_id IN(SELECT id FROM coding_sessions WHERE project_id=? AND json_extract(payload,'$.provider')=?) AND json_extract(payload,'$.state')='pending'").bind(p.to_string()).bind(provider.as_str()).execute(&mut *tx).await.map_err(er)?;
+        sqlx::query(concat!("UPDATE session_approvals SET payload=json_set(payload,'$.state','unavailable') WHERE session_id IN(SELECT s.id FROM coding_sessions s WHERE s.project_id=? AND ", owner!(), "=?) AND json_extract(payload,'$.state')='pending'")).bind(p.to_string()).bind(provider.as_str()).execute(&mut *tx).await.map_err(er)?;
         let g = grant(&mut tx, p, provider).await?;
         tx.commit().await.map_err(er)?;
         Ok(g)
@@ -790,14 +797,21 @@ impl SessionRepository for SqliteProjectRepository {
         tx.commit().await.map_err(er)?;
         Ok(())
     }
-    async fn pending_operations(&self) -> Result<Vec<SessionOperation>, SessionError> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT c.payload,s.payload FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE json_extract(c.payload,'$.state') IN('prepared','dispatching','unknown') ORDER BY c.rowid")
+    async fn pending_operations(
+        &self,
+        provider: SessionProviderKind,
+    ) -> Result<Vec<SessionOperation>, SessionError> {
+        let rows: Vec<(String, String)> = sqlx::query_as(concat!("SELECT c.payload,s.payload FROM session_commands c JOIN coding_sessions s ON s.id=c.session_id WHERE ", owner!(), "=? AND CASE WHEN json_valid(c.payload) THEN json_extract(c.payload,'$.state') IN('prepared','dispatching','unknown') ELSE 1 END ORDER BY c.rowid"))
+            .bind(provider.as_str())
             .fetch_all(&self.pool)
             .await
             .map_err(er)?;
         let mut pending = vec![];
         for (o, s) in rows {
-            let (o, s): (SessionOperation, CodingSession) = (dec(o)?, dec(s)?);
+            let Ok(s) = dec::<CodingSession>(s) else {
+                continue;
+            };
+            let o: SessionOperation = dec(o)?;
             // An unknown command stays unknown in history, but once its run has ended
             // or been replaced there is nothing left to reconcile.
             if o.state != CommandState::Unknown || (o.run_id == s.run_id && !s.state.is_settled()) {
@@ -806,16 +820,30 @@ impl SessionRepository for SqliteProjectRepository {
         }
         Ok(pending)
     }
-    async fn recovery_sessions(&self) -> Result<Vec<CodingSession>, SessionError> {
-        let all: Vec<CodingSession> =
-            sqlx::query_scalar::<_, String>("SELECT payload FROM coding_sessions")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(er)?
-                .into_iter()
-                .map(dec)
-                .collect::<Result<_, _>>()?;
-        Ok(all.into_iter().filter(|s| !s.state.is_settled()).collect())
+    async fn active_sessions(
+        &self,
+        provider: SessionProviderKind,
+        p: Option<Uuid>,
+    ) -> Result<ActiveSessions, SessionError> {
+        let rows: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT s.payload FROM coding_sessions s WHERE ",
+            owner!(),
+            "=?1 AND (?2 IS NULL OR s.project_id=?2) ORDER BY s.id"
+        ))
+        .bind(provider.as_str())
+        .bind(p.map(|p| p.to_string()))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(er)?;
+        let mut active = ActiveSessions::default();
+        for row in rows {
+            match dec::<CodingSession>(row) {
+                Ok(session) if session.state.is_settled() => {}
+                Ok(session) => active.sessions.push(session),
+                Err(_) => active.unreadable += 1,
+            }
+        }
+        Ok(active)
     }
     async fn reconcile_session(
         &self,
@@ -1012,7 +1040,7 @@ impl SessionRepository for SqliteProjectRepository {
             .collect()
     }
     async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
-        sqlx::query_as("SELECT a.payload,d.payload FROM session_approvals a LEFT JOIN session_approval_details d ON d.approval_id=a.id JOIN coding_sessions s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id AND g.provider=json_extract(s.payload,'$.provider') WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation') AND (g.provider<>?1 OR g.disclosure_version=?2)")
+        sqlx::query_as("SELECT a.payload,d.payload FROM session_approvals a LEFT JOIN session_approval_details d ON d.approval_id=a.id JOIN(SELECT id,project_id,CASE WHEN json_valid(payload) THEN payload END payload FROM coding_sessions) s ON s.id=a.session_id JOIN session_grants g ON g.project_id=s.project_id AND g.provider=json_extract(s.payload,'$.provider') WHERE json_extract(a.payload,'$.state')='pending' AND json_extract(s.payload,'$.state')='awaiting_approval' AND json_extract(a.payload,'$.run_id')=json_extract(s.payload,'$.run_id') AND g.generation=json_extract(s.payload,'$.grant_generation') AND (g.provider<>?1 OR g.disclosure_version=?2)")
             .bind(SessionProviderKind::Claude.as_str())
             .bind(CLAUDE_DISCLOSURE_VERSION)
             .fetch_all(&self.pool)

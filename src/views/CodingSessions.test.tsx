@@ -414,3 +414,8 @@ it("keeps the session picker usable when a session cannot be read", async () => 
   await userEvent.selectOptions(picker, "s");
   await loaded();
 });
+
+it("reads the consent of the session's own provider", async () => {
+  const { client } = mount();
+  await waitFor(() => expect(client.getQueryData(["session-grant", "p", "fake"])).toMatchObject({ generation: "g" }));
+});

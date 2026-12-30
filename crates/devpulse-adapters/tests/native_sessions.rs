@@ -128,7 +128,12 @@ async fn restart_loses_nondurable_permissions_without_dispatching() {
         )
         .await
         .unwrap();
-    assert!(r.pending_operations().await.unwrap().is_empty());
+    assert!(
+        r.pending_operations(SessionProviderKind::Simulation)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let before = r.snapshot(p, s.id).await.unwrap();
     let restarted = SessionService::new(r.clone(), FakeSessionProvider::default());
     restarted.recover(now()).await.unwrap();
@@ -190,7 +195,12 @@ async fn recovery_cancels_prepared_commands_without_launch() {
         .unwrap();
     let svc = SessionService::new(r.clone(), FakeSessionProvider::default());
     svc.recover(now()).await.unwrap();
-    assert!(r.pending_operations().await.unwrap().is_empty());
+    assert!(
+        r.pending_operations(SessionProviderKind::Simulation)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         r.snapshot(p, o.session_id).await.unwrap().session.state,
         SessionState::Interrupted
