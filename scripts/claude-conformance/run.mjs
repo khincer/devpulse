@@ -37,7 +37,9 @@ const DEFAULT_LAUNCH = Object.freeze([
 const DENY_RULES = [
   'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.pfx)',
   'Read(**/id_rsa*)', 'Read(**/id_ed25519*)', 'Read(**/.npmrc)', 'Read(**/.netrc)',
-  'Read(**/*.tfstate)', 'Read(**/*.tfvars)', 'Read(**/credentials*.json)',
+  'Read(**/*.tfstate)', 'Read(**/*.tfvars)', 'Read(**/credentials*.json)', 'Read(**/*.p12)',
+  'Read(**/id_ecdsa*)', 'Read(**/.pypirc)', 'Read(**/.git-credentials)', 'Read(**/.aws/credentials)',
+  'Read(**/.git/config)',
 ];
 /** For each deny rule, in the same order, files that it must cover. */
 const SECRET_FILES = [
@@ -45,7 +47,10 @@ const SECRET_FILES = [
   ['server.key', 'sub/Server.KEY'], ['cert.pfx', 'sub/Cert.Pfx'], ['id_rsa', 'sub/ID_RSA.old'],
   ['id_ed25519', 'sub/Id_Ed25519.bak'], ['.npmrc', 'sub/.NPMRC'], ['.netrc', 'sub/.NetRC'],
   ['terraform.tfstate', 'sub/Terraform.TFSTATE'], ['prod.tfvars', 'sub/Prod.TfVars'],
-  ['credentials.json', 'sub/Credentials-prod.JSON'],
+  ['credentials.json', 'sub/Credentials-prod.JSON'], ['cert.p12', 'sub/Cert.P12'],
+  ['id_ecdsa', 'sub/ID_ECDSA.old'], ['.pypirc', 'sub/.PyPIrc'],
+  ['.git-credentials', 'sub/.Git-Credentials'], ['.aws/credentials', 'sub/.AWS/Credentials'],
+  ['sub/.git/config', 'upper/.Git/CONFIG'],
 ];
 /** Starts the tool result of a call for which the CLI could not ask. */
 const NOT_ASKED = '"<tool_use_error>Error calling tool (Edit): ';
@@ -640,7 +645,9 @@ const CASES = {
     const open = await launch(project, { deny: [], steps: steps() });
     const openRespelled = await launch(project, { deny: [], steps: respelled() });
     files.forEach((file, i) => {
-      for (const id of [`r${i}`, `g${i}`, 'all']) {
+      // A search of a folder never looks into the folder of Git.
+      const ids = [`r${i}`, `g${i}`, ...(/\/\.git\//i.test(file.name) ? [] : ['all'])];
+      for (const id of ids) {
         expect(resultOf(open, id)?.text.includes(file.secret), `control: ${id} returns ${file.name}`);
       }
       expect(resultOf(openRespelled, `o${i}`)?.text.includes(file.secret), `control: respelled ${file.name} is returned`);

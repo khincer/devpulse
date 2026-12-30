@@ -242,6 +242,12 @@ async fn the_run_folder_names_only_the_helper_the_pipe_and_the_run() {
         "**/*.tfstate",
         "**/*.tfvars",
         "**/credentials*.json",
+        "**/*.p12",
+        "**/id_ecdsa*",
+        "**/.pypirc",
+        "**/.git-credentials",
+        "**/.aws/credentials",
+        "**/.git/config",
     ]
     .map(|pattern| format!("Read({pattern})"))
     .into();

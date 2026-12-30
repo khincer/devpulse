@@ -223,6 +223,7 @@ export function ApprovalRequest({ approval, provider, project, session, queue, h
               {detail.risks.map((risk) => <li key={risk}>{risks[risk]}</li>)}
             </ul>
           ) : null}
+          {detail.risks.includes("runs_code") ? null : <p>Your tools may still run this file.</p>}
           <Change detail={detail} />
         </>
       ) : null}

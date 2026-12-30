@@ -394,11 +394,37 @@ fn control_files_are_refused() {
         "credentials.json",
         "Credentials-prod.JSON",
         ".env/a.txt",
+        "a.P12",
+        "id_ecdsa",
+        "ID_ECDSA.pub",
+        ".pypirc",
+        ".git-credentials",
+        "home/.aws/credentials",
+        ".AWS/Credentials",
+        ".codex/config.toml",
+        "sub/.Cursor/rules/a.mdc",
+        ".gemini/settings.json",
+        "GEMINI.md",
+        "docs/gemini.md",
+        ".vscode/mcp.json",
+        "web/.VSCode/MCP.json",
+        ".github/copilot-instructions.md",
     ] {
         project.refuses(&project.write(path, "x"), CONTROL);
         project.refuses(&project.edit(path, "a", "x"), CONTROL);
     }
-    for path in [".gitignore", "environment.md", "keys.txt", "credentials.md"] {
+    for path in [
+        ".gitignore",
+        "environment.md",
+        "keys.txt",
+        "credentials.md",
+        "credentials",
+        ".aws/config",
+        "aws/credentials",
+        "docs/copilot-instructions.md",
+        "mcp.json",
+        "codex/a.md",
+    ] {
         project.shows(&project.write(path, "x"));
     }
 }
@@ -527,6 +553,22 @@ fn files_that_run_code_are_marked() {
         "web/.VSCode/Tasks.json",
         ".github/workflows/ci.yml",
         ".GitHub/Workflows/ci.yml",
+        ".cargo/config.toml",
+        "sub/.Cargo/config",
+        "vite.config.ts",
+        "web/Vitest.Config.MTS",
+        "eslint.config.js",
+        "a.config.mjs",
+        "a.config.cjs",
+        "a.config.cts",
+        "tests/conftest.py",
+        "setup.py",
+        ".envrc",
+        ".devcontainer/post-create.txt",
+        ".devcontainer.json",
+        "infra/main.TF",
+        ".vscode/settings.json",
+        ".vscode/launch.json",
     ] {
         let (_, detail) = project.shows(&project.write(path, "x"));
         assert_eq!(detail.risks, [ApprovalRisk::RunsCode], "{path}");
@@ -537,7 +579,12 @@ fn files_that_run_code_are_marked() {
         "rebuild.rs",
         ".github/a.yml",
         "tasks.json",
-        ".vscode/settings.json",
+        "vscode/settings.json",
+        "config.ts",
+        "vite.config.json",
+        "config.toml",
+        "a.config/b.ts",
+        "main.tf.md",
         "husky/a",
     ] {
         let (_, detail) = project.shows(&project.write(path, "x"));

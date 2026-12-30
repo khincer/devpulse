@@ -68,6 +68,19 @@ it.each([
   expect(within(screen.getByRole("list", { name: "Risks" })).getByText(text)).toBeTruthy();
 });
 
+it("does not let a file without that risk look harmless", () => {
+  const neutral = "Your tools may still run this file.";
+  show(approval({ risks: ["replaces_whole_file"] }));
+  expect(within(screen.getByRole("list", { name: "Risks" })).queryByText(neutral)).toBeNull();
+  expect(screen.getByText(neutral)).toBeTruthy();
+  cleanup();
+  show(approval({ risks: ["runs_code"] }));
+  expect(screen.queryByText(neutral)).toBeNull();
+  cleanup();
+  show(approval(null), "fake");
+  expect(screen.queryByText(neutral)).toBeNull();
+});
+
 it("says so when there is no text before or after", () => {
   show(approval({ tool: "Write", before: null, creates_file: true, after: "" }));
   expect(region(/^Before/).textContent).toBe("The file doesn't exist yet.");

@@ -63,19 +63,43 @@ const FILE_LIMIT: u64 = 4 * 1024 * 1024;
 /// changes every one in the file.
 const BREAK_SEARCH: usize = 4096;
 /// Files and folders that control Claude, Git or an agent, besides those that hold secrets.
-const CONTROL_NAMES: [&str; 6] = [
+const CONTROL_NAMES: [&str; 10] = [
     ".git",
     ".claude",
+    ".codex",
+    ".cursor",
+    ".gemini",
+    "GEMINI.md",
     ".mcp.json",
     "CLAUDE.md",
     "CLAUDE.local.md",
     "AGENTS.md",
 ];
+/// The same for files that count only in a certain folder, at any depth. In lower case.
+const CONTROL_PATHS: [&str; 2] = ["/.vscode/mcp.json", "/.github/copilot-instructions.md"];
 /// Files that something is likely to run without asking. Not complete.
-const CODE_NAMES: [&str; 4] = ["package.json", "build.rs", "Makefile", "GNUmakefile"];
-const CODE_EXTENSIONS: [&str; 6] = ["ps1", "psm1", "bat", "cmd", "sh", "vbs"];
+const CODE_NAMES: [&str; 8] = [
+    "package.json",
+    "build.rs",
+    "Makefile",
+    "GNUmakefile",
+    "conftest.py",
+    "setup.py",
+    ".envrc",
+    ".devcontainer.json",
+];
+const CODE_EXTENSIONS: [&str; 7] = ["ps1", "psm1", "bat", "cmd", "sh", "vbs", "tf"];
+/// Such as `vite.config.ts`, which its tool runs.
+const CONFIG_EXTENSIONS: [&str; 6] = ["js", "ts", "mjs", "cjs", "mts", "cts"];
 /// Every file in these folders, and these files, at any depth. In lower case.
-const CODE_PATHS: [&str; 3] = ["/.github/workflows/", "/.husky/", "/.vscode/tasks.json"];
+const CODE_PATHS: [&str; 6] = [
+    "/.github/workflows/",
+    "/.husky/",
+    "/.vscode/",
+    "/.devcontainer/",
+    "/.cargo/config.toml",
+    "/.cargo/config",
+];
 
 /// What was at the path when the change was shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,7 +343,7 @@ fn allowed_path<'a>(root: &Path, path: &'a str) -> Result<Vec<&'a str>, &'static
     {
         return Err(PATH);
     }
-    if parts.iter().any(|part| is_control_file(part)) {
+    if is_control_file(&parts) {
         return Err(CONTROL);
     }
     Ok(parts)
@@ -355,17 +379,35 @@ fn is_like_short_name(part: &str) -> bool {
 }
 
 /// Applies to files and folders with these names, at any depth.
-fn is_control_file(part: &str) -> bool {
-    CONTROL_NAMES
-        .iter()
-        .any(|name| part.eq_ignore_ascii_case(name))
-        || DENIED.iter().any(|pattern| matches_denied(pattern, part))
+fn is_control_file(parts: &[&str]) -> bool {
+    let is_named = |part: &&str| {
+        let mut names = CONTROL_NAMES.iter();
+        names.any(|name| part.eq_ignore_ascii_case(name))
+    };
+    parts.iter().any(is_named)
+        || is_below(&parts.join("/"), &CONTROL_PATHS)
+        || DENIED.iter().any(|pattern| matches_denied(pattern, parts))
 }
 
-/// For the patterns of [`DENIED`]: a name after `**/`, with one `*` at most.
-fn matches_denied(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.trim_start_matches("**/").to_ascii_lowercase();
-    let name = name.to_ascii_lowercase();
+/// Whether a path is one of these files, or in one of these folders, which end with `/`.
+fn is_below(path: &str, known: &[&str]) -> bool {
+    let path = format!("/{}", path.to_ascii_lowercase());
+    known
+        .iter()
+        .any(|known| path.ends_with(known) || known.ends_with('/') && path.contains(known))
+}
+
+/// For the patterns of [`DENIED`]: names after `**/`, each with one `*` at most.
+fn matches_denied(pattern: &str, parts: &[&str]) -> bool {
+    let names: Vec<_> = pattern.trim_start_matches("**/").split('/').collect();
+    parts.windows(names.len()).any(|found| {
+        let mut pairs = names.iter().zip(found);
+        pairs.all(|(name, part)| matches_name(name, part))
+    })
+}
+
+fn matches_name(pattern: &str, name: &str) -> bool {
+    let (pattern, name) = (pattern.to_ascii_lowercase(), name.to_ascii_lowercase());
     match pattern.split_once('*') {
         None => name == pattern,
         Some((start, end)) => name
@@ -381,12 +423,14 @@ fn runs_code(path: &str) -> bool {
         name.rsplit_once('.')
             .is_some_and(|(_, found)| found.eq_ignore_ascii_case(extension))
     };
+    let is_configuration = name
+        .rsplit_once('.')
+        .is_some_and(|(stem, _)| stem.to_ascii_lowercase().ends_with(".config"))
+        && CONFIG_EXTENSIONS.iter().any(ends);
     CODE_NAMES.iter().any(is)
         || CODE_EXTENSIONS.iter().any(ends)
-        || CODE_PATHS.iter().any(|known| {
-            let path = format!("/{}", path.to_ascii_lowercase());
-            path.ends_with(known) || known.ends_with('/') && path.contains(known)
-        })
+        || is_configuration
+        || is_below(path, &CODE_PATHS)
 }
 
 /// Finds out what is at a path below the root, which must be made of plain parts. Fails if any

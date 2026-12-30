@@ -75,7 +75,7 @@ const SETTINGS_FILE: &str = "settings.json";
 const TOOLS: [&str; 5] = ["Edit", "Glob", "Grep", "Read", "Write"];
 /// Files that often hold secrets. Claude Code ignores case here, and applies the rules to
 /// `Grep` too.
-pub(crate) const DENIED: [&str; 12] = [
+pub(crate) const DENIED: [&str; 18] = [
     "**/.env",
     "**/.env.*",
     "**/*.pem",
@@ -88,6 +88,12 @@ pub(crate) const DENIED: [&str; 12] = [
     "**/*.tfstate",
     "**/*.tfvars",
     "**/credentials*.json",
+    "**/*.p12",
+    "**/id_ecdsa*",
+    "**/.pypirc",
+    "**/.git-credentials",
+    "**/.aws/credentials",
+    "**/.git/config",
 ];
 /// How the result of a change starts when Claude Code could not ask for permission, as recorded
 /// for `Edit`. No ordinary failure that was recorded starts like this, but one could. The
