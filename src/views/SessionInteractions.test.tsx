@@ -18,7 +18,10 @@ vi.mock("../desktop", () => ({desktop: {
   setSessionEnabled: async (_p: string, provider: string, enabled: boolean, version: number) => {
     expect([provider, version]).toEqual(["fake", 0]);
     simulation.enabled = enabled;
+    return enabled ? {project_id: "p", generation: "g", root: "D:/fixture"} : null;
   },
+  getClaudeReadiness: async () => ({state: "gate_closed", version: null, verified_version: "2.1.350"}),
+  getProjectPlan: async () => ({milestones: [], tasks: ["t", "other-task"].map((id) => ({id, input: {title: `Task ${id}`}}))}),
   listCodingSessions: async (_p: string, task: string | null) => simulation.sessions.filter(s => !task || s.task === task),
   startCodingSession: async (_p: string, task: string, provider: string, key: string) => {
     expect(provider).toBe("fake");
@@ -76,20 +79,28 @@ function mount(task = "t") {
   return {rendered: render(view(task)), view, client};
 }
 
+const openForm = (user: Pick<typeof userEvent, "click">) => user.click(screen.getByRole("button", {name: "New session"}));
+/** Writes the prompt, reviews it and starts. */
+async function startWith(user: Pick<typeof userEvent, "click" | "type">, prompt: string) {
+  await user.type(await screen.findByLabelText("Initial prompt"), prompt);
+  await user.click(screen.getByRole("button", {name: "Review"}));
+  await user.click(screen.getByRole("button", {name: "Start session"}));
+}
+
 it("requires separate project opt-in and a reviewed prompt before starting", async () => {
   const user = userEvent.setup();
   mount();
   await screen.findByText("No linked sessions.");
-  const start = screen.getByRole("button", {name: "Start simulated session"});
-  expect(start.hasAttribute("disabled")).toBe(true);
+  await openForm(user);
+  const enable = await screen.findByRole("button", {name: "Enable simulated sessions"});
   expect(screen.queryByLabelText("Initial prompt")).toBeNull();
-  await user.click(screen.getByRole("button", {name: "Enable simulated sessions"}));
-  await waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
-  await user.click(start);
-  expect(screen.getByText("Folder: D:\\fixture")).toBeTruthy();
+  await user.click(enable);
+  await user.type(await screen.findByLabelText("Initial prompt"), "Review the staging blocker");
+  await user.click(screen.getByRole("button", {name: "Review"}));
+  expect(screen.getByText("D:\\fixture")).toBeTruthy();
+  expect(screen.getByText("Review the staging blocker")).toBeTruthy();
   expect(simulation.sessions).toHaveLength(0);
-  await user.type(screen.getByLabelText("Initial prompt"), "Review the staging blocker");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await user.click(screen.getByRole("button", {name: "Start session"}));
   expect(await screen.findByText(/awaiting approval.*session-1/)).toBeTruthy();
 });
 
@@ -99,12 +110,11 @@ it("retries a lost start response without creating a second session", async () =
   simulation.loseResponse = true;
   mount();
   await screen.findByText("No linked sessions.");
-  await user.click(screen.getByRole("button", {name: "Start simulated session"}));
-  await user.type(screen.getByLabelText("Initial prompt"), "Inspect safely");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await openForm(user);
+  await startWith(user, "Inspect safely");
   await screen.findByText("The reply was lost. Retry the same request.");
-  expect((screen.getByLabelText("Initial prompt") as HTMLTextAreaElement).value).toBe("Inspect safely");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  expect(screen.getByText("Inspect safely")).toBeTruthy();
+  await user.click(screen.getByRole("button", {name: "Start session"}));
   expect(await screen.findByText(/awaiting approval.*session-1/)).toBeTruthy();
   expect(screen.queryByText(/awaiting approval.*session-2/)).toBeNull();
 });
@@ -114,8 +124,8 @@ it("does not carry an unsent prompt into another task", async () => {
   simulation.enabled = true;
   const {rendered, view} = mount();
   await screen.findByText("No linked sessions.");
-  await user.click(screen.getByRole("button", {name: "Start simulated session"}));
-  await user.type(screen.getByLabelText("Initial prompt"), "Private draft for the first task");
+  await openForm(user);
+  await user.type(await screen.findByLabelText("Initial prompt"), "Private draft for the first task");
   rendered.rerender(view("other-task"));
   await screen.findByText("No linked sessions.");
   expect(screen.queryByLabelText("Initial prompt")).toBeNull();
@@ -125,9 +135,9 @@ it("does not carry an unsent prompt into another task", async () => {
 it("does not enable sessions for an untrusted folder", async () => {
   simulation.trusted = false;
   mount();
-  await screen.findByText("Trust this folder before enabling simulated sessions.");
-  expect(screen.getByRole("button", {name: "Enable simulated sessions"}).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("button", {name: "Start simulated session"}).hasAttribute("disabled")).toBe(true);
+  await screen.findByText("Trust this folder in Project settings before you start a session.");
+  expect(screen.queryByRole("button", {name: "Enable simulated sessions"})).toBeNull();
+  expect(screen.getByRole("button", {name: "New session"}).hasAttribute("disabled")).toBe(true);
 });
 
 it("uses a new request key after a conflict and returns focus to the start action", async () => {
@@ -136,24 +146,23 @@ it("uses a new request key after a conflict and returns focus to the start actio
   simulation.conflict = true;
   mount();
   await screen.findByText("No linked sessions.");
-  await user.click(screen.getByRole("button", {name: "Start simulated session"}));
-  await user.type(screen.getByLabelText("Initial prompt"), "Inspect safely");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await openForm(user);
+  await startWith(user, "Inspect safely");
   await screen.findByText("Outcome unknown");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await user.click(screen.getByRole("button", {name: "Start session"}));
   await screen.findByText(/awaiting approval.*session-1/);
   expect(simulation.keys[0]).not.toBe(simulation.keys[1]);
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", {name: "Start simulated session"})));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", {name: "New session"})));
 });
 
 it("explains why an over-long prompt cannot start", async () => {
   simulation.enabled = true;
   mount();
   await screen.findByText("No linked sessions.");
-  await userEvent.click(screen.getByRole("button", {name: "Start simulated session"}));
-  fireEvent.change(screen.getByLabelText("Initial prompt"), {target: {value: "x".repeat(8001)}});
+  await openForm(userEvent);
+  fireEvent.change(await screen.findByLabelText("Initial prompt"), {target: {value: "x".repeat(8001)}});
   expect(screen.getByRole("alert").textContent).toMatch(/8,000/);
-  expect(screen.getByRole("button", {name: "Confirm simulated start"}).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", {name: "Review"}).hasAttribute("disabled")).toBe(true);
 });
 
 it("opens the activity of a linked session", async () => {
@@ -172,9 +181,8 @@ async function pendingStart() {
   simulation.pendingStart = true;
   const {client} = mount();
   await screen.findByText("No linked sessions.");
-  await user.click(screen.getByRole("button", {name: "Start simulated session"}));
-  await user.type(screen.getByLabelText("Initial prompt"), "Inspect safely");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await openForm(user);
+  await startWith(user, "Inspect safely");
   await client.invalidateQueries({queryKey: ["coding-sessions"]});
   const stop = await screen.findByRole("button", {name: "Stop session session-1"}) as HTMLButtonElement;
   return {user, stop, client};
@@ -182,7 +190,7 @@ async function pendingStart() {
 
 it("stops a session while its start is still pending, without reporting a failure", async () => {
   const {user, stop} = await pendingStart();
-  const confirm = screen.getByRole("button", {name: "Confirm simulated start"});
+  const confirm = screen.getByRole("button", {name: "Starting…"});
   expect(confirm.matches(":disabled")).toBe(true);
   expect(stop.disabled).toBe(false);
   await user.click(stop);
@@ -226,7 +234,7 @@ it("does not let an earlier stop hide why a later start failed", async () => {
   await client.invalidateQueries({queryKey: ["coding-sessions"]});
   await screen.findByText("No linked sessions.");
   simulation.startError = new Error("The folder is not available.");
-  await user.click(screen.getByRole("button", {name: "Confirm simulated start"}));
+  await user.click(screen.getByRole("button", {name: "Start session"}));
   await screen.findByText("The folder is not available.");
   expect(screen.queryByText("You stopped this start before it finished.")).toBeNull();
 });
@@ -257,7 +265,7 @@ it("does not move focus away from where the user went during a start", async () 
   const link = screen.getByLabelText("Link local session");
   link.focus();
   await act(async () => simulation.release?.(null));
-  await waitFor(() => expect(screen.queryByLabelText("Initial prompt")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", {name: /^Start/})).toBeNull());
   expect(document.activeElement).toBe(link);
 });
 
@@ -273,9 +281,10 @@ it("keeps running sessions beside the start controls and finished ones at the bo
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   render(<QueryClientProvider client={client}><TaskSessions projectId="p" taskId="t" onOpenSession={vi.fn()} /></QueryClientProvider>);
   await screen.findByText("Active sessions");
-  await userEvent.click(screen.getByRole("button", {name: "Start simulated session"}));
+  await openForm(userEvent);
+  await screen.findByLabelText("Initial prompt");
   const order = [
-    screen.getByRole("button", {name: "Start simulated session"}),
+    screen.getByRole("button", {name: "New session"}),
     screen.getByText("Active sessions"),
     screen.getByRole("button", {name: "Open activity for z-running"}),
     screen.getByRole("button", {name: "Stop session z-running"}),
@@ -297,8 +306,8 @@ it("confirms a stopped start where the user clicked and keeps focus there", asyn
   await screen.findByText(/interrupted.*cancelled.*session-1/);
   expect(screen.queryByText("Active sessions")).toBeNull();
   expect(screen.queryByText("No linked sessions.")).toBeNull();
-  expect(follows(screen.getByRole("button", {name: "Start simulated session"}), status)).toBe(true);
-  expect(follows(status, screen.getByLabelText("Initial prompt"))).toBe(true);
+  expect(follows(screen.getByRole("button", {name: "New session"}), status)).toBe(true);
+  expect(follows(status, screen.getByText("Inspect safely"))).toBe(true);
   await waitFor(() => expect(document.activeElement).toBe(status.parentElement));
 });
 
@@ -307,7 +316,8 @@ it("keeps the consent of each provider apart", async () => {
   await screen.findByText("No linked sessions.");
   const other = ["session-grant", "p", "claude"];
   client.setQueryData(other, null);
-  await userEvent.click(screen.getByRole("button", {name: "Enable simulated sessions"}));
+  await openForm(userEvent);
+  await userEvent.click(await screen.findByRole("button", {name: "Enable simulated sessions"}));
   await waitFor(() => expect(client.getQueryData(["session-grant", "p", "fake"])).toMatchObject({generation: "g"}));
   expect(client.getQueryState(other)?.isInvalidated).toBe(false);
 });

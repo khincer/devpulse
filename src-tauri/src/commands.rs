@@ -96,8 +96,8 @@ pub(crate) async fn remove_project(
         tracing::warn!("Session stop could not be confirmed before the project's removal");
     }
     crate::coding_sessions::changed(&app, project_id);
-    state.projects.remove_project(project_id).await?;
-    Ok(true)
+    let removed = state.projects.remove_project(project_id).await;
+    removed.map(|()| true).map_err(project_removal::refused)
 }
 
 async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {

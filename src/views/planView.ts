@@ -1,3 +1,6 @@
+/** Shared by every view that reads the plan of a project. */
+export const planKey = (projectId: string) => ["project-plan", projectId] as const;
+
 export type PlanView = "board" | "list";
 
 const key = (projectId: string) => `devpulse:plan-view:${projectId}`;

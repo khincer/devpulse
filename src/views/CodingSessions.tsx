@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CodingSession } from "../desktop";
 import { ErrorNotice, Icon } from "../ui";
 import { Conversation, SessionStatus } from "./Conversation";
+import { NewSession } from "./NewSession";
+import { useSessionStops } from "./sessionStops";
 import "./Inbox.css";
 import "./CodingSessions.css";
 
@@ -24,6 +26,23 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
   });
   const [selected, setSelected] = useState(sessionId ?? "");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [creating, setCreating] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const view = useRef<HTMLDivElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  const closed = useRef(false);
+  const stops = useSessionStops(projectId, messages);
+
+  // The button that opened the form was replaced by it, so focus goes to the one that is shown now.
+  useEffect(() => {
+    if (creating || !closed.current) return;
+    closed.current = false;
+    for (const opener of view.current?.querySelectorAll<HTMLElement>("[data-new-session]") ?? []) {
+      // Focusing a hidden button does nothing.
+      opener.focus();
+      if (document.activeElement === opener) return;
+    }
+  }, [creating]);
 
   // Titles arrive newest first. A session without one follows, named by its ID.
   const order = new Map(titles.data?.map((item, index) => [item.session_id, { index, title: item.title }]));
@@ -38,9 +57,37 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
     void titles.refetch();
   }
 
-  if (!selected) {
+  function open() {
+    setStopped(false);
+    setCreating(true);
+  }
+  function close() {
+    closed.current = true;
+    setCreating(false);
+  }
+
+  if (creating) {
     return (
       <>
+        <header className="page-heading"><div className="heading-text"><h1>Sessions</h1></div></header>
+        <div className="panel new-session-panel">
+          <div ref={messages} tabIndex={-1}>
+            <ErrorNotice error={stops.error} />
+            {stopped ? <p role="status">You stopped this start before it finished.</p> : null}
+          </div>
+          <NewSession projectId={projectId} stops={stops} offerStop onStopped={setStopped} onCancel={close}
+            onStarted={(session) => {
+              setSelected(session.id);
+              close();
+            }} />
+        </div>
+      </>
+    );
+  }
+
+  if (!selected) {
+    return (
+      <div className="sessions-start" ref={view}>
         <header className="page-heading">
           <div className="heading-text"><h1>Sessions</h1></div>
           <button type="button" className="button secondary" onClick={reload}><Icon name="refresh" />Reload sessions</button>
@@ -49,25 +96,30 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
           {sessions.error ? <div className="request-error"><ErrorNotice error={sessions.error} /></div>
             : sessions.isPending || list.length ? <p className="section-note" role="status">Loading sessions…</p> : (
               <div className="session-empty">
-                <p>No sessions yet. Start a simulated session from a task in Plan.</p>
+                <p>No sessions yet. Each session starts from a task in Plan.</p>
                 <p>
                   The simulator edits only a private temporary file, and only after you approve it. Sessions don't change
                   task status or project health.
                 </p>
-                <button type="button" className="button primary" onClick={onOpenPlan}>Open Plan</button>
+                <div className="row-actions">
+                  <button type="button" className="button primary" data-new-session onClick={open}>New session</button>
+                  <button type="button" className="button secondary" onClick={onOpenPlan}>Open Plan</button>
+                </div>
               </div>
             )}
         </section>
-      </>
+      </div>
     );
   }
 
   const listed = list.find((session) => session.id === selected);
   return (
-    <div className="sessions-view">
+    <div className="sessions-view" ref={view}>
       <aside className="session-browser" aria-label="Session list">
         <header>
           <h1>Sessions</h1>
+          <button type="button" className="add-icon" aria-label="New session" title="New session" data-new-session
+            onClick={open}><Icon name="add" /></button>
           <button type="button" className="add-icon" aria-label="Reload sessions" title="Reload sessions"
             onClick={reload}><Icon name="refresh" /></button>
         </header>
@@ -83,7 +135,7 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
             </li>
           ))}
         </ul>
-        <p>New sessions start from a task in <button type="button" className="text-button" onClick={onOpenPlan}>Plan</button>.</p>
+        <p>Each session starts from a task in <button type="button" className="text-button" onClick={onOpenPlan}>Plan</button>.</p>
       </aside>
       <section className="conversation" aria-label="Conversation">
         <select className="session-picker" aria-label="Session" value={selected}
@@ -91,6 +143,8 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
           {listed ? null : <option value={selected}>{title(selected)}</option>}
           {list.map((session) => <option key={session.id} value={session.id}>{title(session.id)}</option>)}
         </select>
+        <button type="button" className="add-icon session-new" aria-label="New session" title="New session" data-new-session
+          onClick={open}><Icon name="add" /></button>
         <Conversation key={selected} projectId={projectId} sessionId={selected} title={title(selected)} listed={listed}
           draft={drafts[selected] ?? ""}
           onDraftChange={(update) => setDrafts((current) => ({ ...current, [selected]: update(current[selected] ?? "") }))} />

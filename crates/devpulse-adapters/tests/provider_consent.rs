@@ -394,3 +394,22 @@ async fn deleting_a_project_deletes_its_consent() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn consent_to_other_terms_is_told_apart_from_no_consent() {
+    let f = Fixture::new().await;
+    let outdated = |provider| f.repo.consent_is_outdated(f.project, provider);
+    assert_eq!(outdated(Claude).await, Ok(false), "never given");
+
+    let root = f.grant.root.clone();
+    let older = CLAUDE_DISCLOSURE_VERSION - 1;
+    let given = f.repo.set_grant(f.project, Claude, true, root, older);
+    given.await.unwrap();
+    assert_eq!(outdated(Claude).await, Ok(true));
+    assert_eq!(outdated(Simulation).await, Ok(false), "has no terms");
+
+    allow(&f, Claude).await;
+    assert_eq!(outdated(Claude).await, Ok(false), "accepted again");
+    withdraw(&f, Claude).await;
+    assert_eq!(outdated(Claude).await, Ok(false), "withdrawn");
+}

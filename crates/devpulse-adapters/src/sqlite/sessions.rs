@@ -401,6 +401,26 @@ async fn delete(c: &mut SqliteConnection, id: &str) -> Result<(), SessionError> 
         .map_err(er)?;
     Ok(())
 }
+impl SqliteProjectRepository {
+    /// Whether the user agreed to other terms than the current ones. Such consent does not count,
+    /// so [`SessionRepository::grant`] does not report it.
+    pub async fn consent_is_outdated(
+        &self,
+        project_id: Uuid,
+        provider: SessionProviderKind,
+    ) -> Result<bool, SessionError> {
+        let Some(current) = provider.required_disclosure() else {
+            return Ok(false);
+        };
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM session_grants g JOIN projects p ON p.id=g.project_id WHERE g.project_id=? AND g.provider=? AND p.trusted=1 AND p.root_path=g.root AND g.disclosure_version<>?)")
+            .bind(project_id.to_string())
+            .bind(provider.as_str())
+            .bind(current)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(er)
+    }
+}
 #[async_trait]
 impl SessionRepository for SqliteProjectRepository {
     async fn grant(

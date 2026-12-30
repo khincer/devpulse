@@ -36,6 +36,7 @@ pub(crate) fn show_draft(app: &AppHandle, draft: crate::run_output::RunDraft) {
 pub(crate) async fn get_claude_readiness(app: AppHandle) -> ClaudeReadiness {
     app.state::<AppState>().sessions.readiness().await
 }
+/// Fails with `DisclosureOutdated` if the user agreed to other terms than the current ones.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn get_session_grant(
@@ -43,7 +44,16 @@ pub(crate) async fn get_session_grant(
     project_id: Uuid,
     provider: SessionProviderKind,
 ) -> Result<Option<SessionGrant>, SessionError> {
-    state.repository.grant(project_id, provider).await
+    let consent = state.repository.grant(project_id, provider).await?;
+    if consent.is_none()
+        && state
+            .repository
+            .consent_is_outdated(project_id, provider)
+            .await?
+    {
+        return Err(SessionError::DisclosureOutdated);
+    }
+    Ok(consent)
 }
 /// Returns the consent that counts now, so `None` means not enabled.
 #[tauri::command]

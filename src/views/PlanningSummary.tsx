@@ -4,7 +4,7 @@ import { desktop } from "../desktop";
 import type { ProjectTask } from "../desktop";
 import { ErrorNotice } from "../ui";
 import { DueDate, localDate } from "./DueDate";
-import { planKey } from "./ProjectPlan";
+import { planKey } from "./planView";
 
 function OpenTasks({ tasks }: { tasks: ProjectTask[] }) {
   const now = new Date();

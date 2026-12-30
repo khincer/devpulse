@@ -17,7 +17,9 @@ export type {
   ReminderOccurrence_Serialize as ReminderOccurrence,
   Decision,
   SessionCursor,
+  SessionProviderKind,
   WithdrawnReason,
+  ClaudeReadiness_Serialize as ClaudeReadiness,
   CliToolStatus_Serialize as CliToolStatus,
   CodexConnection,
   DeployProvider,
@@ -31,7 +33,7 @@ export type {
 } from "./bindings";
 
 const messages: Partial<Record<DesktopErrorCode, string>> = {
-  consent_required: "Enable simulated sessions for this trusted project first.",
+  consent_required: "Sessions with this agent aren't turned on for this project. Turn them on in New session, then try again.",
   not_found: "This session or request is no longer available.",
   unavailable: "Session information is unavailable. Reload before acting.",
   cursor_reset: "Activity history changed. Reload the session.",
@@ -44,7 +46,8 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
-  project_sessions_active: "Stop this project's active sessions in Sessions before removing it.",
+  project_sessions_active: "The project wasn't removed, because Devpulse couldn't confirm that its sessions have stopped. Devpulse turned sessions off for this project. Stop any active ones in Sessions, then try again.",
+  project_removal_failed: "The project wasn't removed. Devpulse turned sessions off for this project. Try again, or turn them on again in New session.",
   project_folder_changed: "The project folder changed. Retry the action for the new folder.",
   not_trusted: "Trust this folder before running project commands.",
   cli_not_found: "Git was not found on PATH.",
@@ -70,13 +73,16 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
 
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopErrorCode };
 
-async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
-  let result: Result<T>;
+async function answered<T>(request: Promise<T>): Promise<T> {
   try {
-    result = await request;
+    return await request;
   } catch {
     throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
   }
+}
+
+async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
+  const result = await answered(request);
   if (result.status === "error") {
     throw new DesktopRequestError(
       result.error, messages[result.error] ?? "Devpulse could not complete this operation.",
@@ -86,6 +92,8 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
 }
 
 export const desktop = {
+  /** Slow: it runs the installed Claude Code. */
+  getClaudeReadiness: () => answered(commands.getClaudeReadiness()),
   getSessionGrant: (projectId: string, provider: SessionProviderKind) =>
     unwrap(commands.getSessionGrant(projectId, provider)),
   /** Returns the consent that counts now, so `null` means not enabled. */
@@ -162,13 +170,7 @@ export const desktop = {
   getProjectActivity: (projectId: string) => unwrap(commands.getProjectActivity(projectId)),
   getActionsRunDetail: (projectId: string, runId: string, attempt: number) =>
     unwrap(commands.getActionsRunDetail(projectId, runId, attempt)),
-  getCodexConnection: async () => {
-    try {
-      return await commands.getCodexConnection();
-    } catch {
-      throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
-    }
-  },
+  getCodexConnection: () => answered(commands.getCodexConnection()),
   connectCodex: () => unwrap(commands.connectCodex()),
   disconnectCodex: () => unwrap(commands.disconnectCodex()),
   getStartupState: () => unwrap(commands.getStartupState()),

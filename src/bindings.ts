@@ -22,6 +22,7 @@ export const commands = {
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
 	getClaudeReadiness: (options?: InvokeOptions) => __TAURI_INVOKE<ClaudeReadiness_Serialize>("get_claude_readiness", undefined, options),
+	/**  Fails with `DisclosureOutdated` if the user agreed to other terms than the current ones. */
 	getSessionGrant: (projectId: string, provider: SessionProviderKind, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId, provider }, options)),
 	/**  Returns the consent that counts now, so `None` means not enabled. */
 	setSessionEnabled: (projectId: string, provider: SessionProviderKind, enabled: boolean, disclosureVersion: number, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, provider, enabled, disclosureVersion }, options)),
@@ -277,7 +278,7 @@ export type CodingSession_Serialize = {
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "terraform_directory_required" | "terraform_directory_unavailable" | "terraform_directory_too_long" | "terraform_directory_changed" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_removal_failed" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "terraform_directory_required" | "terraform_directory_unavailable" | "terraform_directory_too_long" | "terraform_directory_changed" | "storage";
 
 export type Decision = "once" | "reject";
 
