@@ -6,6 +6,7 @@ use std::{
     ffi::OsString,
     fs::File,
     io,
+    ops::ControlFlow,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -19,11 +20,11 @@ use async_trait::async_trait;
 use devpulse_core::*;
 use serde_json::Value;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncWriteExt},
     net::windows::named_pipe::NamedPipeServer,
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot, watch},
-    time::{sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use uuid::Uuid;
 
@@ -31,9 +32,19 @@ use crate::{
     approval_ipc::{Answer, ApprovalEndpoint, ApprovalRequest, answer, receive},
     approval_request::Shown,
     process_job::ProcessJob,
+    run_stream::{DraftText, ReadEnd, draft, read_errors, read_lines},
 };
 
-const OUTPUT_LIMIT: usize = 256 * 1024;
+/// How long a provider may take until its first `init` message.
+pub const START_LIMIT: Duration = Duration::from_secs(60);
+/// How long a provider may print nothing while no approval waits.
+pub const STALL_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How much activity of one run is stored, in bytes of its stored form.
+const ACTIVITY_LIMIT: usize = 4 * 1024 * 1024;
+/// A longer draft is no longer sent, in bytes. The complete text follows once it is written.
+const DRAFT_LIMIT: usize = 64 * 1024;
+/// A longer message identity is not remembered.
+const MESSAGE_ID_LIMIT: usize = 200;
 /// Between attempts to report what a run did or how it ended, while Devpulse cannot save it.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 
@@ -63,14 +74,25 @@ impl From<io::Error> for Refusal {
     }
 }
 
-/// What is known about a run when it ends.
+/// What is known about a run. The supervisor owns every field and fills it in. While
+/// [`RunAdapter::message`] reads a message, these are the facts from before that message.
 #[derive(Default)]
 pub struct RunFacts {
-    /// Everything the process printed. Absent while it runs, and when it was too much, could
-    /// not be read or cannot be trusted.
-    pub output: Option<Vec<u8>>,
-    /// Whether any request was denied.
+    /// The first `init` message.
+    pub init: Option<Value>,
+    /// The latest `result` message.
+    pub result: Option<Value>,
+    /// The `uuid` of each message with stored activity. A repeated one is skipped. Storing
+    /// ends at the activity limit, which also bounds this.
+    pub seen: HashSet<String>,
+    /// Whether any output was not read, or was rejected by the adapter.
+    pub unreadable: bool,
+    /// Whether any request was denied. Set when the run ends. An adapter may set it earlier,
+    /// for a denial that only the provider reports; the supervisor then keeps it.
     pub denied: bool,
+    /// Whether the connection to the approval helper failed during a request. Set when the
+    /// run ends, and kept like `denied`.
+    pub bridge_lost: bool,
 }
 
 /// What is specific to one provider. It never starts, stops or approves anything itself.
@@ -87,8 +109,11 @@ pub trait RunAdapter: Send + Sync + 'static {
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal>;
 
-    /// Reads one message of the output as activity to show. An error ends the run; it is
-    /// logged, so it must not contain session content.
+    /// Reads one message of the output as activity to show. An error ends the run with an
+    /// unknown outcome; it is logged, so it must not contain session content.
+    ///
+    /// Activity beyond the limit for one run is not stored. Everything else always is, so an
+    /// adapter must not return a state change for each message.
     fn message(
         &self,
         run: &mut RunFacts,
@@ -103,7 +128,16 @@ pub trait RunAdapter: Send + Sync + 'static {
         request: &ApprovalRequest,
     ) -> Result<Shown, &'static str>;
 
-    /// How the run ended, with an error to show the user if there is one.
+    /// How the run ended, with an error to show the user if there is one. An error that the
+    /// run already reported is not shown again.
+    ///
+    /// `stderr` is the last 8 KiB that the process and its descendants printed as errors, with
+    /// invalid UTF-8 replaced. It can contain private paths and session content, so it must
+    /// not be logged, and only a short part may be returned as the error.
+    ///
+    /// The supervisor has the last word. When it cannot vouch for the outcome, the run ends as
+    /// interrupted and unknown whatever this returns. The error is then used only if this also
+    /// returned interrupted and unknown, and the supervisor has no more exact reason.
     fn ended(
         &self,
         facts: &RunFacts,
@@ -127,6 +161,23 @@ pub struct SupervisorConfig {
     pub approval_deadline: Duration,
     /// How long ended processes may take to be confirmed gone.
     pub exit_limit: Duration,
+    /// From the start of the process to its `init` message.
+    pub start_limit: Duration,
+    /// Without a line of output after that. A waiting approval does not count.
+    pub stall_limit: Duration,
+    /// Receives text while it is written. A draft is lost when this is full.
+    pub drafts: Option<mpsc::Sender<RunDraft>>,
+}
+
+/// The text of one block so far, which replaces the draft before it. Never stored or logged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunDraft {
+    pub project_id: Uuid,
+    pub session_id: Uuid,
+    pub run_id: Uuid,
+    /// The provider's ID. Every block of a message has the same one.
+    pub message_id: String,
+    pub text: String,
 }
 
 /// Something a run did by itself. The run waits until `recorded` says whether it was stored.
@@ -150,7 +201,9 @@ struct Run {
     session: CodingSession,
     job: ProcessJob,
     pending: Mutex<Option<Pending>>,
+    pace: Pace,
     denied: AtomicBool,
+    bridge_lost: AtomicBool,
     /// Set when an approval may have ended differently for Devpulse and the provider. What
     /// the provider reports afterwards cannot be trusted.
     uncertain: AtomicBool,
@@ -182,6 +235,131 @@ impl Drop for Serving<'_> {
         if !*self.0.over.borrow() {
             self.0.uncertain.store(true, Ordering::Release);
             self.0.job.terminate();
+        }
+    }
+}
+
+/// The time limit that a run passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overdue {
+    Start,
+    Stall,
+}
+
+/// Whether a run makes progress in time.
+pub struct Pace {
+    began: Instant,
+    now: watch::Sender<Progress>,
+}
+
+#[derive(Clone, Copy)]
+struct Progress {
+    started: bool,
+    /// An approval waits for the user.
+    waiting: bool,
+    /// When the current silence began.
+    since: Instant,
+}
+
+/// Pauses the silence until it is dropped.
+pub struct ApprovalWait<'a>(&'a Pace);
+
+impl Drop for ApprovalWait<'_> {
+    fn drop(&mut self) {
+        self.0.now.send_modify(|now| {
+            now.waiting = false;
+            now.since = Instant::now();
+        });
+    }
+}
+
+impl Pace {
+    #[allow(clippy::new_without_default)] // It starts a clock.
+    pub fn new() -> Self {
+        let began = Instant::now();
+        let now = Progress {
+            started: false,
+            waiting: false,
+            since: began,
+        };
+        Self {
+            began,
+            now: watch::Sender::new(now),
+        }
+    }
+
+    pub fn started(&self) {
+        self.now.send_modify(|now| now.started = true);
+    }
+
+    pub fn output(&self) {
+        self.now.send_modify(|now| now.since = Instant::now());
+    }
+
+    pub fn waiting(&self) -> ApprovalWait<'_> {
+        self.now.send_modify(|now| now.waiting = true);
+        ApprovalWait(self)
+    }
+
+    /// Returns once a limit is passed.
+    pub async fn overdue(&self, start_limit: Duration, stall_limit: Duration) -> Overdue {
+        let mut changes = self.now.subscribe();
+        loop {
+            let now = *changes.borrow_and_update();
+            let (limit, deadline) = if !now.started {
+                (Overdue::Start, Some(self.began + start_limit))
+            } else if now.waiting {
+                (Overdue::Stall, None)
+            } else {
+                (Overdue::Stall, Some(now.since + stall_limit))
+            };
+            let passed = async {
+                match deadline {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                // The sender lives in `self`, so this cannot fail.
+                _ = changes.changed() => {}
+                () = passed => return limit,
+            }
+        }
+    }
+}
+
+/// Why Devpulse cannot vouch for how a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Doubt {
+    Unreadable,
+    Rejected,
+    TooLong,
+    Overdue(Overdue),
+    Approval,
+}
+
+impl Doubt {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Unreadable => {
+                "Part of this run's output could not be read, so its outcome is unknown."
+            }
+            Self::Rejected => {
+                "Devpulse ended this run because of what it reported. Its outcome is unknown."
+            }
+            Self::TooLong => {
+                "Devpulse ended this run because it printed a line that was too long. Its outcome is unknown."
+            }
+            Self::Overdue(Overdue::Start) => {
+                "Devpulse ended this run because it did not start in time. Its outcome is unknown."
+            }
+            Self::Overdue(Overdue::Stall) => {
+                "Devpulse ended this run because it printed nothing for too long. Its outcome is unknown."
+            }
+            Self::Approval => {
+                "Devpulse could not confirm an approval with this run, so its outcome is unknown."
+            }
         }
     }
 }
@@ -420,38 +598,199 @@ fn events(
 type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
 type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
 
-/// Queues activity as it is printed. Never waits for it to be saved, because a process whose
-/// output is not read stops. Returns everything the process printed, or nothing if it was too
-/// much, could not be read or ended the run.
-async fn follow(
-    adapter: &impl RunAdapter,
-    facts: &mut RunFacts,
-    output: ChildStdout,
-    unsaved: &Unsaved,
-) -> Option<Vec<u8>> {
-    let mut output = BufReader::new(output.take(OUTPUT_LIMIT as u64 + 1));
-    let mut bytes = vec![];
-    loop {
-        let line = bytes.len();
-        if output.read_until(b'\n', &mut bytes).await.ok()? == 0 {
-            return Some(bytes);
+/// Queues what a run reports, and limits its activity. Never waits for it to be saved, because
+/// a process whose output is not read stops.
+struct Activity {
+    unsaved: Unsaved,
+    /// How many more bytes are stored.
+    left: usize,
+    full: bool,
+    /// The activity of the last result, if it came after the limit. Stored when the run ends.
+    late_result: Vec<SessionEventPayload>,
+    last_error: Option<String>,
+}
+
+impl Activity {
+    /// Returns whether anything was queued.
+    fn add(&mut self, shown: Vec<SessionEventPayload>, is_result: bool) -> bool {
+        if is_result {
+            self.late_result.clear();
         }
-        if bytes.len() > OUTPUT_LIMIT {
-            return None;
+        let mut stored = vec![];
+        for payload in shown {
+            let size = activity_size(&payload);
+            let fits = size == 0 || (!self.full && size <= self.left);
+            if (fits || is_result)
+                && let SessionEventPayload::ErrorReported { message } = &payload
+            {
+                self.last_error = Some(message.clone());
+            }
+            if fits {
+                self.left -= size;
+                stored.push(payload);
+                continue;
+            }
+            if !self.full {
+                self.full = true;
+                stored.push(SessionEventPayload::ErrorReported {
+                    message:
+                        "This run printed more than Devpulse keeps. Later output is not shown."
+                            .into(),
+                });
+            }
+            if is_result {
+                self.late_result.push(payload);
+            }
         }
-        // An unreadable line shows nothing here and makes the outcome unknown at the end.
-        let message = serde_json::from_slice::<Value>(&bytes[line..]);
-        let shown = message.map_or(Ok(vec![]), |m| adapter.message(facts, &m));
-        let shown = shown
-            .inspect_err(|error| {
-                let provider = label(adapter.kind());
-                tracing::warn!(%error, "{provider} session ended by Devpulse");
-            })
-            .ok()?;
-        if !shown.is_empty() {
-            let _ = unsaved.send(shown);
+        let added = !stored.is_empty();
+        if added {
+            let _ = self.unsaved.send(stored);
+        }
+        added
+    }
+
+    /// Queues the end of the run, with an error unless the run already reported the same one.
+    fn end(mut self, error: Option<String>, ended: SessionEventPayload) {
+        let error = error.filter(|message| self.last_error.as_ref() != Some(message));
+        let mut last = std::mem::take(&mut self.late_result);
+        last.extend(error.map(|message| SessionEventPayload::ErrorReported { message }));
+        last.push(ended);
+        let _ = self.unsaved.send(last);
+    }
+}
+
+/// What activity counts towards the limit. Anything else is always stored and counts nothing.
+fn activity_size(payload: &SessionEventPayload) -> usize {
+    use SessionEventPayload::*;
+    match payload {
+        OutputAdded { .. }
+        | ToolStarted { .. }
+        | ToolFinished { .. }
+        | UsageReported { .. }
+        | ErrorReported { .. } => serde_json::to_vec(payload).map_or(usize::MAX, |json| json.len()),
+        _ => 0,
+    }
+}
+
+/// Sends text while it is written, without ever waiting for it to be taken.
+struct Drafts {
+    sender: Option<mpsc::Sender<RunDraft>>,
+    message_id: String,
+    text: String,
+}
+
+impl Drafts {
+    fn add(&mut self, run: &Run, part: DraftText) {
+        let Some(sender) = &self.sender else { return };
+        match part {
+            DraftText::MessageStarted(id) => {
+                self.message_id = id;
+                self.text.clear();
+            }
+            DraftText::BlockStarted => self.text.clear(),
+            DraftText::Added(text) => {
+                if self.message_id.is_empty() || self.text.len() > DRAFT_LIMIT {
+                    return;
+                }
+                self.text.push_str(&text);
+                if self.text.len() > DRAFT_LIMIT {
+                    return;
+                }
+                let _ = sender.try_send(RunDraft {
+                    project_id: run.project_id,
+                    session_id: run.session_id,
+                    run_id: run.id,
+                    message_id: self.message_id.clone(),
+                    text: self.text.clone(),
+                });
+            }
         }
     }
+}
+
+/// Follows what one run prints.
+struct Follower<'a, A> {
+    adapter: &'a A,
+    run: &'a Run,
+    facts: RunFacts,
+    activity: Activity,
+    drafts: Drafts,
+    doubt: Option<Doubt>,
+}
+
+impl<A: RunAdapter> Follower<'_, A> {
+    /// Reads the output until it ends or the run must end.
+    async fn follow(&mut self, output: ChildStdout) {
+        let doubt = match read_lines(output, |line| self.line(line)).await {
+            ReadEnd::Complete => return,
+            ReadEnd::Stopped => Doubt::Rejected,
+            ReadEnd::TooLong => Doubt::TooLong,
+            ReadEnd::Failed => Doubt::Unreadable,
+        };
+        self.facts.unreadable = true;
+        self.doubt = Some(doubt);
+        self.run.job.terminate();
+    }
+
+    fn line(&mut self, line: &[u8]) -> ControlFlow<()> {
+        self.run.pace.output();
+        if line.trim_ascii().is_empty() {
+            return ControlFlow::Continue(());
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(line) else {
+            // What follows can still be shown.
+            self.facts.unreadable = true;
+            self.doubt = Some(Doubt::Unreadable);
+            return ControlFlow::Continue(());
+        };
+        if let Some(part) = draft(&message).filter(|_| !self.activity.full) {
+            self.drafts.add(self.run, part);
+        }
+        let id = message["uuid"].as_str();
+        let id = id.filter(|id| !id.is_empty() && id.len() <= MESSAGE_ID_LIMIT);
+        if id.is_some_and(|id| self.facts.seen.contains(id)) {
+            return ControlFlow::Continue(());
+        }
+        let shown = match self.adapter.message(&mut self.facts, &message) {
+            Ok(shown) => shown,
+            Err(error) => {
+                let provider = label(self.adapter.kind());
+                tracing::warn!(%error, "{provider} session ended by Devpulse");
+                return ControlFlow::Break(());
+            }
+        };
+        let is_result = message["type"] == "result";
+        if self.activity.add(shown, is_result)
+            && let Some(id) = id
+        {
+            self.facts.seen.insert(id.into());
+        }
+        if is_result {
+            self.facts.result = Some(message);
+        } else if message["type"] == "system" && message["subtype"] == "init" {
+            self.run.pace.started();
+            self.facts.init.get_or_insert(message);
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// How a run ended for the user. A doubt overrides whatever the adapter made of it.
+fn settle(
+    ended: (SessionState, RunOutcome, Option<String>),
+    doubt: Option<Doubt>,
+) -> (SessionState, RunOutcome, Option<String>) {
+    let Some(doubt) = doubt else { return ended };
+    let text = match (doubt, ended) {
+        // The adapter can know better what was wrong with the output, unless it took the run
+        // for finished.
+        (
+            Doubt::Rejected | Doubt::Unreadable,
+            (SessionState::Interrupted, RunOutcome::Unknown, Some(text)),
+        ) => text,
+        _ => doubt.text().into(),
+    };
+    (SessionState::Interrupted, RunOutcome::Unknown, Some(text))
 }
 
 impl Run {
@@ -495,6 +834,7 @@ impl<A: RunAdapter> Supervisor<A> {
         let mut child = job.spawn(command(spec))?;
         let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let errors = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let run = Arc::new(Run {
             id: session.run_id,
             session_id: session.id,
@@ -502,12 +842,17 @@ impl<A: RunAdapter> Supervisor<A> {
             session: session.clone(),
             job,
             pending: Mutex::default(),
+            pace: Pace::new(),
             denied: AtomicBool::new(false),
+            bridge_lost: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
             over: watch::Sender::new(false),
         });
         runs.insert(session.id, run.clone());
-        tokio::spawn(self.clone().supervise(run.clone(), child, output, pipe));
+        tokio::spawn(
+            self.clone()
+                .supervise(run.clone(), child, output, errors, pipe),
+        );
         Ok((run, input))
     }
 
@@ -516,51 +861,86 @@ impl<A: RunAdapter> Supervisor<A> {
         run: Arc<Run>,
         mut child: Child,
         output: ChildStdout,
+        errors: ChildStderr,
         pipe: NamedPipeServer,
     ) {
         let mut serving = tokio::spawn(self.clone().serve(run.clone(), pipe));
-        // Everything the run reports is saved in order. What waits is limited by OUTPUT_LIMIT.
+        // Everything the run reports is saved in order. What waits is limited by ACTIVITY_LIMIT.
         let (unsaved, waiting) = mpsc::unbounded_channel();
         tokio::spawn(self.clone().save(run.clone(), waiting));
-        let mut facts = RunFacts::default();
-        let (output, status) = tokio::join!(
-            async {
-                let output = follow(&self.adapter, &mut facts, output, &unsaved).await;
-                if output.is_none() {
-                    run.job.terminate();
-                }
-                output
+        let mut follower = Follower {
+            adapter: &self.adapter,
+            run: &run,
+            facts: RunFacts::default(),
+            activity: Activity {
+                unsaved,
+                left: ACTIVITY_LIMIT,
+                full: false,
+                late_result: vec![],
+                last_error: None,
             },
-            async {
-                let status = child.wait().await;
-                // Descendants must not outlive the run, and can hold its output open.
-                run.job.terminate();
-                status
+            drafts: Drafts {
+                sender: self.config.drafts.clone(),
+                message_id: String::new(),
+                text: String::new(),
+            },
+            doubt: None,
+        };
+        let (overdue, stderr, status) = {
+            let process = async {
+                tokio::join!(follower.follow(output), read_errors(errors), async {
+                    let status = child.wait().await;
+                    // Descendants must not outlive the run, and can hold its output open.
+                    run.job.terminate();
+                    status
+                })
+            };
+            tokio::pin!(process);
+            let limits = &self.config;
+            tokio::select! {
+                // First, so that a process that never stops printing cannot delay it.
+                biased;
+                overdue = run.pace.overdue(limits.start_limit, limits.stall_limit) => {
+                    run.job.terminate();
+                    let ((), stderr, status) = process.await;
+                    (Some(Doubt::Overdue(overdue)), stderr, status)
+                }
+                ((), stderr, status) = &mut process => (None, stderr, status),
             }
-        );
+        };
         let gone = run.job.wait_empty(self.config.exit_limit).await;
         run.over.send_replace(true);
         if timeout(self.config.exit_limit, &mut serving).await.is_err() {
             serving.abort();
         }
-        let ended = if gone {
+        let Follower {
+            mut facts,
+            activity,
+            doubt,
+            ..
+        } = follower;
+        let uncertain = run.uncertain.load(Ordering::Acquire);
+        let doubt = overdue.or(doubt).or(uncertain.then_some(Doubt::Approval));
+        if let Some(doubt) = doubt {
+            let provider = label(self.adapter.kind());
+            tracing::warn!(?doubt, "{provider} session ended with an unknown outcome");
+        }
+        let (ended, outcome, error) = if gone {
             self.forget(&run);
             let code = status.ok().and_then(|status| status.code());
-            let trusted = !run.uncertain.load(Ordering::Acquire);
-            facts.output = output.filter(|_| trusted);
-            facts.denied = run.denied.load(Ordering::Acquire);
-            let ended = self.adapter.ended(&facts, code, "");
+            facts.denied |= run.denied.load(Ordering::Acquire);
+            facts.bridge_lost |= run.bridge_lost.load(Ordering::Acquire);
+            let ended = self.adapter.ended(&facts, code, &stderr);
             self.adapter.finished(&run.session);
-            ended
+            settle(ended, doubt)
         } else {
-            (SessionState::Unknown, RunOutcome::Unknown, None)
+            let error = doubt.map(|doubt| doubt.text().into());
+            (SessionState::Unknown, RunOutcome::Unknown, error)
         };
-        let error = ended.2;
-        let error = error.map(|message| SessionEventPayload::ErrorReported { message });
         // Nothing else reports the end, so an unsaved one would leave the session active. Any
         // other refusal is final: the user has already stopped the run, whose outcome then
         // stands, or Devpulse is closing.
-        let _ = unsaved.send(error.into_iter().chain([state(ended.0, ended.1)]).collect());
+        activity.end(error, state(ended, outcome));
     }
 
     /// Saves what a run reports, in order, until its end is saved or refused.
@@ -619,6 +999,7 @@ impl<A: RunAdapter> Supervisor<A> {
 
     async fn exchange(&self, run: &Run, pipe: &mut NamedPipeServer, seen: &mut HashSet<String>) {
         let Ok(request) = receive(pipe, run.id).await else {
+            run.bridge_lost.store(true, Ordering::Release);
             run.denied.store(true, Ordering::Release);
             return;
         };
@@ -648,6 +1029,7 @@ impl<A: RunAdapter> Supervisor<A> {
         };
         let approval_id = approval.id;
         let (decide, mut decision) = oneshot::channel();
+        let _waiting = run.pace.waiting();
         // Before the request is visible, because an answer can follow at once.
         *lock(&run.pending) = Some(Pending {
             approval_id,
@@ -662,7 +1044,10 @@ impl<A: RunAdapter> Supervisor<A> {
             biased;
             decided = &mut decision => return finish(run, pipe, decided).await,
             () = sleep(self.config.approval_deadline) => WithdrawnReason::Expired,
-            _ = pipe.read_u8() => WithdrawnReason::ConnectionLost,
+            _ = pipe.read_u8() => {
+                run.bridge_lost.store(true, Ordering::Release);
+                WithdrawnReason::ConnectionLost
+            }
             () = run.ended() => WithdrawnReason::ConnectionLost,
         };
         if run.take_pending(approval_id).is_none() {
@@ -717,7 +1102,7 @@ fn command(spec: &LaunchSpec) -> Command {
         .envs(spec.env.iter().map(|(name, value)| (name, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     command
 }

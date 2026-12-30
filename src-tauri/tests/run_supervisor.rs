@@ -85,7 +85,7 @@ impl RunAdapter for TestAdapter {
         _: Option<i32>,
         _: &str,
     ) -> (SessionState, RunOutcome, Option<String>) {
-        let error = facts.output.is_none().then(|| "unreadable".into());
+        let error = facts.unreadable.then(|| "unreadable".into());
         (SessionState::Interrupted, RunOutcome::Unknown, error)
     }
 
@@ -136,6 +136,9 @@ fn limits() -> SupervisorConfig {
     SupervisorConfig {
         approval_deadline: LONG,
         exit_limit: Duration::from_secs(10),
+        start_limit: LONG,
+        stall_limit: LONG,
+        drafts: None,
     }
 }
 

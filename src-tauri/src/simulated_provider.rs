@@ -12,9 +12,10 @@ use uuid::Uuid;
 use crate::{
     approval_ipc::ApprovalRequest,
     approval_request::{Shown, present},
-    run_stream::activity,
+    run_stream::{activity, failure_text, outcome},
     run_supervisor::{
-        LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, SupervisedProvider, SupervisorConfig,
+        LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, STALL_LIMIT, START_LIMIT,
+        SupervisedProvider, SupervisorConfig,
     },
 };
 
@@ -102,6 +103,9 @@ impl SimulatedProvider {
         let limits = SupervisorConfig {
             approval_deadline: config.approval_deadline,
             exit_limit: EXIT_LIMIT,
+            start_limit: START_LIMIT,
+            stall_limit: STALL_LIMIT,
+            drafts: None,
         };
         Self::with_adapter(SimulatedAdapter(config), limits)
     }
@@ -172,10 +176,10 @@ impl RunAdapter for SimulatedAdapter {
         &self,
         facts: &RunFacts,
         code: Option<i32>,
-        _: &str,
+        stderr: &str,
     ) -> (SessionState, RunOutcome, Option<String>) {
-        let (state, outcome) = ended_as(code, facts.output.as_deref(), facts.denied);
-        (state, outcome, None)
+        let (state, outcome) = with_state(outcome(code, facts));
+        (state, outcome, failure_text(facts, stderr))
     }
 
     async fn before_input(&self) {
@@ -189,40 +193,35 @@ impl RunAdapter for SimulatedAdapter {
     }
 }
 
-/// How a run ended, from its exit code and stream. Only a complete, successful result counts
-/// as success; anything missing or unreadable leaves the outcome unknown.
+fn with_state(outcome: RunOutcome) -> (SessionState, RunOutcome) {
+    let state = match outcome {
+        RunOutcome::Succeeded | RunOutcome::Denied => SessionState::Idle,
+        RunOutcome::Failed => SessionState::Failed,
+        _ => SessionState::Interrupted,
+    };
+    (state, outcome)
+}
+
+/// How a run ended, from its exit code and its whole stream, which is absent if it could not
+/// be read. The supervisor reads the stream by itself; this applies the same rules to a
+/// stream that is already complete.
 pub fn ended_as(
     code: Option<i32>,
     output: Option<&[u8]>,
     denied: bool,
 ) -> (SessionState, RunOutcome) {
-    let unknown = (SessionState::Interrupted, RunOutcome::Unknown);
-    let Some(output) = output.and_then(|bytes| std::str::from_utf8(bytes).ok()) else {
-        return unknown;
+    let mut facts = RunFacts {
+        unreadable: output.is_none(),
+        denied,
+        ..Default::default()
     };
-    let mut result = None;
-    for line in output.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            return unknown;
-        };
-        if message["type"] == "result" {
-            result = Some(message);
+    let lines = output.unwrap_or_default().split(|byte| *byte == b'\n');
+    for line in lines.filter(|line| !line.trim_ascii().is_empty()) {
+        match serde_json::from_slice::<Value>(line) {
+            Ok(message) if message["type"] == "result" => facts.result = Some(message),
+            Ok(_) => {}
+            Err(_) => facts.unreadable = true,
         }
     }
-    let Some(result) = result else {
-        return unknown;
-    };
-    let subtype = result["subtype"].as_str().unwrap_or_default();
-    if result["is_error"] == true || subtype.starts_with("error_") {
-        return (SessionState::Failed, RunOutcome::Failed);
-    }
-    let completed = code == Some(0)
-        && subtype == "success"
-        && result["is_error"] == false
-        && result["terminal_reason"] == "completed";
-    match (completed, denied) {
-        (false, _) => unknown,
-        (true, true) => (SessionState::Idle, RunOutcome::Denied),
-        (true, false) => (SessionState::Idle, RunOutcome::Succeeded),
-    }
+    with_state(outcome(code, &facts))
 }
