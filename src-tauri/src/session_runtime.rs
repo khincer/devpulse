@@ -114,8 +114,17 @@ pub(crate) async fn forward_changes(
             change = changes.recv(), if open => match change {
                 Some(project) => {
                     let now = Instant::now();
-                    let earliest = shown.get(&project).map_or(now, |at| *at + CHANGE_INTERVAL);
-                    due.entry(project).or_insert(earliest.max(now));
+                    match shown.get(&project).map(|at| *at + CHANGE_INTERVAL) {
+                        Some(earliest) if earliest > now => {
+                            due.entry(project).or_insert(earliest);
+                        }
+                        // One that is due is told below, so that it never comes twice.
+                        _ if due.contains_key(&project) => {}
+                        _ => {
+                            shown.insert(project, now);
+                            show(project);
+                        }
+                    }
                 }
                 None => open = false,
             },
