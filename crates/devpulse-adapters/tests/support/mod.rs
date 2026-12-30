@@ -178,6 +178,8 @@ impl Fixture {
 #[derive(Default)]
 pub struct Script {
     pub durable: bool,
+    /// How long starts and resumes may take, if not the default.
+    pub launch_timeout: Option<std::time::Duration>,
     /// Acts as the Claude provider instead of the simulation.
     pub claude: bool,
     /// The action happens, but its acknowledgment never arrives.
@@ -290,6 +292,11 @@ impl SessionProvider for ScriptedProvider {
         } else {
             SessionProviderKind::Simulation
         }
+    }
+
+    fn launch_timeout(&self) -> std::time::Duration {
+        let limit = self.script(|s| s.launch_timeout);
+        limit.unwrap_or(PROVIDER_TIMEOUT)
     }
 
     async fn dispatch(

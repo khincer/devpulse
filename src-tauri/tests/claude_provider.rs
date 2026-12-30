@@ -10,7 +10,7 @@ use devpulse_adapters::SqliteProjectRepository;
 use devpulse_core::*;
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
-    claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, remove_leftovers},
+    claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, LaunchLimits, remove_leftovers},
     run_supervisor::{
         LaunchSpec, Refusal, RunAdapter, RunDraft, SupervisedProvider, SupervisorConfig,
     },
@@ -96,6 +96,7 @@ fn config(repo: &SqliteProjectRepository, work: &Path) -> ClaudeConfig {
         helper: env!("CARGO_BIN_EXE_devpulse-approvals").into(),
         work: work.into(),
         stored: Arc::new(repo.clone()),
+        limits: LaunchLimits::default(),
     }
 }
 
@@ -1135,6 +1136,146 @@ async fn the_program_is_checked_again_at_every_launch() {
     assert_eq!(ending(&ended), IDLE_FAILED);
     let text = "Claude Code could not be checked, so it was not started.";
     assert_eq!(world.errors(&ended).await, [text]);
+}
+
+// A slow check
+
+const SLOW: &str = "Claude Code took too long to check, so it was not started. Try again.";
+
+/// A copy of the fake CLI that only one test uses.
+struct Program {
+    path: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Program {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude.exe");
+        fs::copy(env!("CARGO_BIN_EXE_devpulse-fake-claude"), &path).unwrap();
+        Self { path, _dir: dir }
+    }
+
+    /// Makes every check of the version take this long.
+    fn delay(&self, delay: Duration) {
+        let file = self.path.with_extension("delay");
+        fs::write(file, delay.as_millis().to_string()).unwrap();
+    }
+
+    /// Nothing checks or runs the program.
+    async fn released(&self) {
+        eventually("the program to be released", || async {
+            File::options().write(true).open(&self.path).ok()
+        })
+        .await;
+    }
+
+    async fn being_checked(&self) {
+        eventually("the program to be checked", || async {
+            File::options().write(true).open(&self.path).err()
+        })
+        .await;
+    }
+
+    async fn world(&self, prepare: Option<Duration>) -> World {
+        let source = CliSource::Test(self.path.clone());
+        let world = World::with(1, limits(), |config| {
+            config.cli = source;
+            config.limits.prepare = prepare.unwrap_or(config.limits.prepare);
+        });
+        world.await
+    }
+}
+
+fn start_in_background(
+    world: &World,
+) -> tokio::task::JoinHandle<Result<CodingSession, SessionError>> {
+    let (service, project) = (world.service.clone(), &world.projects[0]);
+    let (id, task) = (project.id, project.task);
+    let start = CommandKind::Start {
+        prompt: "hello".into(),
+    };
+    tokio::spawn(async move {
+        service
+            .execute(id, Some(task), None, Uuid::new_v4(), start, now())
+            .await
+    })
+}
+
+#[tokio::test]
+async fn a_check_that_takes_too_long_is_refused_and_can_be_retried() {
+    let program = Program::new();
+    program.delay(LONG);
+    let world = program.world(Some(Duration::from_secs(4))).await;
+
+    let ended = world.start("hello").await;
+
+    assert_eq!(ending(&ended), IDLE_FAILED);
+    assert_eq!(world.errors(&ended).await, [SLOW]);
+    program.released().await;
+    world.assert_nothing_left().await;
+    program.delay(Duration::ZERO);
+    world.resume(&ended, "hello").await;
+    assert_eq!(ending(&world.settled(&ended).await), SUCCEEDED);
+}
+
+#[tokio::test]
+async fn a_start_may_take_longer_than_other_commands() {
+    let program = Program::new();
+    program.delay(PROVIDER_TIMEOUT + Duration::from_millis(500));
+    let world = program.world(None).await;
+    let began = std::time::Instant::now();
+    let started = world.start("hello").await;
+    assert!(began.elapsed() > PROVIDER_TIMEOUT);
+    assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
+    let limits = LaunchLimits::default();
+    assert!(limits.launch >= limits.prepare + PROVIDER_TIMEOUT);
+}
+
+#[tokio::test]
+async fn a_start_can_be_stopped_during_a_slow_check() {
+    let program = Program::new();
+    program.delay(LONG);
+    let world = program.world(None).await;
+    let start = start_in_background(&world);
+    program.being_checked().await;
+    let project = world.projects[0].id;
+    let session = world.repo.list_sessions(project, None).await.unwrap();
+
+    let began = std::time::Instant::now();
+    let stopped = world.stop(&session[0]).await;
+
+    assert!(began.elapsed() < PROVIDER_TIMEOUT);
+    let cancelled = (SessionState::Interrupted, RunOutcome::Cancelled);
+    assert_eq!(ending(&stopped), cancelled);
+    assert_eq!(start.await.unwrap(), Err(SessionError::Unavailable));
+    assert_eq!(ending(&world.session(&stopped).await), cancelled);
+    program.released().await;
+    world.assert_nothing_left().await;
+    program.delay(Duration::ZERO);
+    world.resume(&stopped, "hello").await;
+    assert_eq!(ending(&world.settled(&stopped).await), SUCCEEDED);
+}
+
+#[test]
+fn closing_the_app_does_not_wait_for_a_slow_check() {
+    let program = Program::new();
+    program.delay(LONG);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let world = runtime.block_on(async {
+        let world = program.world(None).await;
+        start_in_background(&world);
+        program.being_checked().await;
+        world
+    });
+
+    let began = std::time::Instant::now();
+    drop(runtime);
+
+    assert!(began.elapsed() < PROVIDER_TIMEOUT);
+    let checked = tokio::runtime::Runtime::new().unwrap();
+    checked.block_on(program.released());
+    assert_eq!(run_folders(&world.work), 0);
 }
 
 // Leftovers

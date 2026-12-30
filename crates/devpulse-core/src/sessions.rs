@@ -273,6 +273,12 @@ pub trait SessionRepository: Send + Sync {
 #[async_trait]
 pub trait SessionProvider: Send + Sync {
     fn kind(&self) -> SessionProviderKind;
+    /// How long a start or resume may take. Every other call is limited to
+    /// [`PROVIDER_TIMEOUT`]. After this, what the provider did is unknown, so a provider that
+    /// can say that nothing was launched must do so earlier.
+    fn launch_timeout(&self) -> std::time::Duration {
+        crate::PROVIDER_TIMEOUT
+    }
     async fn dispatch(
         &self,
         o: SessionOperation,

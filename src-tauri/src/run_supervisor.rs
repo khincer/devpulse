@@ -87,6 +87,12 @@ impl From<io::Error> for Refusal {
 pub trait RunAdapter: Send + Sync + 'static {
     fn kind(&self) -> SessionProviderKind;
 
+    /// How long a start may take, from its preparation until its prompt is written. See
+    /// [`SessionProvider::launch_timeout`].
+    fn launch_timeout(&self) -> Duration {
+        PROVIDER_TIMEOUT
+    }
+
     /// Prepares the run without starting it. No other start of the session is prepared at the
     /// same time. It can be dropped at any await, for example by a stop. It must then remove
     /// what it created, as it must when it refuses, because [`Self::finished`] is not called.
@@ -478,6 +484,10 @@ impl<A: RunAdapter> Drop for SupervisedProvider<A> {
 impl<A: RunAdapter> SessionProvider for SupervisedProvider<A> {
     fn kind(&self) -> SessionProviderKind {
         self.0.adapter.kind()
+    }
+
+    fn launch_timeout(&self) -> Duration {
+        self.0.adapter.launch_timeout()
     }
 
     async fn dispatch(

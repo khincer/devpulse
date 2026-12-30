@@ -21,7 +21,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--version") => {
-            println!("{VERSION} (Claude Code)");
+            if let Some(delay) = beside("delay").and_then(|text| text.parse().ok()) {
+                sleep(Duration::from_millis(delay));
+            }
+            let version = beside("version").unwrap_or(VERSION.into());
+            println!("{version} (Claude Code)");
             ExitCode::SUCCESS
         }
         Some("--child") => wait_forever(),
@@ -30,6 +34,12 @@ fn main() -> ExitCode {
             ExitCode::from(99)
         }),
     }
+}
+
+/// A setting for `--version`, which gets no prompt: the file beside this program with its name
+/// and this extension.
+fn beside(extension: &str) -> Option<String> {
+    fs::read_to_string(std::env::current_exe().ok()?.with_extension(extension)).ok()
 }
 
 fn run(args: &[String]) -> Outcome<ExitCode> {

@@ -19,7 +19,11 @@ use async_trait::async_trait;
 use devpulse_adapters::local_drive;
 use devpulse_core::*;
 use serde_json::{Value, json};
-use tokio::{runtime::Handle, task::spawn_blocking, time::sleep};
+use tokio::{
+    runtime::Handle,
+    task::spawn_blocking,
+    time::{sleep, timeout},
+};
 use uuid::Uuid;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -38,6 +42,7 @@ use crate::{
 
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
 const NOT_STARTED: &str = "Claude could not be started. Try again.";
+const SLOW: &str = "Claude Code took too long to check, so it was not started. Try again.";
 const NOT_ALLOWED: &str = "Claude is not allowed to work in this project.";
 const MOVED: &str = "The project folder is not where it was when you allowed Claude to work in it.";
 const PROJECT_BUSY: &str =
@@ -120,6 +125,27 @@ pub struct ClaudeConfig {
     /// Holds one private folder for each run, and nothing else.
     pub work: PathBuf,
     pub stored: Arc<dyn StoredProjects>,
+    pub limits: LaunchLimits,
+}
+
+/// How long a start may take.
+#[derive(Debug, Clone, Copy)]
+pub struct LaunchLimits {
+    /// Until everything is checked. After this, the start is refused and can be tried again.
+    pub prepare: Duration,
+    /// Until the prompt is written. After this, nobody knows whether Claude got it, so this
+    /// must leave enough time to create the process.
+    pub launch: Duration,
+}
+
+impl Default for LaunchLimits {
+    /// The first check after Windows starts reads the whole program, over 300 MB.
+    fn default() -> Self {
+        Self {
+            prepare: Duration::from_secs(15),
+            launch: Duration::from_secs(20),
+        }
+    }
 }
 
 pub struct ClaudeAdapter {
@@ -206,6 +232,56 @@ impl ClaudeAdapter {
             Ok(runtime) => drop(runtime.spawn(remove_with_retries(folder))),
             Err(_) => drop(remove_folder(&folder)),
         }
+    }
+
+    /// Checks everything and writes the private folder. Can be dropped at any await.
+    async fn prepare(
+        &self,
+        session: &CodingSession,
+        prompt: &str,
+        pipe: &str,
+    ) -> Result<LaunchSpec, Refusal> {
+        let mut preparing = self.admit(session)?;
+        let conversation = session.external_id.as_deref();
+        let conversation = conversation.ok_or(Refusal::new("the session has no conversation"))?;
+        let projects = self.config.stored.projects().await?;
+        let root = self.allowed_root(session, &projects).await?;
+        let opened = spawn_blocking(move || open_root(&root)).await;
+        let (folder, held_folder) =
+            opened.map_err(|_| Refusal::new("the folder check failed"))??;
+        if !self.config.helper.is_file() {
+            return Err(refusal(
+                "the approval helper is missing",
+                "A part of Devpulse is missing. Install Devpulse again.",
+            ));
+        }
+        fs::create_dir_all(&self.config.work)?;
+        let lookup = Lookup {
+            env: Variables::from_iter(std::env::vars_os()),
+            project_roots: projects
+                .into_iter()
+                .map(|project| project.root_path)
+                .collect(),
+            folder: self.config.work.clone(),
+        };
+        let cli = self.cli(&lookup).await.map_err(not_usable)?;
+
+        // Last and without waiting in between, so that nothing can interrupt it half done.
+        let files = self.write_run_folder(session.run_id, pipe)?;
+        if let Some(run) = self.live().get_mut(&session.run_id) {
+            run.version = cli.version.clone();
+            run.folder = folder.clone();
+            run.files = files;
+        }
+        preparing.launched = true;
+        Ok(LaunchSpec {
+            args: self.arguments(session, conversation),
+            env: child_environment(&lookup.env, &cli),
+            cwd: folder.into(),
+            stdin: prompt.into(),
+            program: cli.path,
+            held: vec![cli.file, held_folder],
+        })
     }
 
     /// Finds, checks and holds the program.
@@ -326,53 +402,23 @@ impl RunAdapter for ClaudeAdapter {
         SessionProviderKind::Claude
     }
 
+    fn launch_timeout(&self) -> Duration {
+        self.config.limits.launch
+    }
+
     async fn launch(
         &self,
         session: &CodingSession,
         prompt: &str,
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal> {
-        let mut preparing = self.admit(session)?;
-        let conversation = session.external_id.as_deref();
-        let conversation = conversation.ok_or(Refusal::new("the session has no conversation"))?;
-        let projects = self.config.stored.projects().await?;
-        let root = self.allowed_root(session, &projects).await?;
-        let opened = spawn_blocking(move || open_root(&root)).await;
-        let (folder, held_folder) =
-            opened.map_err(|_| Refusal::new("the folder check failed"))??;
-        if !self.config.helper.is_file() {
-            return Err(refusal(
-                "the approval helper is missing",
-                "A part of Devpulse is missing. Install Devpulse again.",
-            ));
-        }
-        fs::create_dir_all(&self.config.work)?;
-        let lookup = Lookup {
-            env: Variables::from_iter(std::env::vars_os()),
-            project_roots: projects
-                .into_iter()
-                .map(|project| project.root_path)
-                .collect(),
-            folder: self.config.work.clone(),
-        };
-        let cli = self.cli(&lookup).await.map_err(not_usable)?;
-
-        // Last and without waiting in between, so that nothing can interrupt it half done.
-        let files = self.write_run_folder(session.run_id, pipe)?;
-        if let Some(run) = self.live().get_mut(&session.run_id) {
-            run.version = cli.version.clone();
-            run.folder = folder.clone();
-            run.files = files;
-        }
-        preparing.launched = true;
-        Ok(LaunchSpec {
-            args: self.arguments(session, conversation),
-            env: child_environment(&lookup.env, &cli),
-            cwd: folder.into(),
-            stdin: prompt.into(),
-            program: cli.path,
-            held: vec![cli.file, held_folder],
-        })
+        let prepared = timeout(
+            self.config.limits.prepare,
+            self.prepare(session, prompt, pipe),
+        );
+        prepared
+            .await
+            .unwrap_or_else(|_| Err(refusal("the check took too long", SLOW)))
     }
 
     fn not_started(&self) -> (SessionState, Option<&'static str>) {

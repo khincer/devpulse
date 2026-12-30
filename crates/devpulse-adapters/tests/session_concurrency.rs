@@ -72,6 +72,45 @@ async fn an_unanswered_start_is_unknown_after_five_seconds_and_is_never_resent()
 }
 
 #[tokio::test]
+async fn only_starts_and_resumes_may_take_as_long_as_their_provider_asks() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let service = f.service(provider.clone());
+    provider.script(|s| s.launch_timeout = Some(Duration::from_secs(20)));
+    let hang = |hang| provider.script(|s| (s.hang_dispatch, s.skip_wait) = (hang, hang));
+    let assert_waited = |began: tokio::time::Instant, seconds| {
+        let waited = began.elapsed();
+        let limit = Duration::from_secs(seconds);
+        assert!(waited >= limit && waited < limit + Duration::from_secs(5));
+    };
+
+    hang(true);
+    let began = tokio::time::Instant::now();
+    launch(&f, &service, Uuid::new_v4()).await.unwrap_err();
+    assert_waited(began, 20);
+
+    hang(false);
+    let session = only_session(&f).await;
+    f.run(&service, session.id, CommandKind::Stop)
+        .await
+        .unwrap();
+    hang(true);
+    let began = tokio::time::Instant::now();
+    let resumed = f.run(&service, session.id, resume("Go on")).await;
+    assert_eq!(resumed, Err(SessionError::Unavailable));
+    assert_waited(began, 20);
+
+    hang(false);
+    let session = launch(&f, &service, Uuid::new_v4()).await.unwrap();
+    let approval = f.snapshot(session.id).await.approvals.remove(0);
+    hang(true);
+    let began = tokio::time::Instant::now();
+    let answered = f.run(&service, session.id, reply(&approval, Decision::Once));
+    assert_eq!(answered.await, Err(SessionError::Unavailable));
+    assert_waited(began, 5);
+}
+
+#[tokio::test]
 async fn what_a_timed_out_start_did_is_applied_once() {
     let f = Fixture::new().await;
     let provider = ScriptedProvider::durable();

@@ -11,14 +11,16 @@ use std::{
 use tokio::sync::{MutexGuard, RwLock, oneshot, watch};
 use uuid::Uuid;
 
-const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a provider may take to answer, unless [`SessionProvider::launch_timeout`] says more.
+pub const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// Milliseconds between attempts to save a report. A run reports its end only once.
 const STORAGE_RETRIES: [u64; 4] = [100, 200, 400, 800];
 
 async fn bounded<T>(
+    limit: Duration,
     request: impl Future<Output = Result<T, SessionError>>,
 ) -> Result<T, SessionError> {
-    tokio::time::timeout(PROVIDER_TIMEOUT, request)
+    tokio::time::timeout(limit, request)
         .await
         .unwrap_or(Err(SessionError::Unavailable))
 }
@@ -52,13 +54,14 @@ impl SessionTurn {
     /// that like a timeout: the provider may or may not have acted.
     async fn unless_stopped<T>(
         &self,
+        limit: Duration,
         request: impl Future<Output = Result<T, SessionError>>,
     ) -> Result<T, SessionError> {
         let mut stops = self.waiting_stops.subscribe();
         tokio::select! {
             biased;
             _ = stops.wait_for(|stops| *stops > 0) => Err(SessionError::Unavailable),
-            result = bounded(request) => result,
+            result = bounded(limit, request) => result,
         }
     }
 }
@@ -197,10 +200,16 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         recorded();
         let session = self.current(&operation).await?;
         let dispatch = self.provider.dispatch(operation.clone(), session);
+        let limit = match kind {
+            CommandKind::Start { .. } | CommandKind::Resume { .. } => {
+                self.provider.launch_timeout()
+            }
+            _ => PROVIDER_TIMEOUT,
+        };
         let answer = if stop {
-            bounded(dispatch).await
+            bounded(limit, dispatch).await
         } else {
-            turn.unless_stopped(dispatch).await
+            turn.unless_stopped(limit, dispatch).await
         };
         let result = match answer {
             Ok(events) => {
@@ -302,7 +311,7 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 continue;
             }
             let inspect = self.provider.inspect(operation, session);
-            match turn.unless_stopped(inspect).await {
+            match turn.unless_stopped(PROVIDER_TIMEOUT, inspect).await {
                 Ok(truth) if truth.status == TruthStatus::Applied => {
                     match self.repository.apply(id, truth.events, now.into()).await {
                         Err(SessionError::Storage) => return Err(SessionError::Storage),
@@ -336,7 +345,7 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 events: vec![],
             };
             let truth = turn
-                .unless_stopped(self.provider.inspect_session(session))
+                .unless_stopped(PROVIDER_TIMEOUT, self.provider.inspect_session(session))
                 .await
                 .unwrap_or_else(|_| unknown());
             match self
