@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub const NOW: &str = "2026-12-22T12:00:00Z";
@@ -418,5 +419,215 @@ impl SessionProvider for ScriptedProvider {
 
     fn permissions_durable(&self) -> bool {
         self.script(|s| s.durable)
+    }
+}
+
+/// Stops one command beside its `prepare`, until the test lets it go on.
+struct Pause {
+    applies: fn(&CommandKind) -> bool,
+    after: bool,
+    reached: Arc<Notify>,
+    go: Arc<Notify>,
+}
+
+impl Pause {
+    async fn hold(&self) {
+        self.reached.notify_one();
+        self.go.notified().await;
+    }
+}
+
+/// The real repository, with moments and failures that a test chooses.
+#[derive(Clone)]
+pub struct Interposed {
+    pub repo: SqliteProjectRepository,
+    pause: Arc<Mutex<Option<Pause>>>,
+    /// The sessions of this provider cannot be recovered.
+    broken: Arc<Mutex<Option<SessionProviderKind>>>,
+}
+
+impl Interposed {
+    pub fn new(repo: &SqliteProjectRepository) -> Self {
+        Self {
+            repo: repo.clone(),
+            pause: Arc::default(),
+            broken: Arc::default(),
+        }
+    }
+
+    /// Holds the next matching command right before or after it is prepared. Returns what tells
+    /// that it is held, and what lets it go on.
+    pub fn hold_next(
+        &self,
+        applies: fn(&CommandKind) -> bool,
+        after: bool,
+    ) -> (Arc<Notify>, Arc<Notify>) {
+        let (reached, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *self.pause.lock().unwrap() = Some(Pause {
+            applies,
+            after,
+            reached: reached.clone(),
+            go: go.clone(),
+        });
+        (reached, go)
+    }
+
+    pub fn break_recovery_of(&self, provider: Option<SessionProviderKind>) {
+        *self.broken.lock().unwrap() = provider;
+    }
+}
+
+#[async_trait]
+impl SessionRepository for Interposed {
+    async fn grant(
+        &self,
+        p: Uuid,
+        provider: SessionProviderKind,
+    ) -> Result<Option<SessionGrant>, SessionError> {
+        self.repo.grant(p, provider).await
+    }
+    async fn set_grant(
+        &self,
+        p: Uuid,
+        provider: SessionProviderKind,
+        enabled: bool,
+        root: String,
+        disclosure_version: i64,
+    ) -> Result<Option<SessionGrant>, SessionError> {
+        self.repo
+            .set_grant(p, provider, enabled, root, disclosure_version)
+            .await
+    }
+    async fn list_sessions(
+        &self,
+        p: Uuid,
+        t: Option<Uuid>,
+    ) -> Result<Vec<CodingSession>, SessionError> {
+        self.repo.list_sessions(p, t).await
+    }
+    async fn link_task(&self, p: Uuid, t: Uuid, s: Uuid) -> Result<(), SessionError> {
+        self.repo.link_task(p, t, s).await
+    }
+    async fn prepare(
+        &self,
+        p: Uuid,
+        provider: SessionProviderKind,
+        s: Option<Uuid>,
+        t: Option<Uuid>,
+        key: Uuid,
+        g: Uuid,
+        kind: CommandKind,
+        now: String,
+    ) -> Result<SessionOperation, SessionError> {
+        let pause = self
+            .pause
+            .lock()
+            .unwrap()
+            .take_if(|pause| (pause.applies)(&kind));
+        if let Some(pause) = &pause
+            && !pause.after
+        {
+            pause.hold().await;
+        }
+        let prepared = self
+            .repo
+            .prepare(p, provider, s, t, key, g, kind, now)
+            .await;
+        if let Some(pause) = &pause
+            && pause.after
+        {
+            pause.hold().await;
+        }
+        prepared
+    }
+    async fn mark_dispatching(&self, id: Uuid) -> Result<(), SessionError> {
+        self.repo.mark_dispatching(id).await
+    }
+    async fn apply(
+        &self,
+        id: Uuid,
+        events: Vec<ProviderEvent>,
+        now: String,
+    ) -> Result<(), SessionError> {
+        self.repo.apply(id, events, now).await
+    }
+    async fn ingest(
+        &self,
+        session: Uuid,
+        run: Uuid,
+        events: Vec<ProviderEvent>,
+        now: String,
+    ) -> Result<(), SessionError> {
+        self.repo.ingest(session, run, events, now).await
+    }
+    async fn cancel_prepared(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        self.repo.cancel_prepared(id, now).await
+    }
+    async fn mark_not_dispatched(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        self.repo.mark_not_dispatched(id, now).await
+    }
+    async fn mark_uncertain(&self, id: Uuid, now: String) -> Result<(), SessionError> {
+        self.repo.mark_uncertain(id, now).await
+    }
+    async fn pending_operations(&self) -> Result<Vec<SessionOperation>, SessionError> {
+        self.repo.pending_operations().await
+    }
+    async fn recovery_sessions(&self) -> Result<Vec<CodingSession>, SessionError> {
+        self.repo.recovery_sessions().await
+    }
+    async fn reconcile_session(
+        &self,
+        id: Uuid,
+        truth: ProviderTruth,
+        now: String,
+    ) -> Result<(), SessionError> {
+        let broken = *self.broken.lock().unwrap();
+        let sessions = self.repo.recovery_sessions().await?;
+        if sessions
+            .iter()
+            .any(|s| s.id == id && Some(s.provider) == broken)
+        {
+            return Err(SessionError::Storage);
+        }
+        self.repo.reconcile_session(id, truth, now).await
+    }
+    async fn snapshot(&self, p: Uuid, s: Uuid) -> Result<SessionSnapshot, SessionError> {
+        self.repo.snapshot(p, s).await
+    }
+    async fn page(
+        &self,
+        p: Uuid,
+        c: SessionCursor,
+        limit: u32,
+    ) -> Result<SessionPage, SessionError> {
+        self.repo.page(p, c, limit).await
+    }
+    async fn prompts(
+        &self,
+        p: Uuid,
+        s: Uuid,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<SessionPromptPage, SessionError> {
+        self.repo.prompts(p, s, after, limit).await
+    }
+    async fn titles(&self, p: Uuid) -> Result<Vec<SessionTitle>, SessionError> {
+        self.repo.titles(p).await
+    }
+    async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
+        self.repo.list_approvals().await
+    }
+    async fn reply_outcome(
+        &self,
+        s: Uuid,
+        approval: Uuid,
+    ) -> Result<Option<ReplyOutcome>, SessionError> {
+        self.repo.reply_outcome(s, approval).await
+    }
+    async fn delete_session(&self, p: Uuid, s: Uuid) -> Result<(), SessionError> {
+        self.repo.delete_session(p, s).await
+    }
+    async fn delete_expired_claude_sessions(&self, before: String) -> Result<u64, SessionError> {
+        self.repo.delete_expired_claude_sessions(before).await
     }
 }

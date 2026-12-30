@@ -68,6 +68,7 @@ vi.mock("../desktop", () => ({ desktop: {
     const approval = backend.approvals.find((item) => item.id === id);
     if (approval) approval.state = "resolved";
     backend.sessions[0].state = "idle";
+    return { status: decision === "once" ? "applied" : "denied" };
   },
   stopCodingSession: async (_p: string, _s: string, key: string) => {
     backend.stops.push(key);
@@ -75,7 +76,7 @@ vi.mock("../desktop", () => ({ desktop: {
     backend.resuming?.(coded("Session information is unavailable.", "unavailable"));
     backend.sessions[0].state = "interrupted";
   },
-  resumeSimulatedSession: async (_p: string, _s: string, key: string, prompt: string) => {
+  resumeCodingSession: async (_p: string, _s: string, key: string, prompt: string) => {
     backend.resumes.push({ key, prompt });
     if (backend.actionFailure) throw backend.actionFailure;
     if (backend.holdResume) {

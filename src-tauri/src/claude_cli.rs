@@ -24,8 +24,7 @@ use std::{
 };
 
 use devpulse_adapters::local_drive;
-use serde::{Deserialize, Serialize};
-use specta::Type;
+use serde::Deserialize;
 use tokio::{io::AsyncReadExt, process::Command, task::spawn_blocking, time::timeout};
 use windows_sys::Win32::{
     Foundation::{
@@ -49,10 +48,9 @@ use windows_sys::Win32::{
     Storage::FileSystem::{FILE_SHARE_READ, GetFinalPathNameByHandleW},
 };
 
+pub use crate::claude_readiness::{ClaudeReadiness, ReadinessState, VERIFIED_VERSIONS};
 use crate::process_job::ProcessJob;
 
-/// The versions that `scripts/claude-conformance` has passed with.
-pub const VERIFIED_VERSIONS: &[&str] = &["2.1.350"];
 const SIGNER: &str = "Anthropic, PBC";
 const TIME_LIMIT: Duration = Duration::from_secs(10);
 const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -83,33 +81,6 @@ const FIXED: [(&str, &str); 7] = [
     // Windows otherwise looks for a program named without a path in the project first.
     ("NoDefaultCurrentDirectoryInExePath", "1"),
 ];
-
-/// Never contains the email, organization, plan or path of the program.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
-pub struct ClaudeReadiness {
-    pub state: ReadinessState,
-    /// The installed version, once a trusted program reported it.
-    pub version: Option<String>,
-    pub verified_version: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ReadinessState {
-    GateClosed,
-    NotInstalled,
-    UnsupportedInstall,
-    UntrustedExecutable,
-    VersionNotVerified,
-    NotSignedIn,
-    UnsupportedSignIn,
-    HelperMissing,
-    /// `CLAUDE_CONFIG_DIR` names a folder that Devpulse cannot use. Ignoring it would select
-    /// another sign-in than the user configured.
-    UnsupportedConfigFolder,
-    CheckFailed,
-    Ready,
-}
 
 pub type Variables = Vec<(OsString, OsString)>;
 
@@ -248,9 +219,8 @@ impl Checks {
             Err(refused) => (refused.state, refused.version),
         };
         ClaudeReadiness {
-            state,
             version,
-            verified_version: VERIFIED_VERSIONS.join(", "),
+            ..state.into()
         }
     }
 

@@ -33,6 +33,7 @@ use crate::{
     process_job::ProcessJob,
     run_approvals::Pending,
     run_output::{Doubt, Follower, settle},
+    run_slots::{RunSlot, RunSlots},
     run_stream::{is_failure, read_errors},
 };
 pub use crate::{
@@ -207,6 +208,8 @@ pub struct SupervisorConfig {
     pub stall_limit: Duration,
     /// Receives text while it is written. A draft is lost when this is full.
     pub drafts: Option<mpsc::Sender<RunDraft>>,
+    /// Limits the live runs of all providers that share it.
+    pub slots: RunSlots,
 }
 
 /// Something a run did by itself. The run waits until `recorded` says whether it was stored.
@@ -296,6 +299,8 @@ pub(crate) struct Run {
     /// the provider reports afterwards cannot be trusted.
     pub(crate) uncertain: AtomicBool,
     pub(crate) over: watch::Sender<bool>,
+    /// Counts the run until it is finished.
+    slot: Mutex<Option<RunSlot>>,
     /// Tells the adapter once that the run is finished.
     finished: Once,
 }
@@ -355,6 +360,10 @@ impl<A: RunAdapter> SupervisedProvider<A> {
     ) -> Result<Vec<SessionEventPayload>, SessionError> {
         // First, so that a start which loses never prepares, writes or removes anything.
         let reservation = Reservation::new(&self.0.runs, session)?;
+        let slot = match self.0.config.slots.take(session.project_id) {
+            Ok(slot) => slot,
+            Err(text) => return Ok(self.too_many(text)),
+        };
         let mut stopped = reservation.reserved.stopped.subscribe();
         let prepared = tokio::select! {
             biased;
@@ -366,7 +375,7 @@ impl<A: RunAdapter> SupervisedProvider<A> {
             Err(refusal) => return Ok(self.not_started(refusal)),
         };
         // Nothing can interrupt a start between here and the supervision of its process.
-        let spawned = self.0.spawn(session, &spec, &endpoint);
+        let spawned = self.0.spawn(session, &spec, &endpoint, slot);
         // Before `finished`, which could not remove files that are still open.
         drop(spec.held);
         let (run, mut input) = match spawned {
@@ -412,6 +421,18 @@ impl<A: RunAdapter> SupervisedProvider<A> {
         let error = text.map(|message| SessionEventPayload::ErrorReported { message });
         let ended = state(stands, RunOutcome::Failed);
         error.into_iter().chain([ended]).collect()
+    }
+
+    /// The session can be continued once another run is done, whatever its provider makes of
+    /// other failures.
+    fn too_many(&self, text: &str) -> Vec<SessionEventPayload> {
+        let provider = label(self.0.adapter.kind());
+        tracing::warn!("{provider} session not started: too many live runs");
+        let message = text.into();
+        vec![
+            SessionEventPayload::ErrorReported { message },
+            state(SessionState::Idle, RunOutcome::Failed),
+        ]
     }
 
     async fn stop(
@@ -577,8 +598,10 @@ impl<A: RunAdapter> Supervisor<A> {
     /// next run finds the rest released.
     fn finish(&self, run: &Run) {
         // A second caller waits here until the first is done.
-        run.finished
-            .call_once(|| self.adapter.finished(&run.session));
+        run.finished.call_once(|| {
+            self.adapter.finished(&run.session);
+            drop(lock(&run.slot).take());
+        });
         let mut runs = lock(&self.runs);
         if matches!(runs.get(&run.session_id), Some(Slot::Live(live)) if live.id == run.id) {
             runs.remove(&run.session_id);
@@ -592,6 +615,7 @@ impl<A: RunAdapter> Supervisor<A> {
         session: &CodingSession,
         spec: &LaunchSpec,
         endpoint: &ApprovalEndpoint,
+        slot: RunSlot,
     ) -> io::Result<(Arc<Run>, ChildStdin)> {
         let pipe = endpoint.listen()?;
         let job = ProcessJob::new()?;
@@ -613,6 +637,7 @@ impl<A: RunAdapter> Supervisor<A> {
             ending: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
             over: watch::Sender::new(false),
+            slot: Mutex::new(Some(slot)),
             finished: Once::new(),
         });
         // Takes the place of the reservation. Before supervision, which removes it again.

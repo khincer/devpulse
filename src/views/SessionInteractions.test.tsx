@@ -15,9 +15,13 @@ const simulation = vi.hoisted(() => ({
 vi.mock("../desktop", () => ({desktop: {
   listProjects: async () => [{id: "p", name: "Fixture", root_path: "\\\\?\\D:\\fixture", trusted: simulation.trusted}],
   getSessionGrant: async () => simulation.enabled ? {project_id: "p", generation: "g", root: "D:/fixture"} : null,
-  setSessionEnabled: async (_p: string, enabled: boolean) => {simulation.enabled = enabled;},
+  setSessionEnabled: async (_p: string, provider: string, enabled: boolean, version: number) => {
+    expect([provider, version]).toEqual(["fake", 0]);
+    simulation.enabled = enabled;
+  },
   listCodingSessions: async (_p: string, task: string | null) => simulation.sessions.filter(s => !task || s.task === task),
-  startSimulatedSession: async (_p: string, task: string, key: string) => {
+  startCodingSession: async (_p: string, task: string, provider: string, key: string) => {
+    expect(provider).toBe("fake");
     simulation.keys.push(key);
     if (simulation.startError) throw simulation.startError;
     if (simulation.conflict) {

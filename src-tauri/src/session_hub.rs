@@ -1,0 +1,261 @@
+//! Owns one session service for each provider and passes every command on to the provider that
+//! the session was started with. Also decides whether Claude may be used at all.
+use std::{ffi::OsStr, future::Future, pin::Pin, sync::Arc};
+
+use devpulse_core::*;
+use uuid::Uuid;
+
+use crate::{
+    claude_readiness::{ClaudeReadiness, ReadinessState},
+    session_runtime::stop_active,
+};
+
+/// Whether this version of Devpulse lets users run Claude.
+pub const LIVE_CLAUDE: bool = false;
+
+pub type ProviderService<R> = SessionService<R, Box<dyn SessionProvider>>;
+type Checking = Pin<Box<dyn Future<Output = ClaudeReadiness> + Send>>;
+/// Looks at the installed Claude Code, which starts it.
+pub type ReadinessCheck = Box<dyn Fn() -> Checking + Send + Sync>;
+
+/// What a command is for.
+pub enum Target {
+    /// A session that does not exist yet.
+    New {
+        provider: SessionProviderKind,
+        task_id: Uuid,
+    },
+    /// The provider of an existing session is always the stored one.
+    Session(Uuid),
+}
+
+pub struct SessionHub<R> {
+    repository: R,
+    /// At most one for each provider.
+    services: Vec<Arc<ProviderService<R>>>,
+    claude_open: bool,
+    check_claude: ReadinessCheck,
+}
+
+/// Whether Claude may be used: in a version that offers it, or for tests in a debug build with
+/// its own data folder. The last two are the values of `DEVPULSE_DATA_DIR` and
+/// `DEVPULSE_LIVE_CLAUDE`.
+pub fn is_open(
+    live: bool,
+    debug_build: bool,
+    data_dir: Option<&OsStr>,
+    requested: Option<&OsStr>,
+) -> bool {
+    let isolated = data_dir.is_some_and(|folder| !folder.is_empty());
+    live || (debug_build && isolated && requested == Some(OsStr::new("1")))
+}
+
+/// [`is_open`] for this process.
+pub fn claude_is_open() -> bool {
+    is_open(
+        LIVE_CLAUDE,
+        cfg!(debug_assertions),
+        std::env::var_os("DEVPULSE_DATA_DIR").as_deref(),
+        std::env::var_os("DEVPULSE_LIVE_CLAUDE").as_deref(),
+    )
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+impl<R: SessionRepository> SessionHub<R> {
+    pub fn new(
+        repository: R,
+        services: Vec<Arc<ProviderService<R>>>,
+        claude_open: bool,
+        check_claude: ReadinessCheck,
+    ) -> Self {
+        Self {
+            repository,
+            services,
+            claude_open,
+            check_claude,
+        }
+    }
+
+    pub(crate) fn services(&self) -> &[Arc<ProviderService<R>>] {
+        &self.services
+    }
+
+    fn service(&self, provider: SessionProviderKind) -> Result<&ProviderService<R>, SessionError> {
+        let service = self.services.iter().find(|s| s.provider.kind() == provider);
+        service.map(Arc::as_ref).ok_or(SessionError::Unavailable)
+    }
+
+    fn require_open(&self, provider: SessionProviderKind) -> Result<(), SessionError> {
+        match provider {
+            SessionProviderKind::Claude if !self.claude_open => Err(SessionError::GateClosed),
+            _ => Ok(()),
+        }
+    }
+
+    async fn provider_of(
+        &self,
+        project_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<SessionProviderKind, SessionError> {
+        let stored = self.repository.snapshot(project_id, session_id).await?;
+        Ok(stored.session.provider)
+    }
+
+    /// See [`SessionService::execute_observed`]. Only starting and resuming need an open gate.
+    pub async fn execute(
+        &self,
+        project_id: Uuid,
+        target: Target,
+        key: Uuid,
+        kind: CommandKind,
+        recorded: impl FnOnce(),
+    ) -> Result<CodingSession, SessionError> {
+        let (provider, task_id, session_id) = match target {
+            Target::New { provider, task_id } => (provider, Some(task_id), None),
+            Target::Session(id) => (self.provider_of(project_id, id).await?, None, Some(id)),
+        };
+        if matches!(kind, CommandKind::Start { .. } | CommandKind::Resume { .. }) {
+            self.require_open(provider)?;
+        }
+        self.service(provider)?
+            .execute_observed(project_id, task_id, session_id, key, kind, now(), recorded)
+            .await
+    }
+
+    /// Passes a decision on and says what became of it. Repeating the key gives the same answer.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn reply(
+        &self,
+        project_id: Uuid,
+        session_id: Uuid,
+        approval_id: Uuid,
+        expected_revision: i32,
+        key: Uuid,
+        decision: Decision,
+        recorded: impl FnOnce(),
+    ) -> Result<ReplyOutcome, SessionError> {
+        let kind = CommandKind::Reply {
+            approval_id,
+            expected_revision,
+            decision,
+        };
+        self.execute(project_id, Target::Session(session_id), key, kind, recorded)
+            .await?;
+        let outcome = self.repository.reply_outcome(session_id, approval_id);
+        // Never taken for a success if the history does not say what happened.
+        outcome.await?.ok_or(SessionError::Unavailable)
+    }
+
+    /// Gives or withdraws the consent for one provider. Returns the consent that counts now, so
+    /// `None` means not enabled. A disclosure other than the current one is refused and leaves the
+    /// consent as it is. Withdrawing needs no open gate, and stops the provider's sessions.
+    pub async fn set_enabled(
+        &self,
+        project_id: Uuid,
+        provider: SessionProviderKind,
+        enabled: bool,
+        root: String,
+        disclosure_version: i64,
+    ) -> Result<Option<SessionGrant>, SessionError> {
+        if enabled {
+            self.require_open(provider)?;
+            if disclosure_version != provider.required_disclosure().unwrap_or(0) {
+                return Err(SessionError::DisclosureOutdated);
+            }
+        }
+        let consent = self
+            .repository
+            .set_grant(project_id, provider, enabled, root, disclosure_version)
+            .await?;
+        if !enabled {
+            stop_active(self.service(provider)?, project_id).await?;
+        }
+        Ok(consent)
+    }
+
+    /// Stops the sessions of every provider in a project. One that cannot be stopped does not
+    /// keep the others running, but is reported.
+    pub async fn stop_project(&self, project_id: Uuid) -> Result<(), SessionError> {
+        let mut result = Ok(());
+        for service in &self.services {
+            if let Err(error) = stop_active(service, project_id).await {
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    /// Deletes a settled session.
+    pub async fn delete(&self, project_id: Uuid, session_id: Uuid) -> Result<(), SessionError> {
+        let provider = self.provider_of(project_id, session_id).await?;
+        self.service(provider)?.delete(project_id, session_id).await
+    }
+
+    /// Finds out what became of the sessions of an earlier process. A provider whose sessions
+    /// cannot be recovered stays blocked, without blocking the others.
+    pub async fn recover(&self) -> Result<(), SessionError> {
+        let mut result = Ok(());
+        for service in &self.services {
+            if let Err(error) = service.recover(now()).await {
+                let provider = service.provider.kind().as_str();
+                tracing::warn!(
+                    provider,
+                    "Session recovery failed; session controls stay blocked"
+                );
+                result = Err(error);
+            }
+        }
+        result
+    }
+
+    /// Tries again where [`Self::recover`] failed. An error means that a provider is still blocked.
+    pub async fn ensure_recovered(&self) -> Result<(), SessionError> {
+        match self.blocked().await.is_empty() {
+            true => Ok(()),
+            false => Err(SessionError::Recovering),
+        }
+    }
+
+    /// The providers that are still blocked after another try.
+    async fn blocked(&self) -> Vec<SessionProviderKind> {
+        let mut blocked = vec![];
+        for service in &self.services {
+            if service.ensure_recovered(now()).await.is_err() {
+                blocked.push(service.provider.kind());
+            }
+        }
+        blocked
+    }
+
+    /// The requests that wait for the user, without those of a blocked provider: they can be left
+    /// from an earlier process.
+    pub async fn approvals(&self) -> Result<Vec<SessionApproval>, SessionError> {
+        let blocked = self.blocked().await;
+        if blocked.len() == self.services.len() {
+            return Err(SessionError::Recovering);
+        }
+        let waiting = self.repository.list_approvals().await?;
+        if blocked.is_empty() {
+            return Ok(waiting);
+        }
+        let mut current = vec![];
+        for approval in waiting {
+            let provider = self.provider_of(approval.project_id, approval.session_id);
+            if !blocked.contains(&provider.await?) {
+                current.push(approval);
+            }
+        }
+        Ok(current)
+    }
+
+    /// Whether Claude could be used now. Nothing is started while the gate is closed.
+    pub async fn readiness(&self) -> ClaudeReadiness {
+        if !self.claude_open {
+            return ReadinessState::GateClosed.into();
+        }
+        (self.check_claude)().await
+    }
+}

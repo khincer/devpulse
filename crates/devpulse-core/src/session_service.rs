@@ -181,6 +181,12 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         };
         // For a start, this reads back what happened to its intent while it waited.
         let operation = prepare().await?;
+        if operation.session_id != id {
+            // The session was stopped and deleted meanwhile, which freed the key. What was just
+            // prepared is a second session that nobody asked for.
+            self.discard(&operation, now).await?;
+            return Err(SessionError::Conflict);
+        }
         match operation.state {
             CommandState::Acknowledged => return self.current(&operation).await,
             CommandState::Prepared => {}
@@ -252,6 +258,29 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
             }
         }
         attempt().await
+    }
+
+    /// Deletes a settled session. Waits for the command that holds it, so that none can find it
+    /// gone halfway.
+    pub async fn delete(&self, project_id: Uuid, session_id: Uuid) -> Result<(), SessionError> {
+        let listed = self.repository.snapshot(project_id, session_id).await?;
+        if !listed.session.state.is_settled() {
+            // Refused at once, because its start can hold the turn for long.
+            return Err(SessionError::Conflict);
+        }
+        let turn = self.turn(session_id);
+        let _turn = turn.take().await;
+        self.repository.delete_session(project_id, session_id).await
+    }
+
+    /// Removes a session whose start was only prepared, with its prompt.
+    async fn discard(&self, operation: &SessionOperation, now: String) -> Result<(), SessionError> {
+        let turn = self.turn(operation.session_id);
+        let _turn = turn.take().await;
+        self.repository.cancel_prepared(operation.id, now).await?;
+        self.repository
+            .delete_session(operation.project_id, operation.session_id)
+            .await
     }
 
     pub async fn recover(&self, now: String) -> Result<(), SessionError> {

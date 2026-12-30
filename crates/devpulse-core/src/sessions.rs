@@ -22,7 +22,7 @@ models! {
 #[serde(rename_all="snake_case")] pub enum ApprovalState {Pending,Resolved,Unavailable}
 #[serde(rename_all="snake_case")] pub enum Decision {Once,Reject}
 #[serde(rename_all="snake_case")] pub enum CommandState {Prepared,Dispatching,Acknowledged,Failed,Unknown,Cancelled}
-#[serde(rename_all="snake_case")] pub enum SessionError {NotFound,NotTrusted,ConsentRequired,Conflict,InvalidInput,Unavailable,CursorReset,Recovering,Storage}
+#[serde(rename_all="snake_case")] pub enum SessionError {NotFound,NotTrusted,ConsentRequired,Conflict,InvalidInput,Unavailable,CursorReset,Recovering,Storage,/** Devpulse does not offer this provider yet. */ GateClosed,/** The accepted disclosure is not the current one. */ DisclosureOutdated}
 pub struct SessionGrant {pub project_id:Uuid,pub provider:SessionProviderKind,pub generation:Uuid,pub root:String}
 pub struct CodingSession {pub id:Uuid,pub project_id:Uuid,pub run_id:Uuid,pub provider:SessionProviderKind,/** The provider's conversation, chosen by Devpulse and saved before anything is launched. */ pub external_id:Option<String>,pub root:String,pub grant_generation:Uuid,pub revision:i32,pub state:SessionState,pub outcome:RunOutcome,/** False until the provider confirms that the conversation exists. */ #[serde(default)] pub conversation_started:bool}
 pub struct SessionApproval {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub revision:i32,pub provider_request_id:String,pub action:String,pub resources:Vec<String>,pub state:ApprovalState,/** The proposed change. Present only while the request waits, and never in an event read from the log. */ #[serde(default)] pub detail:Option<ApprovalDetail>}
@@ -34,6 +34,8 @@ pub struct SessionOperation {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid
 #[serde(rename_all="snake_case")] pub enum ToolOutcome {Succeeded,Failed}
 /// Why a request ended without a user's decision.
 #[serde(rename_all="snake_case")] pub enum WithdrawnReason {Expired,ConnectionLost,TargetChanged}
+/// What became of a user's answer to a request.
+#[serde(tag="status",rename_all="snake_case")] pub enum ReplyOutcome {/** The approval was passed on. */ Applied,/** The denial was passed on. */ Denied,/** The request had ended, or could not be approved any more. Nothing was allowed. */ NotApplied{reason:WithdrawnReason}}
 // Requests are rare and short-lived, so their size does not justify a box in the contract.
 #[allow(clippy::large_enum_variant)] #[serde(tag="type",rename_all="snake_case")] pub enum SessionEventPayload {SessionCreated,StateChanged{state:SessionState,outcome:RunOutcome},ApprovalAsked{approval:SessionApproval},ApprovalResolved{approval_id:Uuid,decision:Decision},ApprovalWithdrawn{approval_id:Uuid,reason:WithdrawnReason},CommandChanged{operation_id:Uuid,state:CommandState},RecoveryBlocked{code:String},OutputAdded{text:String},ToolStarted{call_id:String,tool:String,target:String},ToolFinished{call_id:String,outcome:ToolOutcome},UsageReported{input_tokens:u32,output_tokens:u32,cost_microusd:Option<u32>},ErrorReported{message:String},ConversationStarted}
 pub struct SessionEvent {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub seq:String,pub schema_version:u16,pub operation_id:Option<Uuid>,pub causation_id:Option<Uuid>,pub occurred_at:String,pub payload:SessionEventPayload}
@@ -264,6 +266,13 @@ pub trait SessionRepository: Send + Sync {
     /// Names a project's sessions, the most recently started first.
     async fn titles(&self, p: Uuid) -> Result<Vec<SessionTitle>, SessionError>;
     async fn list_approvals(&self) -> Result<Vec<SessionApproval>, SessionError>;
+    /// What the history of the session says about the answer to a request, if it was answered
+    /// or withdrawn.
+    async fn reply_outcome(
+        &self,
+        s: Uuid,
+        approval: Uuid,
+    ) -> Result<Option<ReplyOutcome>, SessionError>;
     /// Deletes a settled session and everything stored about it.
     async fn delete_session(&self, p: Uuid, s: Uuid) -> Result<(), SessionError>;
     /// Deletes Claude sessions that are settled and whose last event is older than `before`
@@ -291,4 +300,34 @@ pub trait SessionProvider: Send + Sync {
     ) -> Result<ProviderTruth, SessionError>;
     async fn inspect_session(&self, s: CodingSession) -> Result<ProviderTruth, SessionError>;
     fn permissions_durable(&self) -> bool;
+}
+/// Lets services of different providers have the same type.
+#[async_trait]
+impl SessionProvider for Box<dyn SessionProvider> {
+    fn kind(&self) -> SessionProviderKind {
+        (**self).kind()
+    }
+    fn launch_timeout(&self) -> std::time::Duration {
+        (**self).launch_timeout()
+    }
+    async fn dispatch(
+        &self,
+        o: SessionOperation,
+        s: CodingSession,
+    ) -> Result<Vec<ProviderEvent>, SessionError> {
+        (**self).dispatch(o, s).await
+    }
+    async fn inspect(
+        &self,
+        o: SessionOperation,
+        s: CodingSession,
+    ) -> Result<ProviderTruth, SessionError> {
+        (**self).inspect(o, s).await
+    }
+    async fn inspect_session(&self, s: CodingSession) -> Result<ProviderTruth, SessionError> {
+        (**self).inspect_session(s).await
+    }
+    fn permissions_durable(&self) -> bool {
+        (**self).permissions_durable()
+    }
 }

@@ -32,7 +32,6 @@ use uuid::Uuid;
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
 const EARLY: &str =
     "Claude reported a result before it reported how it started, so its outcome is unknown.";
-const IDLE_FAILED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Failed);
 const FORBIDDEN: [&str; 12] = [
     "--dangerously-skip-permissions",
     "--allow-dangerously-skip-permissions",
@@ -723,9 +722,9 @@ async fn a_run_folder_that_windows_still_holds_is_removed_later() {
 // Limits and refusals
 
 const PROJECT_BUSY: &str =
-    "Claude is already working in this project. Wait until it is done, or stop it first.";
+    "A session is already running in this project. Wait until it is done, or stop it first.";
 const APP_BUSY: &str =
-    "Claude is already working in three projects. Wait until one is done, or stop it first.";
+    "Sessions are already running in three projects. Wait until one is done, or stop it first.";
 
 #[tokio::test]
 async fn a_second_run_in_the_same_project_is_refused_and_can_be_retried() {
@@ -783,21 +782,19 @@ async fn two_projects_run_at_the_same_time() {
 #[tokio::test]
 async fn limits_hold_for_starts_at_the_same_moment() {
     let world = World::new().await;
-    let adapter = adapter(&world);
-    let sessions = [
-        stored_session(&world, false).await,
-        stored_session(&world, false).await,
-    ];
-    let (first, second) = tokio::join!(
-        adapter.launch(&sessions[0], "hello", PIPE),
-        adapter.launch(&sessions[1], "hello", PIPE)
-    );
-    assert!(first.is_ok());
-    assert_eq!(refused(second), PROJECT_BUSY);
+    let (first, second) = tokio::join!(world.start("silent"), world.start("silent"));
+    let (live, busy) = match ending(&first) == IDLE_FAILED {
+        true => (second, first),
+        false => (first, second),
+    };
+    assert_eq!(live.state, SessionState::Running);
+    assert_eq!(ending(&busy), IDLE_FAILED);
+    assert_eq!(world.errors(&busy).await, [PROJECT_BUSY]);
     assert_eq!(run_folders(&world.work), 1);
-    adapter.finished(&sessions[0]);
-    let _spec = prepared(&adapter, &sessions[1]).await;
-    adapter.finished(&sessions[1]);
+    world.stop(&live).await;
+    world.resume(&busy, "hello").await;
+    assert_eq!(ending(&world.settled(&busy).await), SUCCEEDED);
+    world.assert_nothing_left().await;
 }
 
 #[tokio::test]

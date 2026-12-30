@@ -1,0 +1,630 @@
+//! Every command reaches the provider that the session belongs to, and Claude can be used only
+//! while its gate is open. A fake CLI takes the place of Claude Code.
+#![cfg(windows)]
+#[path = "support/claude.rs"]
+#[allow(dead_code)]
+mod claude;
+#[path = "../src/session_runtime.rs"]
+#[allow(dead_code)]
+mod session_runtime;
+#[path = "../../crates/devpulse-adapters/tests/support/mod.rs"]
+mod support;
+
+use claude::{IDLE_FAILED, SUCCEEDED, World, ending, eventually, limits, run_folders};
+use devpulse_core::*;
+use devpulse_desktop::{
+    claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, installed_readiness},
+    claude_readiness::{ClaudeReadiness, ReadinessState},
+    run_slots::RunSlots,
+    run_supervisor::{SupervisedProvider, SupervisorConfig},
+    session_hub::{LIVE_CLAUDE, ProviderService, SessionHub, Target, is_open},
+    simulated_provider::{Scenario, SimulatedProvider, SimulationConfig},
+};
+use std::{
+    ffi::OsStr,
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use support::{Interposed, ScriptedProvider};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use SessionProviderKind::{Claude, Simulation};
+
+const PROJECT_BUSY: &str =
+    "A session is already running in this project. Wait until it is done, or stop it first.";
+const APP_BUSY: &str =
+    "Sessions are already running in three projects. Wait until one is done, or stop it first.";
+
+type Service = Arc<ProviderService<Interposed>>;
+type Provider = (Box<dyn SessionProvider>, Option<mpsc::Receiver<RunReport>>);
+
+struct App {
+    world: World,
+    repo: Interposed,
+    services: Vec<Service>,
+    hub: SessionHub<Interposed>,
+    checks: Arc<AtomicUsize>,
+}
+
+fn scripted(claude: bool) -> (ScriptedProvider, Provider) {
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| s.claude = claude);
+    (provider.clone(), (Box::new(provider), None))
+}
+
+fn simulation(world: &World, slots: &RunSlots) -> Provider {
+    let config = SimulationConfig {
+        simulator: env!("CARGO_BIN_EXE_devpulse-simulated-provider").into(),
+        helper: env!("CARGO_BIN_EXE_devpulse-approvals").into(),
+        work: world.work.with_file_name("simulated"),
+        scenario: Scenario::Normal,
+        approval_deadline: claude::LONG,
+    };
+    let (provider, reports) = SimulatedProvider::sharing(config, slots.clone());
+    (Box::new(provider), Some(reports))
+}
+
+fn fake_claude(
+    world: &World,
+    slots: &RunSlots,
+    change: impl FnOnce(&mut ClaudeConfig),
+) -> Provider {
+    let mut config = claude::config(&world.repo, &world.work);
+    change(&mut config);
+    let limits = SupervisorConfig {
+        slots: slots.clone(),
+        ..limits()
+    };
+    let (provider, reports) = SupervisedProvider::with_adapter(ClaudeAdapter::new(config), limits);
+    (Box::new(provider), Some(reports))
+}
+
+impl App {
+    /// The gate is open, and every project has consent for both providers.
+    async fn new(projects: usize, connect: impl FnOnce(&World) -> Vec<Provider>) -> Self {
+        let world = World::with(projects, limits(), |_| {}).await;
+        let repo = Interposed::new(&world.repo);
+        let mut services = vec![];
+        for (provider, reports) in connect(&world) {
+            let service = Arc::new(SessionService::awaiting_recovery(repo.clone(), provider));
+            if let Some(reports) = reports {
+                let service = Arc::downgrade(&service);
+                tokio::spawn(session_runtime::record_reports(service, reports, |_| {}));
+            }
+            services.push(service);
+        }
+        let checks = Arc::new(AtomicUsize::new(0));
+        let hub = hub(&repo, &services, true, &checks);
+        let app = Self {
+            world,
+            repo,
+            services,
+            hub,
+            checks,
+        };
+        for project in 0..projects {
+            app.enable(project, Simulation, true, 0).await.unwrap();
+        }
+        app
+    }
+
+    /// Both providers with their real processes.
+    async fn running(projects: usize) -> Self {
+        let slots = RunSlots::default();
+        Self::new(projects, |world| {
+            vec![
+                simulation(world, &slots),
+                fake_claude(world, &slots, |_| {}),
+            ]
+        })
+        .await
+    }
+
+    fn close_gate(&mut self) {
+        self.hub = hub(&self.repo, &self.services, false, &self.checks);
+    }
+
+    fn project(&self, project: usize) -> Uuid {
+        self.world.projects[project].id
+    }
+
+    async fn enable(
+        &self,
+        project: usize,
+        provider: SessionProviderKind,
+        enabled: bool,
+        version: i64,
+    ) -> Result<Option<SessionGrant>, SessionError> {
+        let id = self.project(project);
+        let stored = self.world.repo.project(id).await.unwrap().unwrap();
+        let root = stored.root_path.to_str().unwrap().into();
+        self.hub
+            .set_enabled(id, provider, enabled, root, version)
+            .await
+    }
+
+    async fn start_with(
+        &self,
+        project: usize,
+        provider: SessionProviderKind,
+        key: Uuid,
+        prompt: &str,
+    ) -> Result<CodingSession, SessionError> {
+        let task_id = self.world.projects[project].task;
+        let target = Target::New { provider, task_id };
+        let kind = support::start(prompt);
+        self.hub
+            .execute(self.project(project), target, key, kind, || {})
+            .await
+    }
+
+    async fn start(
+        &self,
+        project: usize,
+        provider: SessionProviderKind,
+        prompt: &str,
+    ) -> CodingSession {
+        let started = self.start_with(project, provider, Uuid::new_v4(), prompt);
+        started.await.unwrap()
+    }
+
+    async fn send(
+        &self,
+        session: &CodingSession,
+        kind: CommandKind,
+    ) -> Result<CodingSession, SessionError> {
+        let target = Target::Session(session.id);
+        self.hub
+            .execute(session.project_id, target, Uuid::new_v4(), kind, || {})
+            .await
+    }
+
+    async fn stop(&self, session: &CodingSession) {
+        let stopped = self.send(session, CommandKind::Stop).await.unwrap();
+        assert_eq!(stopped.outcome, RunOutcome::Cancelled);
+    }
+
+    async fn reply(
+        &self,
+        approval: &SessionApproval,
+        key: Uuid,
+        decision: Decision,
+    ) -> Result<ReplyOutcome, SessionError> {
+        let (project, session) = (approval.project_id, approval.session_id);
+        let (id, revision) = (approval.id, approval.revision);
+        self.hub
+            .reply(project, session, id, revision, key, decision, || {})
+            .await
+    }
+
+    async fn sessions(&self, project: usize) -> Vec<CodingSession> {
+        let listed = self.world.repo.list_sessions(self.project(project), None);
+        listed.await.unwrap()
+    }
+
+    async fn consent(&self, provider: SessionProviderKind) -> Option<SessionGrant> {
+        self.world
+            .repo
+            .grant(self.project(0), provider)
+            .await
+            .unwrap()
+    }
+}
+
+fn hub(
+    repo: &Interposed,
+    services: &[Service],
+    open: bool,
+    checks: &Arc<AtomicUsize>,
+) -> SessionHub<Interposed> {
+    let checks = checks.clone();
+    let check = move || -> std::pin::Pin<Box<dyn Future<Output = ClaudeReadiness> + Send>> {
+        checks.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { ReadinessState::NotSignedIn.into() })
+    };
+    SessionHub::new(repo.clone(), services.to_vec(), open, Box::new(check))
+}
+
+// Routing
+
+#[tokio::test]
+async fn a_session_always_uses_the_provider_that_created_it() {
+    let (simulation, first) = scripted(false);
+    let (claude, second) = scripted(true);
+    let app = App::new(1, |_| vec![first, second]).await;
+    let simulated = app.start(0, Simulation, "Explain").await;
+    assert_eq!((simulation.effects(), claude.effects()), (1, 0));
+    let key = Uuid::new_v4();
+    let real = app.start_with(0, Claude, key, "Explain").await.unwrap();
+    assert_eq!((simulation.effects(), claude.effects()), (1, 1));
+    assert_eq!((simulated.provider, real.provider), (Simulation, Claude));
+    // A key belongs to its provider too.
+    assert_eq!(
+        app.start_with(0, Simulation, key, "Explain").await,
+        Err(SessionError::Conflict)
+    );
+
+    for (session, own, other) in [
+        (&simulated, &simulation, &claude),
+        (&real, &claude, &simulation),
+    ] {
+        let untouched = other.effects();
+        let waiting = app.world.asked(session).await;
+        let outcome = app.reply(&waiting, Uuid::new_v4(), Decision::Once).await;
+        assert_eq!(outcome, Ok(ReplyOutcome::Applied));
+        let resumed = app.send(session, support::resume("Go on")).await.unwrap();
+        assert_eq!(resumed.provider, session.provider);
+        app.stop(session).await;
+        assert_eq!((own.effects(), other.effects()), (4, untouched));
+    }
+}
+
+#[tokio::test]
+async fn a_session_of_another_project_is_not_found() {
+    let (provider, simulation) = scripted(false);
+    let app = App::new(2, |_| vec![simulation]).await;
+    let mut session = app.start(0, Simulation, "Explain").await;
+    session.project_id = app.project(1);
+    let stopped = app.send(&session, CommandKind::Stop).await;
+    assert_eq!(stopped, Err(SessionError::NotFound));
+    let deleted = app.hub.delete(session.project_id, session.id).await;
+    assert_eq!(deleted, Err(SessionError::NotFound));
+    assert_eq!(provider.effects(), 1);
+}
+
+#[tokio::test]
+async fn simulation_works_when_claude_is_not_installed() {
+    let slots = RunSlots::default();
+    let app = App::new(1, |world| {
+        let missing = world.work.with_file_name("missing.exe");
+        let change = |config: &mut ClaudeConfig| config.cli = CliSource::Test(missing);
+        vec![
+            simulation(world, &slots),
+            fake_claude(world, &slots, change),
+        ]
+    })
+    .await;
+    let refused = app.start(0, Claude, "hello").await;
+    assert_eq!(ending(&refused), IDLE_FAILED);
+    assert_eq!(
+        app.world.errors(&refused).await,
+        ["Claude Code was not found on this computer."]
+    );
+
+    let session = app.start(0, Simulation, "Explain").await;
+    let waiting = app.world.asked(&session).await;
+    let outcome = app.reply(&waiting, Uuid::new_v4(), Decision::Once).await;
+    assert_eq!(outcome, Ok(ReplyOutcome::Applied));
+    assert_eq!(ending(&app.world.settled(&session).await), SUCCEEDED);
+}
+
+#[tokio::test]
+async fn stopping_a_project_stops_both_providers_even_if_one_fails() {
+    let (simulation, first) = scripted(false);
+    let (claude, second) = scripted(true);
+    let app = App::new(2, |_| vec![first, second]).await;
+    for provider in [Simulation, Claude] {
+        app.start(0, provider, "Explain").await;
+    }
+    let other = app.start(1, Simulation, "Explain").await;
+    simulation.script(|s| s.fail_before = true);
+    assert_eq!(
+        app.hub.stop_project(app.project(0)).await,
+        Err(SessionError::Unavailable)
+    );
+    let state = |sessions: Vec<CodingSession>, provider| {
+        let mut sessions = sessions.into_iter();
+        sessions.find(|s| s.provider == provider).unwrap().state
+    };
+    let sessions = app.sessions(0).await;
+    assert_eq!(state(sessions.clone(), Claude), SessionState::Interrupted);
+    assert_eq!(state(sessions, Simulation), SessionState::Unknown);
+    assert_eq!(claude.effects(), 2);
+
+    simulation.script(|s| s.fail_before = false);
+    app.hub.stop_project(app.project(0)).await.unwrap();
+    assert!(app.sessions(0).await.iter().all(|s| s.state.is_settled()));
+    assert!(!app.world.session(&other).await.state.is_settled());
+}
+
+// The gate
+
+#[test]
+fn the_gate_opens_only_in_an_isolated_debug_build() {
+    let set = Some(OsStr::new("C:/scratch"));
+    let one = Some(OsStr::new("1"));
+    assert!(is_open(false, true, set, one));
+    for (debug, folder, requested) in [
+        // A release build ignores both variables.
+        (false, set, one),
+        (true, None, one),
+        (true, Some(OsStr::new("")), one),
+        (true, set, None),
+        (true, set, Some(OsStr::new(""))),
+        (true, set, Some(OsStr::new("0"))),
+        (true, set, Some(OsStr::new("true"))),
+    ] {
+        assert!(!is_open(false, debug, folder, requested));
+        assert!(is_open(true, debug, folder, requested));
+    }
+    const { assert!(!LIVE_CLAUDE, "opening the gate is a decision of its own") };
+}
+
+#[tokio::test]
+async fn a_closed_gate_refuses_claude_consent_start_and_resume() {
+    let (provider, claude) = scripted(true);
+    let mut app = App::new(1, |_| vec![scripted(false).1, claude]).await;
+    let session = app.start(0, Claude, "Explain").await;
+    app.stop(&session).await;
+    let consent = app.consent(Claude).await;
+    let (effects, stored) = (provider.effects(), app.sessions(0).await);
+    app.close_gate();
+
+    let gate_closed = SessionError::GateClosed;
+    let started = app.start_with(0, Claude, Uuid::new_v4(), "Explain").await;
+    assert_eq!(started, Err(gate_closed.clone()));
+    let resumed = app.send(&session, support::resume("Go on")).await;
+    assert_eq!(resumed, Err(gate_closed.clone()));
+    let enabled = app.enable(0, Claude, true, CLAUDE_DISCLOSURE_VERSION).await;
+    assert_eq!(enabled, Err(gate_closed));
+
+    assert_eq!(provider.effects(), effects);
+    assert_eq!(app.sessions(0).await, stored);
+    assert_eq!(app.consent(Claude).await, consent);
+    app.start(0, Simulation, "Explain").await;
+}
+
+#[tokio::test]
+async fn stop_and_history_work_with_the_gate_closed() {
+    let mut app = App::running(1).await;
+    let session = app.start(0, Claude, "silent").await;
+    app.close_gate();
+    app.stop(&session).await;
+    eventually("the run folder to be removed", || async {
+        (run_folders(&app.world.work) == 0).then_some(())
+    })
+    .await;
+
+    let project = app.project(0);
+    assert!(!app.world.history(&session).await.is_empty());
+    let prompts = app.world.repo.prompts(project, session.id, None, 10).await;
+    assert_eq!(prompts.unwrap().prompts[0].text, "silent");
+    assert_eq!(app.enable(0, Claude, false, 0).await, Ok(None));
+    app.hub.delete(project, session.id).await.unwrap();
+    assert_eq!(app.sessions(0).await, []);
+}
+
+#[tokio::test]
+async fn a_closed_gate_never_looks_at_the_installed_claude() {
+    let mut app = App::new(1, |_| vec![scripted(true).1]).await;
+    assert_eq!(app.hub.readiness().await.state, ReadinessState::NotSignedIn);
+    assert_eq!(app.checks.load(Ordering::SeqCst), 1);
+    app.close_gate();
+    let readiness = app.hub.readiness().await;
+    assert_eq!(readiness.state, ReadinessState::GateClosed);
+    assert_eq!(readiness.version, None);
+    assert_eq!(app.checks.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_missing_helper_is_reported_before_claude_is_looked_for() {
+    let world = World::new().await;
+    let helper = world.work.with_file_name("missing.exe");
+    let readiness = installed_readiness(&world.repo, &helper, world.dir.path()).await;
+    assert_eq!(readiness, ReadinessState::HelperMissing.into());
+}
+
+// Consent
+
+#[tokio::test]
+async fn enabling_claude_does_not_enable_the_simulation_or_sharing() {
+    let app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    for provider in [Simulation, Claude] {
+        assert_eq!(app.enable(0, provider, false, 0).await, Ok(None));
+    }
+    let enabled = app.enable(0, Claude, true, CLAUDE_DISCLOSURE_VERSION).await;
+    assert_eq!(enabled.unwrap().unwrap().provider, Claude);
+    assert_eq!(app.consent(Simulation).await, None);
+    let sharing = app.world.repo.get_project_agent_sharing(app.project(0));
+    assert!(!sharing.await.unwrap());
+    let started = app.start_with(0, Simulation, Uuid::new_v4(), "Explain");
+    assert_eq!(started.await, Err(SessionError::ConsentRequired));
+}
+
+#[tokio::test]
+async fn a_wrong_disclosure_is_refused_and_keeps_the_consent_as_it_is() {
+    let app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    let session = app.start(0, Claude, "Explain").await;
+    let waiting = app.world.asked(&session).await;
+    let consent = app.consent(Claude).await;
+    assert!(consent.is_some());
+    for version in [0, CLAUDE_DISCLOSURE_VERSION + 1] {
+        let refused = app.enable(0, Claude, true, version).await;
+        assert_eq!(refused, Err(SessionError::DisclosureOutdated));
+    }
+    assert_eq!(app.consent(Claude).await, consent);
+    assert_eq!(app.world.asked(&session).await, waiting);
+
+    app.enable(0, Claude, false, 0).await.unwrap();
+    let refused = app.enable(0, Claude, true, 0).await;
+    assert_eq!(refused, Err(SessionError::DisclosureOutdated));
+    assert_eq!(app.consent(Claude).await, None);
+}
+
+#[tokio::test]
+async fn withdrawing_consent_stops_only_that_provider() {
+    let app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    let simulated = app.start(0, Simulation, "Explain").await;
+    let real = app.start(0, Claude, "Explain").await;
+    assert_eq!(app.enable(0, Claude, false, 0).await, Ok(None));
+    assert!(app.world.session(&real).await.state.is_settled());
+    assert!(!app.world.session(&simulated).await.state.is_settled());
+}
+
+// Recovery
+
+#[tokio::test]
+async fn a_failed_claude_recovery_does_not_block_the_simulation() {
+    // In both orders, because the first to fail must not end the pass.
+    for claude_first in [false, true] {
+        let mut providers = vec![scripted(false).1, scripted(true).1];
+        if claude_first {
+            providers.reverse();
+        }
+        let app = App::new(1, |_| providers).await;
+        let real = app.start(0, Claude, "Explain").await;
+        let simulated = app.start(0, Simulation, "Explain").await;
+
+        // Devpulse starts again.
+        let mut providers = vec![scripted(false).1.0, scripted(true).1.0];
+        if claude_first {
+            providers.reverse();
+        }
+        let restarted = |provider| {
+            let service = SessionService::awaiting_recovery(app.repo.clone(), provider);
+            Arc::new(service)
+        };
+        let services: Vec<Service> = providers.into_iter().map(restarted).collect();
+        let app = App {
+            hub: hub(&app.repo, &services, true, &app.checks),
+            services,
+            ..app
+        };
+        app.repo.break_recovery_of(Some(Claude));
+        assert!(app.hub.recover().await.is_err());
+        assert!(app.world.session(&simulated).await.state.is_settled());
+        assert!(app.hub.ensure_recovered().await.is_err());
+
+        let next = app.start(0, Simulation, "Explain").await;
+        let blocked = app.start_with(0, Claude, Uuid::new_v4(), "Explain").await;
+        assert_eq!(blocked, Err(SessionError::Recovering));
+        // The old request of Claude is not offered.
+        assert_eq!(app.world.repo.list_approvals().await.unwrap().len(), 2);
+        let offered = app.hub.approvals().await.unwrap();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].session_id, next.id);
+
+        app.repo.break_recovery_of(None);
+        app.hub.ensure_recovered().await.unwrap();
+        assert!(app.world.session(&real).await.state.is_settled());
+        app.start(0, Claude, "Explain").await;
+        assert_eq!(app.hub.approvals().await.unwrap().len(), 2);
+    }
+}
+
+// Limits
+
+#[tokio::test]
+async fn a_project_has_one_live_run_across_both_providers() {
+    let app = App::running(1).await;
+    for (live, prompt, other) in [
+        (Claude, "silent", Simulation),
+        (Simulation, "hello", Claude),
+    ] {
+        let first = app.start(0, live, prompt).await;
+        let second = app.start(0, other, "hello").await;
+        assert_eq!(ending(&second), IDLE_FAILED);
+        assert_eq!(app.world.errors(&second).await, [PROJECT_BUSY]);
+        app.stop(&first).await;
+        // Nothing was lost: it can go on now.
+        let resumed = app.send(&second, support::resume("hello")).await.unwrap();
+        assert_eq!(resumed.state, SessionState::Running);
+        app.send(&second, CommandKind::Stop).await.ok();
+        app.world.settled(&second).await;
+    }
+}
+
+#[tokio::test]
+async fn the_app_has_three_live_runs_across_both_providers() {
+    let app = App::running(4).await;
+    let claude = app.start(0, Claude, "silent").await;
+    let second = app.start(1, Simulation, "Explain").await;
+    let third = app.start(2, Claude, "silent").await;
+    for provider in [Simulation, Claude] {
+        let fourth = app.start(3, provider, "hello").await;
+        assert_eq!(ending(&fourth), IDLE_FAILED);
+        assert_eq!(app.world.errors(&fourth).await, [APP_BUSY]);
+    }
+    app.stop(&claude).await;
+    let fourth = app.start(3, Simulation, "Explain").await;
+    assert_eq!(fourth.state, SessionState::Running);
+    for session in [&second, &third, &fourth] {
+        app.stop(session).await;
+    }
+}
+
+// Replies
+
+#[tokio::test]
+async fn a_reply_says_what_became_of_it_and_repeating_it_says_the_same() {
+    let app = App::running(3).await;
+    for (project, decision, expected) in [
+        (0, Decision::Once, ReplyOutcome::Applied),
+        (1, Decision::Reject, ReplyOutcome::Denied),
+        (
+            2,
+            Decision::Once,
+            ReplyOutcome::NotApplied {
+                reason: WithdrawnReason::TargetChanged,
+            },
+        ),
+    ] {
+        let session = app.start(project, Claude, "edit").await;
+        let waiting = app.world.asked(&session).await;
+        let file = app.world.projects[project].folder.join("example.txt");
+        let changed = expected != ReplyOutcome::Applied && expected != ReplyOutcome::Denied;
+        if changed {
+            fs::write(&file, "status: changed elsewhere\n").unwrap();
+        }
+        let key = Uuid::new_v4();
+        let outcome = app.reply(&waiting, key, decision.clone()).await;
+        assert_eq!(outcome, Ok(expected.clone()));
+        app.world.settled(&session).await;
+        let repeated = app.reply(&waiting, key, decision).await;
+        assert_eq!(repeated, Ok(expected.clone()));
+        let content = app.world.file_of(project);
+        match expected {
+            ReplyOutcome::Applied => assert_eq!(content, "status: reviewed\n"),
+            ReplyOutcome::Denied => assert_eq!(content, claude::ORIGINAL),
+            _ => assert_eq!(content, "status: changed elsewhere\n"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_reply_whose_result_is_not_known_is_an_error() {
+    let (provider, simulation) = scripted(false);
+    let app = App::new(1, |_| vec![simulation]).await;
+    let session = app.start(0, Simulation, "Explain").await;
+    let waiting = app.world.asked(&session).await;
+    provider.script(|s| s.lose_ack = true);
+    let key = Uuid::new_v4();
+    let lost = app.reply(&waiting, key, Decision::Once).await;
+    assert_eq!(lost, Err(SessionError::Unavailable));
+    let repeated = app.reply(&waiting, key, Decision::Once).await;
+    assert_eq!(repeated, Err(SessionError::Conflict));
+}
+
+// Deletion
+
+#[tokio::test]
+async fn only_a_settled_session_can_be_deleted() {
+    let app = App::running(1).await;
+    let session = app.start(0, Claude, "silent").await;
+    let project = app.project(0);
+    let deleted = app.hub.delete(project, session.id).await;
+    assert_eq!(deleted, Err(SessionError::Conflict));
+    assert_eq!(
+        app.world.session(&session).await.state,
+        SessionState::Running
+    );
+    app.stop(&session).await;
+    app.hub.delete(project, session.id).await.unwrap();
+    assert_eq!(app.sessions(0).await, []);
+    let gone = app.send(&session, CommandKind::Stop).await;
+    assert_eq!(gone, Err(SessionError::NotFound));
+}

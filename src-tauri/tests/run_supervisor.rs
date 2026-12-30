@@ -5,6 +5,7 @@ use devpulse_core::*;
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
     approval_request::Shown,
+    run_slots::RunSlots,
     run_supervisor::{
         LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, SupervisedProvider, SupervisorConfig,
     },
@@ -238,6 +239,7 @@ fn limits() -> SupervisorConfig {
         start_limit: LONG,
         stall_limit: LONG,
         drafts: None,
+        slots: RunSlots::default(),
     }
 }
 

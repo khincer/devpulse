@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::{
     approval_ipc::ApprovalRequest,
     approval_request::{Shown, present},
+    run_slots::RunSlots,
     run_stream::{activity, failure_text, outcome},
     run_supervisor::{
         APPROVAL_DEADLINE, LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, STALL_LIMIT,
@@ -98,12 +99,18 @@ pub type SimulatedProvider = SupervisedProvider<SimulatedAdapter>;
 
 impl SimulatedProvider {
     pub fn new(config: SimulationConfig) -> (Self, Reports) {
+        Self::sharing(config, RunSlots::default())
+    }
+
+    /// Counts its runs together with those of other providers.
+    pub fn sharing(config: SimulationConfig, slots: RunSlots) -> (Self, Reports) {
         let limits = SupervisorConfig {
             approval_deadline: config.approval_deadline,
             exit_limit: EXIT_LIMIT,
             start_limit: START_LIMIT,
             stall_limit: STALL_LIMIT,
             drafts: None,
+            slots,
         };
         Self::with_adapter(SimulatedAdapter(config), limits)
     }

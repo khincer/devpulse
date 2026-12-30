@@ -2,6 +2,18 @@
 
 use std::{path::Path, process::Command};
 
+/// The fields of an exported type, without its comments.
+fn fields<'a>(bindings: &'a str, kind: &str) -> Vec<&'a str> {
+    let start = format!("export type {kind} = {{");
+    let (_, body) = bindings.split_once(&start).unwrap();
+    let (body, _) = body.split_once("\n}").unwrap();
+    let lines = body.lines().map(str::trim);
+    lines
+        .filter(|line| !line.starts_with(['/', '*']))
+        .filter_map(|line| Some(line.split_once(':')?.0))
+        .collect()
+}
+
 #[test]
 fn rust_command_contract_generates_current_typescript_bindings() {
     let directory = tempfile::tempdir().unwrap();
@@ -24,18 +36,21 @@ fn rust_command_contract_generates_current_typescript_bindings() {
         "dismissReminder:",
         "snoozeReminder:",
         "planningChanged:",
+        "getClaudeReadiness:",
         "getSessionGrant:",
         "setSessionEnabled:",
         "listCodingSessions:",
         "linkTaskSession:",
-        "startSimulatedSession:",
-        "resumeSimulatedSession:",
+        "startCodingSession:",
+        "resumeCodingSession:",
         "stopCodingSession:",
+        "deleteCodingSession:",
         "getSessionSnapshot:",
         "getSessionEvents:",
         "listSessionApprovals:",
         "replySessionApproval:",
         "sessionsChanged:",
+        "sessionDraft:",
         "listMonitorHistory:",
         "checkMonitors:",
         "monitorsChecked:",
@@ -70,6 +85,19 @@ fn rust_command_contract_generates_current_typescript_bindings() {
             !generated.contains(entry),
             "unexpected Terraform IPC: {entry}"
         );
+    }
+    // Nothing about the account or the computer reaches the window.
+    for (kind, expected) in [
+        (
+            "ClaudeReadiness_Serialize",
+            vec!["state", "version", "verified_version"],
+        ),
+        (
+            "SessionDraft",
+            vec!["session_id", "run_id", "message_id", "text"],
+        ),
+    ] {
+        assert_eq!(fields(&generated, kind), expected, "{kind}");
     }
     let committed =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/bindings.ts"))

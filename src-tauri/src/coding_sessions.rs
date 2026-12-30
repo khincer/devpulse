@@ -1,6 +1,6 @@
-use crate::runtime::AppState;
+use crate::{claude_readiness::ClaudeReadiness, runtime::AppState, session_hub::Target};
 use devpulse_core::*;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 use uuid::Uuid;
 #[derive(Clone, serde::Serialize, specta::Type, Event)]
@@ -13,52 +13,68 @@ pub(crate) fn changed(app: &AppHandle, p: Uuid) {
     })
     .emit(app);
 }
-fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
+/// Text that a run is still writing. It replaces the draft before it and is never stored.
+#[derive(Clone, serde::Serialize, specta::Type, Event)]
+pub(crate) struct SessionDraft {
+    pub session_id: Uuid,
+    pub run_id: Uuid,
+    pub message_id: String,
+    pub text: String,
+}
+#[cfg(windows)]
+pub(crate) fn show_draft(app: &AppHandle, draft: crate::run_output::RunDraft) {
+    let _ = (SessionDraft {
+        session_id: draft.session_id,
+        run_id: draft.run_id,
+        message_id: draft.message_id,
+        text: draft.text,
+    })
+    .emit(app);
+}
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn get_claude_readiness(app: AppHandle) -> ClaudeReadiness {
+    app.state::<AppState>().sessions.readiness().await
 }
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn get_session_grant(
     state: State<'_, AppState>,
     project_id: Uuid,
+    provider: SessionProviderKind,
 ) -> Result<Option<SessionGrant>, SessionError> {
-    state
-        .repository
-        .grant(project_id, SessionProviderKind::Simulation)
-        .await
+    state.repository.grant(project_id, provider).await
 }
+/// Returns the consent that counts now, so `None` means not enabled.
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn set_session_enabled(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
+    provider: SessionProviderKind,
     enabled: bool,
+    disclosure_version: u32,
 ) -> Result<Option<SessionGrant>, SessionError> {
     let _gate = state.lock_activity(project_id).await;
     let project = state
         .project(project_id)
         .await
         .map_err(|_| SessionError::NotFound)?;
-    let grant = state
-        .repository
-        .set_grant(
+    let root = project.root_path.to_string_lossy().into_owned();
+    let consent = state
+        .sessions
+        .set_enabled(
             project_id,
-            SessionProviderKind::Simulation,
+            provider,
             enabled,
-            project.root_path.to_string_lossy().into_owned(),
-            // The simulation has no disclosure.
-            0,
+            root,
+            disclosure_version.into(),
         )
-        .await?;
-    let stopped = if enabled {
-        Ok(())
-    } else {
-        crate::session_runtime::stop_active(&state.sessions, project_id).await
-    };
+        .await;
     // Consent has changed even when a stop could not be confirmed.
     changed(&app, project_id);
-    stopped.map(|()| grant)
+    consent
 }
 #[tauri::command]
 #[specta::specta]
@@ -93,8 +109,7 @@ async fn execute(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
-    task: Option<Uuid>,
-    session: Option<Uuid>,
+    target: Target,
     key: Uuid,
     kind: CommandKind,
 ) -> Result<CodingSession, SessionError> {
@@ -102,35 +117,29 @@ async fn execute(
     let recorded = || changed(&app, project_id);
     let result = state
         .sessions
-        .execute_observed(project_id, task, session, key, kind, now(), recorded)
+        .execute(project_id, target, key, kind, recorded)
         .await;
     changed(&app, project_id);
     result
 }
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn start_simulated_session(
+pub(crate) async fn start_coding_session(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
     task_id: Uuid,
+    provider: SessionProviderKind,
     key: Uuid,
     prompt: String,
 ) -> Result<CodingSession, SessionError> {
-    execute(
-        app,
-        state,
-        project_id,
-        Some(task_id),
-        None,
-        key,
-        CommandKind::Start { prompt },
-    )
-    .await
+    let target = Target::New { provider, task_id };
+    let kind = CommandKind::Start { prompt };
+    execute(app, state, project_id, target, key, kind).await
 }
 #[tauri::command]
 #[specta::specta]
-pub(crate) async fn resume_simulated_session(
+pub(crate) async fn resume_coding_session(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Uuid,
@@ -138,16 +147,9 @@ pub(crate) async fn resume_simulated_session(
     key: Uuid,
     prompt: String,
 ) -> Result<CodingSession, SessionError> {
-    execute(
-        app,
-        state,
-        project_id,
-        None,
-        Some(session_id),
-        key,
-        CommandKind::Resume { prompt },
-    )
-    .await
+    let target = Target::Session(session_id);
+    let kind = CommandKind::Resume { prompt };
+    execute(app, state, project_id, target, key, kind).await
 }
 #[tauri::command]
 #[specta::specta]
@@ -158,16 +160,20 @@ pub(crate) async fn stop_coding_session(
     session_id: Uuid,
     key: Uuid,
 ) -> Result<CodingSession, SessionError> {
-    execute(
-        app,
-        state,
-        project_id,
-        None,
-        Some(session_id),
-        key,
-        CommandKind::Stop,
-    )
-    .await
+    let target = Target::Session(session_id);
+    execute(app, state, project_id, target, key, CommandKind::Stop).await
+}
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn delete_coding_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Uuid,
+    session_id: Uuid,
+) -> Result<(), SessionError> {
+    let result = state.sessions.delete(project_id, session_id).await;
+    changed(&app, project_id);
+    result
 }
 #[tauri::command]
 #[specta::specta]
@@ -215,8 +221,7 @@ pub(crate) async fn list_session_titles(
 pub(crate) async fn list_session_approvals(
     state: State<'_, AppState>,
 ) -> Result<Vec<SessionApproval>, SessionError> {
-    state.sessions.ensure_recovered(now()).await?;
-    state.repository.list_approvals().await
+    state.sessions.approvals().await
 }
 #[tauri::command]
 #[specta::specta]
@@ -230,19 +235,20 @@ pub(crate) async fn reply_session_approval(
     expected_revision: i32,
     key: Uuid,
     decision: Decision,
-) -> Result<CodingSession, SessionError> {
-    execute(
-        app,
-        state,
-        project_id,
-        None,
-        Some(session_id),
-        key,
-        CommandKind::Reply {
+) -> Result<ReplyOutcome, SessionError> {
+    let recorded = || changed(&app, project_id);
+    let result = state
+        .sessions
+        .reply(
+            project_id,
+            session_id,
             approval_id,
             expected_revision,
+            key,
             decision,
-        },
-    )
-    .await
+            recorded,
+        )
+        .await;
+    changed(&app, project_id);
+    result
 }

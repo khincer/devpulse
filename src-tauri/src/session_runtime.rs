@@ -1,11 +1,18 @@
-use std::sync::Weak;
+use std::{collections::VecDeque, sync::Weak, time::Duration};
 
 use devpulse_core::{
     CommandKind, RunReport, SessionError, SessionProvider, SessionRepository, SessionService,
     SessionState,
 };
-use tokio::sync::mpsc;
+use tokio::{
+    select,
+    sync::mpsc,
+    time::{MissedTickBehavior, interval},
+};
 use uuid::Uuid;
+
+/// Between two drafts, so that a window gets at most ten each second.
+const DRAFT_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(crate) fn can_quit(states: impl IntoIterator<Item = SessionState>) -> bool {
     states.into_iter().all(|state| state.is_settled())
@@ -67,5 +74,33 @@ pub(crate) async fn record_reports<R, P>(
             changed(report.project_id);
             let _ = report.recorded.send(result);
         });
+    }
+}
+
+/// Passes on text that is still being written, until nothing can send any more. A newer draft
+/// replaces a waiting one of the same session.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) async fn forward_drafts<D>(
+    mut drafts: mpsc::Receiver<D>,
+    session: impl Fn(&D) -> Uuid,
+    show: impl Fn(D),
+) {
+    let mut pace = interval(DRAFT_INTERVAL);
+    pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut waiting: VecDeque<D> = VecDeque::new();
+    loop {
+        select! {
+            _ = pace.tick(), if !waiting.is_empty() => {
+                waiting.pop_front().into_iter().for_each(&show);
+            }
+            draft = drafts.recv() => {
+                let Some(draft) = draft else { return };
+                let same = |other: &&mut D| session(other) == session(&draft);
+                match waiting.iter_mut().find(same) {
+                    Some(older) => *older = draft,
+                    None => waiting.push_back(draft),
+                }
+            }
+        }
     }
 }

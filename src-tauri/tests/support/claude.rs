@@ -5,6 +5,7 @@ use devpulse_adapters::SqliteProjectRepository;
 use devpulse_core::*;
 use devpulse_desktop::{
     claude_provider::{ClaudeAdapter, ClaudeConfig, CliSource, LaunchLimits},
+    run_slots::RunSlots,
     run_supervisor::{SupervisedProvider, SupervisorConfig},
 };
 use std::{
@@ -25,6 +26,7 @@ pub const ORIGINAL: &str = "status: draft\n";
 pub const UNKNOWN: (SessionState, RunOutcome) = (SessionState::Interrupted, RunOutcome::Unknown);
 pub const SUCCEEDED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Succeeded);
 pub const DENIED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Denied);
+pub const IDLE_FAILED: (SessionState, RunOutcome) = (SessionState::Idle, RunOutcome::Failed);
 pub const LONG: Duration = Duration::from_secs(60);
 pub type Provider = SupervisedProvider<ClaudeAdapter>;
 
@@ -51,6 +53,7 @@ pub fn limits() -> SupervisorConfig {
         start_limit: LONG,
         stall_limit: LONG,
         drafts: None,
+        slots: RunSlots::default(),
     }
 }
 

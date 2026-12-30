@@ -1,7 +1,7 @@
 import { commands, events } from "./bindings";
 import type {
   Decision, DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
-  ReminderInput, SessionCursor, TaskInput_Serialize as TaskInput,
+  ReminderInput, SessionCursor, SessionProviderKind, TaskInput_Serialize as TaskInput,
 } from "./bindings";
 import { DesktopRequestError, type DesktopErrorCode } from "./desktopError";
 
@@ -17,6 +17,7 @@ export type {
   ReminderOccurrence_Serialize as ReminderOccurrence,
   Decision,
   SessionCursor,
+  WithdrawnReason,
   CliToolStatus_Serialize as CliToolStatus,
   CodexConnection,
   DeployProvider,
@@ -34,6 +35,8 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   not_found: "This session or request is no longer available.",
   unavailable: "Session information is unavailable. Reload before acting.",
   cursor_reset: "Activity history changed. Reload the session.",
+  gate_closed: "Claude sessions are not available in this version of Devpulse.",
+  disclosure_outdated: "What you agree to has changed. Read it again before enabling sessions.",
   recovering: "Session recovery is in progress. Try again shortly.",
   conflict: "This item changed. Reload and try again.",
   invalid_input: "Check the text, dates, and times you entered.",
@@ -83,16 +86,20 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
 }
 
 export const desktop = {
-  getSessionGrant: (projectId: string) => unwrap(commands.getSessionGrant(projectId)),
-  setSessionEnabled: (projectId: string, enabled: boolean) => unwrap(commands.setSessionEnabled(projectId, enabled)),
+  getSessionGrant: (projectId: string, provider: SessionProviderKind) =>
+    unwrap(commands.getSessionGrant(projectId, provider)),
+  /** Returns the consent that counts now, so `null` means not enabled. */
+  setSessionEnabled: (projectId: string, provider: SessionProviderKind, enabled: boolean, disclosureVersion: number) =>
+    unwrap(commands.setSessionEnabled(projectId, provider, enabled, disclosureVersion)),
   listCodingSessions: (projectId: string, taskId: string | null = null) =>
     unwrap(commands.listCodingSessions(projectId, taskId)),
   linkTaskSession: (projectId: string, taskId: string, sessionId: string) =>
     unwrap(commands.linkTaskSession(projectId, taskId, sessionId)),
-  startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string) =>
-    unwrap(commands.startSimulatedSession(projectId, taskId, key, prompt)),
-  resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
-    unwrap(commands.resumeSimulatedSession(projectId, sessionId, key, prompt)),
+  startCodingSession: (
+    projectId: string, taskId: string, provider: SessionProviderKind, key: string, prompt: string,
+  ) => unwrap(commands.startCodingSession(projectId, taskId, provider, key, prompt)),
+  resumeCodingSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
+    unwrap(commands.resumeCodingSession(projectId, sessionId, key, prompt)),
   stopCodingSession: (projectId: string, sessionId: string, key: string) =>
     unwrap(commands.stopCodingSession(projectId, sessionId, key)),
   getSessionSnapshot: (projectId: string, sessionId: string) =>
@@ -195,7 +202,7 @@ export type ProviderOutcome = Awaited<ReturnType<typeof desktop.refreshDeploymen
 export type MonitorRecord = Awaited<ReturnType<typeof desktop.listMonitorHistory>>[number];
 export type TerraformRun = Awaited<ReturnType<typeof desktop.listTerraformRuns>>[number];
 export type TerraformCheckSummary = NonNullable<Awaited<ReturnType<typeof desktop.getTerraformCheck>>>;
-export type CodingSession = Awaited<ReturnType<typeof desktop.startSimulatedSession>>;
+export type CodingSession = Awaited<ReturnType<typeof desktop.startCodingSession>>;
 export type SessionSnapshot = Awaited<ReturnType<typeof desktop.getSessionSnapshot>>;
 export type SessionPage = Awaited<ReturnType<typeof desktop.getSessionEvents>>;
 export type SessionEvent = SessionPage["events"][number];

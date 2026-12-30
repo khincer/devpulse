@@ -91,6 +91,8 @@ pub(crate) async fn remove_project(
         return Ok(false);
     }
     let _activity = state.lock_activity(project_id).await;
+    // Removal is refused as long as a session is not confirmed to have stopped.
+    let _ = state.sessions.stop_project(project_id).await;
     state.projects.remove_project(project_id).await?;
     Ok(true)
 }

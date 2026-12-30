@@ -35,8 +35,8 @@ use crate::{
     approval_mcp::{PIPE_VARIABLE, RUN_VARIABLE},
     approval_request::Shown,
     claude_cli::{
-        CheckedCli, Lookup, ReadinessState, Variables, child_environment, final_path, find,
-        user_path, verify,
+        CheckedCli, ClaudeReadiness, Lookup, ReadinessState, Variables, child_environment,
+        final_path, find, readiness, user_path, verify,
     },
     claude_policy,
     run_approvals::RECHECK_LIMIT,
@@ -52,23 +52,18 @@ const SLOW: &str = "Claude Code took too long to check, so it was not started. T
 const NOT_ALLOWED: &str = "Claude is not allowed to work in this project.";
 const MOVED: &str = "The project folder is not where it was when you allowed Claude to work in it.";
 const NOT_LOCAL: &str = "Claude can only work in a folder on a drive of this computer.";
-const PROJECT_BUSY: &str =
-    "Claude is already working in this project. Wait until it is done, or stop it first.";
-const APP_BUSY: &str =
-    "Claude is already working in three projects. Wait until one is done, or stop it first.";
 
-/// The [`SupervisorConfig::exit_limit`] of Claude. Ends before the service gives up on a stop,
-/// and leaves an approval that is being checked enough time to be answered.
+/// The [`SupervisorConfig::exit_limit`] of Claude. Leaves an approval that is being checked
+/// enough time to be answered. A stop can wait this long twice, first for a start that is being
+/// prepared and then for its processes, and still ends before the service gives up on it.
 ///
 /// [`SupervisorConfig::exit_limit`]: crate::run_supervisor::SupervisorConfig::exit_limit
-pub const EXIT_LIMIT: Duration = Duration::from_secs(3);
+pub const EXIT_LIMIT: Duration = Duration::from_millis(2400);
 const _: () = assert!(
     EXIT_LIMIT.as_millis() > RECHECK_LIMIT.as_millis()
-        && EXIT_LIMIT.as_millis() < PROVIDER_TIMEOUT.as_millis()
+        && 2 * EXIT_LIMIT.as_millis() < PROVIDER_TIMEOUT.as_millis()
 );
 
-/// How many runs the app can have at once. A project can have one.
-const RUN_LIMIT: usize = 3;
 const SERVER: &str = "devpulse_approvals";
 const MCP_FILE: &str = "mcp.json";
 const SETTINGS_FILE: &str = "settings.json";
@@ -178,7 +173,6 @@ type LiveRuns = Mutex<HashMap<Uuid, Live>>;
 
 /// A run from the start of its preparation until none of its processes are left.
 struct Live {
-    project_id: Uuid,
     /// What its `init` message must report. Empty until that is known, which matches nothing.
     version: String,
     folder: String,
@@ -215,30 +209,18 @@ impl ClaudeAdapter {
         self.live.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    /// Counts the run in one step with checking the limits.
-    fn admit(&self, session: &CodingSession) -> Result<Preparing<'_>, Refusal> {
-        let mut live = self.live();
-        if live
-            .values()
-            .any(|run| run.project_id == session.project_id)
-        {
-            return Err(refusal("the project has a live run", PROJECT_BUSY));
-        }
-        if live.len() >= RUN_LIMIT {
-            return Err(refusal("the app has too many live runs", APP_BUSY));
-        }
+    fn begin(&self, session: &CodingSession) -> Preparing<'_> {
         let run = Live {
-            project_id: session.project_id,
             version: String::new(),
             folder: String::new(),
             files: vec![],
         };
-        live.insert(session.run_id, run);
-        Ok(Preparing {
+        self.live().insert(session.run_id, run);
+        Preparing {
             adapter: self,
             run_id: session.run_id,
             launched: false,
-        })
+        }
     }
 
     fn run_folder(&self, run_id: Uuid) -> PathBuf {
@@ -262,7 +244,7 @@ impl ClaudeAdapter {
         prompt: &str,
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal> {
-        let mut preparing = self.admit(session)?;
+        let mut preparing = self.begin(session);
         let conversation = conversation(session)?;
         let projects = self.config.stored.projects().await?;
         let root = self.allowed_root(session, &projects).await?;
@@ -276,14 +258,7 @@ impl ClaudeAdapter {
             ));
         }
         fs::create_dir_all(&self.config.work)?;
-        let lookup = Lookup {
-            env: Variables::from_iter(std::env::vars_os()),
-            project_roots: projects
-                .into_iter()
-                .map(|project| project.root_path)
-                .collect(),
-            folder: self.config.work.clone(),
-        };
+        let lookup = lookup(projects, self.config.work.clone());
         let cli = self.cli(&lookup).await.map_err(not_usable)?;
 
         // Last and without waiting in between, so that nothing can interrupt it half done.
@@ -428,6 +403,32 @@ impl ClaudeAdapter {
         ];
         let wrong = expected.into_iter().find(|(_, as_expected)| !as_expected);
         wrong.map(|(field, _)| field)
+    }
+}
+
+fn lookup(projects: Vec<Project>, folder: PathBuf) -> Lookup {
+    Lookup {
+        env: Variables::from_iter(std::env::vars_os()),
+        project_roots: projects
+            .into_iter()
+            .map(|project| project.root_path)
+            .collect(),
+        folder,
+    }
+}
+
+/// Whether the installed Claude Code could be used now. It is run in `folder`, which must exist.
+pub async fn installed_readiness(
+    stored: &dyn StoredProjects,
+    helper: &Path,
+    folder: &Path,
+) -> ClaudeReadiness {
+    if !helper.is_file() {
+        return ReadinessState::HelperMissing.into();
+    }
+    match stored.projects().await {
+        Ok(projects) => readiness(&lookup(projects, folder.into())).await,
+        Err(_) => ReadinessState::CheckFailed.into(),
     }
 }
 

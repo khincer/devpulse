@@ -29,7 +29,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   const project = projects.data?.find((item) => item.id === projectId);
   const grant = useQuery({
     queryKey: ["session-grant", projectId],
-    queryFn: () => desktop.getSessionGrant(projectId),
+    queryFn: () => desktop.getSessionGrant(projectId, "fake"),
   });
   const sessions = useQuery({
     queryKey: ["coding-sessions", projectId, taskId],
@@ -78,7 +78,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
     const known = new Set([...sessions.data ?? [], ...available.data ?? []].map((session) => session.run_id));
     stops.beginStart();
     try {
-      await desktop.startSimulatedSession(projectId, taskId, keys.keyFor(text), text);
+      await desktop.startCodingSession(projectId, taskId, "fake", keys.keyFor(text), text);
     } catch (reason) {
       if (await stops.stoppedSince(known)) {
         keys.clear();
@@ -119,7 +119,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
       {grant.isPending || sessions.isPending ? <p role="status">Loading sessions…</p> : null}
       <div className="row-actions">
         <button type="button" className="button secondary compact" disabled={busy || !project?.trusted || grant.isPending || grant.isError}
-          onClick={(event) => void act(() => desktop.setSessionEnabled(projectId, !grant.data), event.currentTarget)}>
+          onClick={(event) => void act(() => desktop.setSessionEnabled(projectId, "fake", !grant.data, 0), event.currentTarget)}>
           {grant.data ? "Disable simulated sessions" : "Enable simulated sessions"}
         </button>
         <button type="button" className="button secondary compact" ref={trigger} disabled={busy || !grant.data || !project?.trusted} onClick={() => {

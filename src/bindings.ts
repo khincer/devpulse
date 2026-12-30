@@ -21,19 +21,22 @@ export const commands = {
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
-	getSessionGrant: (projectId: string, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId }, options)),
-	setSessionEnabled: (projectId: string, enabled: boolean, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, enabled }, options)),
+	getClaudeReadiness: (options?: InvokeOptions) => __TAURI_INVOKE<ClaudeReadiness_Serialize>("get_claude_readiness", undefined, options),
+	getSessionGrant: (projectId: string, provider: SessionProviderKind, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId, provider }, options)),
+	/**  Returns the consent that counts now, so `None` means not enabled. */
+	setSessionEnabled: (projectId: string, provider: SessionProviderKind, enabled: boolean, disclosureVersion: number, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, provider, enabled, disclosureVersion }, options)),
 	listCodingSessions: (projectId: string, taskId: string | null, options?: InvokeOptions) => typedError<CodingSession_Serialize[], SessionError>(__TAURI_INVOKE("list_coding_sessions", { projectId, taskId }, options)),
 	linkTaskSession: (projectId: string, taskId: string, sessionId: string, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("link_task_session", { projectId, taskId, sessionId }, options)),
-	startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("start_simulated_session", { projectId, taskId, key, prompt }, options)),
-	resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("resume_simulated_session", { projectId, sessionId, key, prompt }, options)),
+	startCodingSession: (projectId: string, taskId: string, provider: SessionProviderKind, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("start_coding_session", { projectId, taskId, provider, key, prompt }, options)),
+	resumeCodingSession: (projectId: string, sessionId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("resume_coding_session", { projectId, sessionId, key, prompt }, options)),
 	stopCodingSession: (projectId: string, sessionId: string, key: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("stop_coding_session", { projectId, sessionId, key }, options)),
+	deleteCodingSession: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("delete_coding_session", { projectId, sessionId }, options)),
 	getSessionSnapshot: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<SessionSnapshot_Serialize, SessionError>(__TAURI_INVOKE("get_session_snapshot", { projectId, sessionId }, options)),
 	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
 	getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit: number, options?: InvokeOptions) => typedError<SessionPromptPage, SessionError>(__TAURI_INVOKE("get_session_prompts", { projectId, sessionId, after, limit }, options)),
 	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
 	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval_Serialize[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
-	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
+	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<ReplyOutcome, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
 	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
 	saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput_Deserialize, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("save_project_task", { projectId, id, expectedRevision, input }, options)),
 	deleteProjectTask: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_task", { projectId, id, expectedRevision }, options)),
@@ -74,6 +77,7 @@ export const commands = {
 export const events = {
 	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
 	planningChanged: makeEvent<PlanningChanged_Serialize, PlanningChanged_Deserialize>("planning-changed"),
+	sessionDraft: makeEvent<SessionDraft, SessionDraft>("session-draft"),
 	sessionsChanged: makeEvent<SessionsChanged_Serialize, SessionsChanged_Deserialize>("sessions-changed"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
 	terraformCheckChanged: makeEvent<TerraformCheckChanged, TerraformCheckChanged>("terraform-check-changed"),
@@ -186,6 +190,25 @@ export type ApprovalDetail_Serialize = {
 export type ApprovalRisk = "runs_code" | "replaces_whole_file" | "replaces_all_matches";
 
 export type ApprovalState = "pending" | "resolved" | "unavailable";
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness = ClaudeReadiness_Serialize | ClaudeReadiness_Deserialize;
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness_Deserialize = {
+	state: ReadinessState,
+	/**  The installed version, once a trusted program reported it. */
+	version?: string | null,
+	verified_version: string,
+};
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness_Serialize = {
+	state: ReadinessState,
+	/**  The installed version, once a trusted program reported it. */
+	version: string | null,
+	verified_version: string,
+};
 
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";
 
@@ -604,6 +627,13 @@ export type PullRequestSummary_Serialize = {
 
 export type PullRequestUnavailable = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out" | "stale_cursor";
 
+export type ReadinessState = "gate_closed" | "not_installed" | "unsupported_install" | "untrusted_executable" | "version_not_verified" | "not_signed_in" | "unsupported_sign_in" | "helper_missing" | 
+/**
+ *  `CLAUDE_CONFIG_DIR` names a folder that Devpulse cannot use. Ignoring it would select
+ *  another sign-in than the user configured.
+ */
+"unsupported_config_folder" | "check_failed" | "ready";
+
 export type ReminderInput = {
 	at: string,
 	zone: string,
@@ -635,6 +665,15 @@ export type ReminderOccurrence_Serialize = {
 	acknowledged_at: string | null,
 	actionable: boolean,
 };
+
+/**  What became of a user's answer to a request. */
+export type ReplyOutcome = 
+/**  The approval was passed on.  */
+{ status: "applied" } | 
+/**  The denial was passed on.  */
+{ status: "denied" } | 
+/**  The request had ended, or could not be approved any more. Nothing was allowed.  */
+{ status: "not_applied"; reason: WithdrawnReason };
 
 export type RunOutcome = "none" | "succeeded" | "denied" | "cancelled" | "failed" | "unknown";
 
@@ -676,7 +715,19 @@ export type SessionCursor = {
 	as_of_seq: string,
 };
 
-export type SessionError = "not_found" | "not_trusted" | "consent_required" | "conflict" | "invalid_input" | "unavailable" | "cursor_reset" | "recovering" | "storage";
+/**  Text that a run is still writing. It replaces the draft before it and is never stored. */
+export type SessionDraft = {
+	session_id: string,
+	run_id: string,
+	message_id: string,
+	text: string,
+};
+
+export type SessionError = "not_found" | "not_trusted" | "consent_required" | "conflict" | "invalid_input" | "unavailable" | "cursor_reset" | "recovering" | "storage" | 
+/**  Devpulse does not offer this provider yet.  */
+"gate_closed" | 
+/**  The accepted disclosure is not the current one.  */
+"disclosure_outdated";
 
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 

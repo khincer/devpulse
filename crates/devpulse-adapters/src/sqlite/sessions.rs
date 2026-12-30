@@ -1022,6 +1022,31 @@ impl SessionRepository for SqliteProjectRepository {
             .map(with_detail)
             .collect()
     }
+    async fn reply_outcome(
+        &self,
+        s: Uuid,
+        approval: Uuid,
+    ) -> Result<Option<ReplyOutcome>, SessionError> {
+        let last: Option<String> = sqlx::query_scalar("SELECT payload FROM session_events WHERE session_id=? AND json_extract(payload,'$.payload.type') IN('approval_resolved','approval_withdrawn') AND json_extract(payload,'$.payload.approval_id')=? ORDER BY seq DESC LIMIT 1")
+            .bind(s.to_string())
+            .bind(approval.to_string())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(er)?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        Ok(match dec::<SessionEvent>(last)?.payload {
+            SessionEventPayload::ApprovalResolved { decision, .. } => Some(match decision {
+                Decision::Once => ReplyOutcome::Applied,
+                Decision::Reject => ReplyOutcome::Denied,
+            }),
+            SessionEventPayload::ApprovalWithdrawn { reason, .. } => {
+                Some(ReplyOutcome::NotApplied { reason })
+            }
+            _ => None,
+        })
+    }
     async fn delete_session(&self, p: Uuid, id: Uuid) -> Result<(), SessionError> {
         // The write lock keeps the session from being resumed between the check and the delete.
         let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;

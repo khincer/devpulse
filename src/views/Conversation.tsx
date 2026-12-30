@@ -168,7 +168,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   const { session, events, prompts, approvals } = activity;
   const grant = useQuery({
     queryKey: ["session-grant", projectId],
-    queryFn: () => desktop.getSessionGrant(projectId),
+    queryFn: () => desktop.getSessionGrant(projectId, "fake"),
   });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -199,7 +199,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
     setStopped(false);
     stops.beginStart();
     try {
-      await desktop.resumeSimulatedSession(projectId, sessionId, keys.keyFor(request), prompt);
+      await desktop.resumeCodingSession(projectId, sessionId, keys.keyFor(request), prompt);
       keys.succeeded(request);
       // Anything written while the request was pending is the next message.
       onDraftChange((current) => current === prompt ? "" : current);

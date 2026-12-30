@@ -266,3 +266,103 @@ async fn recovery_does_not_revive_a_run_stopped_before_it() {
         .any(|event| matches!(event.payload, SessionEventPayload::ApprovalAsked { .. }));
     assert!(!asked, "a stopped run must not ask for approval");
 }
+
+fn is_start(kind: &CommandKind) -> bool {
+    matches!(kind, CommandKind::Start { .. })
+}
+
+fn is_resume(kind: &CommandKind) -> bool {
+    matches!(kind, CommandKind::Resume { .. })
+}
+
+#[tokio::test]
+async fn a_start_that_was_stopped_and_deleted_never_launches() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let repo = Interposed::new(&f.repo);
+    let service = SessionService::new(repo.clone(), provider.clone());
+    // Its session is stored, but it does not have the first turn yet.
+    let (stored, go) = repo.hold_next(is_start, true);
+    let key = Uuid::new_v4();
+    let launch = service.execute(f.project, Some(f.task), None, key, start("Explain"), now());
+    let removal = async {
+        stored.notified().await;
+        let session = only_session(&f).await;
+        let stop = CommandKind::Stop;
+        let id = Some(session.id);
+        service
+            .execute(f.project, None, id, Uuid::new_v4(), stop, now())
+            .await
+            .unwrap();
+        service.delete(f.project, session.id).await.unwrap();
+        provider.effects()
+    };
+    let removal = async {
+        let effects = removal.await;
+        go.notify_one();
+        effects
+    };
+    let (launched, effects) = tokio::join!(launch, removal);
+    assert_eq!(launched, Err(SessionError::Conflict));
+    assert_eq!(provider.effects(), effects);
+    // Nor does the deleted prompt come back.
+    assert_eq!(f.repo.list_sessions(f.project, None).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn deleting_a_session_waits_for_the_command_that_has_its_turn() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    let repo = Interposed::new(&f.repo);
+    let service = SessionService::new(repo.clone(), provider.clone());
+    let started = service
+        .execute(
+            f.project,
+            Some(f.task),
+            None,
+            Uuid::new_v4(),
+            start("Explain"),
+            now(),
+        )
+        .await
+        .unwrap();
+    let id = Some(started.id);
+    let run = |kind| service.execute(f.project, None, id, Uuid::new_v4(), kind, now());
+    run(CommandKind::Stop).await.unwrap();
+
+    // The resume has the turn, while the session is still settled.
+    let (reached, go) = repo.hold_next(is_resume, false);
+    let deletion = async {
+        reached.notified().await;
+        let mut deletion = std::pin::pin!(service.delete(f.project, started.id));
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut deletion).await;
+        assert!(early.is_err(), "did not wait: {early:?}");
+        go.notify_one();
+        deletion.await
+    };
+    let (resumed, deleted) = tokio::join!(run(resume("Go on")), deletion);
+    assert_eq!(resumed.unwrap().state, SessionState::AwaitingApproval);
+    assert_eq!(deleted, Err(SessionError::Conflict));
+
+    run(CommandKind::Stop).await.unwrap();
+    service.delete(f.project, started.id).await.unwrap();
+    assert_eq!(f.repo.list_sessions(f.project, None).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn deleting_an_active_session_is_refused_without_waiting_for_its_start() {
+    let f = Fixture::new().await;
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| s.hang_dispatch = true);
+    let service = f.service(provider.clone());
+    let deletion = async {
+        until(|| provider.effects() == 1).await;
+        let session = only_session(&f).await;
+        let deleted = promptly(service.delete(f.project, session.id)).await;
+        assert_eq!(deleted, Err(SessionError::Conflict));
+        f.run(&service, session.id, CommandKind::Stop).await
+    };
+    let (launched, stopped) = tokio::join!(launch(&f, &service, Uuid::new_v4()), deletion);
+    launched.unwrap_err();
+    assert_cancelled(&stopped.unwrap());
+}

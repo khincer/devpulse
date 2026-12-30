@@ -7,6 +7,7 @@ import { ApprovalInbox } from "./ApprovalInbox";
 
 const state = vi.hoisted(() => ({
   pending: true, changed: false, decision: "", keys: [] as string[], failure: null as Error | null,
+  outcome: null as { status: string; reason?: string } | null,
 }));
 vi.mock("../desktop", () => ({ desktop: {
   listProjects: async () => [{ id: "p", name: "Staging API", root_path: "D:/api", trusted: true }],
@@ -21,10 +22,11 @@ vi.mock("../desktop", () => ({ desktop: {
     if (failure) throw failure;
     state.decision = decision;
     state.pending = false;
+    return state.outcome ?? { status: decision === "once" ? "applied" : "denied" };
   },
 } }));
 beforeEach(() => {
-  Object.assign(state, { pending: true, changed: false, decision: "", keys: [], failure: null });
+  Object.assign(state, { pending: true, changed: false, decision: "", keys: [], failure: null, outcome: null });
 });
 afterEach(cleanup);
 
@@ -69,6 +71,25 @@ it("does not reuse an approval key for the opposite decision", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Deny" }));
   await screen.findByText("No approvals pending.");
   expect(state.keys[0]).not.toBe(state.keys[1]);
+});
+
+it.each([
+  ["expired", "Your answer was not applied because the request had expired. Nothing was approved."],
+  ["connection_lost", "Your answer was not applied because the run was ending. Nothing was approved."],
+  ["target_changed", "Your answer was not applied because the file changed after it was shown. Nothing was approved."],
+])("says that an answer was not applied: %s", async (reason, message) => {
+  state.outcome = { status: "not_applied", reason };
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Approve once" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(message);
+  expect(await screen.findByText("No approvals pending.")).toBeTruthy();
+});
+
+it.each(["Approve once", "Deny"])("shows no error when the answer was passed on: %s", async (name) => {
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name }));
+  await screen.findByText("No approvals pending.");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("names the project that owns the request", async () => {

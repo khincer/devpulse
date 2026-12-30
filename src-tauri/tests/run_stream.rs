@@ -7,6 +7,7 @@ use devpulse_core::*;
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
     approval_request::Shown,
+    run_slots::RunSlots,
     run_stream::{
         DraftText, LINE_LIMIT, ReadEnd, activity, draft, failure_text, outcome, read_lines,
     },
@@ -284,6 +285,7 @@ fn limits() -> SupervisorConfig {
         start_limit: LONG,
         stall_limit: LONG,
         drafts: None,
+        slots: RunSlots::default(),
     }
 }
 
