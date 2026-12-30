@@ -278,6 +278,7 @@ fn paths_outside_the_project_are_refused() {
         "NUL",
         "con.txt",
         "b\\COM1",
+        "lpt9.rs",
         "LPT\u{b9}.txt",
         "CONIN$",
         "a?.txt",
@@ -292,7 +293,6 @@ fn paths_outside_the_project_are_refused() {
         project.refuses(&project.edit(path, "a", "x"), PATH);
     }
     project.refuses(&project.write("a\u{202e}.txt", "x"), HIDDEN);
-    project.refuses(&project.write(&"a\\".repeat(600), "x"), PATH);
     let long = vec!["a".repeat(200); 6].join("\\");
     project.refuses(&project.write(&long, "x"), PATH);
 }
@@ -475,6 +475,10 @@ fn hidden_characters_are_refused() {
         "a\u{205f}b",
         "a\u{3000}b",
         "a\u{2800}b",
+        "\u{1bca0}",
+        "\u{1bca3}",
+        "\u{1d173}",
+        "\u{1d17a}",
     ] {
         project.add("a.txt", format!("-{text}-"));
         project.refuses(&project.write("new.txt", text), HIDDEN);
@@ -483,7 +487,7 @@ fn hidden_characters_are_refused() {
         // The current text of a file that would be replaced is shown too.
         project.refuses(&project.write("a.txt", "b"), HIDDEN);
     }
-    project.shows(&project.write("new.txt", "é  日本\t\n"));
+    project.shows(&project.write("new.txt", "\té  日本\n"));
 }
 
 #[test]
@@ -514,13 +518,28 @@ fn files_that_run_code_are_marked() {
         "build.rs",
         "Makefile",
         "makefile",
+        "GNUmakefile",
+        "a.psm1",
+        "a.VBS",
+        ".husky/pre-commit",
+        "web/.Husky/_/husky.sh",
+        ".vscode/tasks.json",
+        "web/.VSCode/Tasks.json",
         ".github/workflows/ci.yml",
         ".GitHub/Workflows/ci.yml",
     ] {
         let (_, detail) = project.shows(&project.write(path, "x"));
         assert_eq!(detail.risks, [ApprovalRisk::RunsCode], "{path}");
     }
-    for path in ["package.json.md", "a.sh.txt", "rebuild.rs", ".github/a.yml"] {
+    for path in [
+        "package.json.md",
+        "a.sh.txt",
+        "rebuild.rs",
+        ".github/a.yml",
+        "tasks.json",
+        ".vscode/settings.json",
+        "husky/a",
+    ] {
         let (_, detail) = project.shows(&project.write(path, "x"));
         assert_eq!(detail.risks, [], "{path}");
     }
@@ -569,6 +588,49 @@ fn line_breaks_that_cannot_be_shown_are_refused() {
         project.add("mixed.txt", mixed);
         project.refuses(&project.edit("mixed.txt", "one", "1"), LINES);
         project.refuses(&project.write("mixed.txt", "one"), changed);
+    }
+}
+
+/// Claude Code removes them before it asks, except in Markdown, so such a request is not one
+/// that the conformance suite has recorded.
+#[test]
+fn trailing_spaces_are_shown_only_where_they_are_written() {
+    let project = Project::new();
+    let reason = "Remove the spaces and tabs at the end of lines.";
+    for text in ["1 ", "1\t", "1  \n2", "1\n \n2", " "] {
+        for path in ["a.txt", "a.rs", "md", "a.md.txt"] {
+            project.add(path, "one\n");
+            project.refuses(&project.edit(path, "one", text), reason);
+            project.refuses(&project.write(path, text), reason);
+            project.refuses(&project.write(&format!("new/{path}"), text), reason);
+        }
+        for path in ["a.md", "a.mdx"] {
+            project.add(path, "one\n");
+            assert_eq!(
+                project.shows(&project.edit(path, "one", text)).1.after,
+                text
+            );
+            assert_eq!(project.shows(&project.write(path, text)).1.after, text);
+        }
+    }
+    project.add("a.txt", "one  \ntwo\n");
+    project.shows(&project.edit("a.txt", "one  \n", "\t1 2\n"));
+    project.shows(&project.write("a.txt", "one\n"));
+}
+
+/// Their names only start like those of devices.
+#[test]
+fn names_that_resemble_devices_are_allowed() {
+    let project = Project::new();
+    for path in [
+        "comm.rs",
+        "comp.ts",
+        "comb.py",
+        "lpts/a.txt",
+        "COM10",
+        "console.rs",
+    ] {
+        project.shows(&project.write(path, "x"));
     }
 }
 

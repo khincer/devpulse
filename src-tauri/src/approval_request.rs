@@ -69,10 +69,12 @@ pub(crate) fn is_plain_relative(path: &str) -> bool {
         let device = matches!(
             stem.to_ascii_uppercase().as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || (stem.chars().count() == 4
-            && ["COM", "LPT"]
-                .iter()
-                .any(|name| stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(name))));
+        ) || stem.split_at_checked(3).is_some_and(|(name, number)| {
+            let mut number = number.chars();
+            ["COM", "LPT"].iter().any(|s| s.eq_ignore_ascii_case(name))
+                && matches!(number.next(), Some('0'..='9' | '¹' | '²' | '³'))
+                && number.next().is_none()
+        });
         !part.is_empty()
             && !part.ends_with(['.', ' '])
             && !part.contains(|c: char| c.is_control() || "<>:\"|?*".contains(c))
@@ -88,5 +90,6 @@ pub(crate) fn is_hidden(c: char) -> bool {
             '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
             | '\u{180b}'..='\u{180f}' | '\u{1680}' | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}'
             | '\u{205f}'..='\u{206f}' | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-            | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+            | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }

@@ -44,6 +44,7 @@ const TOO_LARGE: &str = "The change is too large to show in full. Make smaller e
 const FILE: &str = "Devpulse could not read this file safely.";
 const LINES: &str = "Devpulse cannot show how this change treats line breaks.";
 const BREAKS: &str = "Write would change the line breaks of this file. Use Edit.";
+const TRAILING: &str = "Remove the spaces and tabs at the end of lines.";
 const MISSING: &str = "This file does not exist.";
 const EMPTY: &str = "The text to replace is empty. Use Write to create a file.";
 const UNCHANGED: &str = "This edit changes nothing.";
@@ -68,8 +69,11 @@ const CONTROL_NAMES: [&str; 6] = [
     "CLAUDE.local.md",
     "AGENTS.md",
 ];
-const CODE_NAMES: [&str; 3] = ["package.json", "build.rs", "Makefile"];
-const CODE_EXTENSIONS: [&str; 4] = ["ps1", "bat", "cmd", "sh"];
+/// Files that something is likely to run without asking. Not complete.
+const CODE_NAMES: [&str; 4] = ["package.json", "build.rs", "Makefile", "GNUmakefile"];
+const CODE_EXTENSIONS: [&str; 6] = ["ps1", "psm1", "bat", "cmd", "sh", "vbs"];
+/// Every file in these folders, and these files, at any depth. In lower case.
+const CODE_PATHS: [&str; 3] = ["/.github/workflows/", "/.husky/", "/.vscode/tasks.json"];
 
 /// What was at the path when the change was shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +176,7 @@ fn present_edit(root: &Path, edit: Edit) -> Result<Change, &'static str> {
     let (old, new) = (edit.old_string, edit.new_string);
     let parts = allowed_path(root, edit.file_path)?;
     check_text(&[old, new])?;
+    check_line_ends(edit.file_path, new)?;
     if old.is_empty() {
         return Err(EMPTY);
     }
@@ -196,6 +201,7 @@ fn present_edit(root: &Path, edit: Edit) -> Result<Change, &'static str> {
 fn present_write(root: &Path, write: Write) -> Result<Change, &'static str> {
     let parts = allowed_path(root, write.file_path)?;
     check_text(&[write.content])?;
+    check_line_ends(write.file_path, write.content)?;
     let mut target = inspect(root, &parts)?;
     let before = target.text.take();
     if let Some(current) = &before {
@@ -239,6 +245,16 @@ fn check_text(texts: &[&str]) -> Result<(), &'static str> {
     }
     if texts.iter().any(|text| text.contains('\r')) {
         return Err(LINES);
+    }
+    Ok(())
+}
+
+/// Claude Code removes spaces at the end of lines before it asks, except in Markdown files. A
+/// request that still has them elsewhere was not recorded, so what would be written is unknown.
+fn check_line_ends(path: &str, new: &str) -> Result<(), &'static str> {
+    let is_markdown = path.ends_with(".md") || path.ends_with(".mdx");
+    if !is_markdown && new.split('\n').any(|line| line.ends_with([' ', '\t'])) {
+        return Err(TRAILING);
     }
     Ok(())
 }
@@ -316,8 +332,11 @@ fn split_absolute(path: &str) -> Option<(&str, Vec<&str>)> {
         .then(|| (drive, rest.split(['\\', '/']).collect()))
 }
 
-/// Characters that Unicode can also write in another way. A program that converts between the
-/// two would change another file, whose name looks the same.
+/// The most common characters that Unicode can also write in another way, so that two files can
+/// have names that look the same: Latin combining marks, Korean letters, the signs for ohm,
+/// kelvin and angstrom, and compatibility ideographs. Not complete: combining marks of other
+/// scripts and names already in the combined form are allowed. The version of Claude Code that
+/// was checked uses a name as it is given.
 fn has_other_spelling(c: char) -> bool {
     matches!(c,
         '\u{300}'..='\u{36f}' | '\u{1100}'..='\u{11ff}' | '\u{2126}' | '\u{212a}' | '\u{212b}'
@@ -360,7 +379,10 @@ fn runs_code(path: &str) -> bool {
     };
     CODE_NAMES.iter().any(is)
         || CODE_EXTENSIONS.iter().any(ends)
-        || format!("/{}", path.to_ascii_lowercase()).contains("/.github/workflows/")
+        || CODE_PATHS.iter().any(|known| {
+            let path = format!("/{}", path.to_ascii_lowercase());
+            path.ends_with(known) || known.ends_with('/') && path.contains(known)
+        })
 }
 
 /// Finds out what is at a path below the root, which must be made of plain parts. Fails if any
