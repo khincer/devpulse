@@ -144,14 +144,14 @@ export type ActivityStatus_Deserialize = { kind: "idle" } | { kind: "pr_ci"; run
 export type ActivityStatus_Serialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Serialize } | { kind: "deployment_ci"; run: ActionsRunRef_Serialize } | { kind: "deploying"; run: ActionsRunRef_Serialize; target: string | null; step: string | null } | { kind: "unavailable" };
 
 /**
- *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
- *  while the request waits and never enter the event log.
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
  */
 export type ApprovalDetail = ApprovalDetail_Serialize | ApprovalDetail_Deserialize;
 
 /**
- *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
- *  while the request waits and never enter the event log.
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
  */
 export type ApprovalDetail_Deserialize = {
 	/**  `Edit` or `Write`. */
@@ -161,6 +161,8 @@ export type ApprovalDetail_Deserialize = {
 	/**  The text to replace, or the current text of a file that would be rewritten. */
 	before?: string | null,
 	after: string,
+	/**  Missing if the whole file is written. */
+	place?: EditPlace_Deserialize | null,
 	replace_all: boolean,
 	creates_file: boolean,
 	risks: ApprovalRisk[],
@@ -169,8 +171,8 @@ export type ApprovalDetail_Deserialize = {
 };
 
 /**
- *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
- *  while the request waits and never enter the event log.
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
  */
 export type ApprovalDetail_Serialize = {
 	/**  `Edit` or `Write`. */
@@ -180,6 +182,8 @@ export type ApprovalDetail_Serialize = {
 	/**  The text to replace, or the current text of a file that would be rewritten. */
 	before: string | null,
 	after: string,
+	/**  Missing if the whole file is written. */
+	place: EditPlace_Serialize | null,
 	replace_all: boolean,
 	creates_file: boolean,
 	risks: ApprovalRisk[],
@@ -306,6 +310,29 @@ export type DeploymentRecord_Serialize = {
 	environment: string | null,
 	revision: string | null,
 	url: string | null,
+};
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace = EditPlace_Serialize | EditPlace_Deserialize;
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace_Deserialize = {
+	/**  The line of the file in which the replaced text begins, counted from 1. */
+	line: number,
+	/**  How many places are changed. */
+	matches: number,
+	/**  Missing if the text around the change cannot be shown exactly. */
+	around?: UnchangedText | null,
+};
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace_Serialize = {
+	/**  The line of the file in which the replaced text begins, counted from 1. */
+	line: number,
+	/**  How many places are changed. */
+	matches: number,
+	/**  Missing if the text around the change cannot be shown exactly. */
+	around: UnchangedText | null,
 };
 
 export type EnvEntry = {
@@ -1013,6 +1040,15 @@ export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" |
 
 /**  How a tool call ended, as the provider reported it. */
 export type ToolOutcome = "succeeded" | "failed";
+
+/**
+ *  What stays as it is right before and right after a replaced text: up to three lines on each
+ *  side, and the rest of the line in which the replaced text begins or ends.
+ */
+export type UnchangedText = {
+	above: string,
+	below: string,
+};
 
 /**  Why a request ended without a user's decision. */
 export type WithdrawnReason = "expired" | "connection_lost" | "target_changed";

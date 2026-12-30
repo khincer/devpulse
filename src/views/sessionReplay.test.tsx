@@ -85,7 +85,7 @@ it("keeps a pending approval while the outcome is unknown", () => {
 const detailed: SessionApproval = {
   ...approval,
   detail: {
-    tool: "Edit", path: "a.txt", before: "old", after: "new", replace_all: false, creates_file: false,
+    tool: "Edit", path: "a.txt", before: "old", after: "new", place: null, replace_all: false, creates_file: false,
     risks: [], expires_at: "2026-12-22T12:10:00Z",
   },
 };

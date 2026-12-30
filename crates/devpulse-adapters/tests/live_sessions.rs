@@ -155,6 +155,14 @@ fn detail() -> ApprovalDetail {
         path: "src/config.ts".into(),
         before: Some(format!("old {SECRET}")),
         after: format!("new {SECRET}"),
+        place: Some(EditPlace {
+            line: 4,
+            matches: 1,
+            around: Some(UnchangedText {
+                above: format!("above {SECRET}\n"),
+                below: format!("\nbelow {SECRET}"),
+            }),
+        }),
         replace_all: false,
         creates_file: false,
         risks: vec![ApprovalRisk::RunsCode],
@@ -532,6 +540,7 @@ async fn an_event_with_detail_over_the_limit_is_refused() {
         // Two bytes and one character each: the limit counts bytes.
         detail.before = Some("é".repeat(before / 2));
         detail.after = "a".repeat(after);
+        detail.place = None;
         asked(&session, "sized", Some(detail))
     };
     assert_eq!(

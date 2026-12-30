@@ -111,7 +111,7 @@ it("names the project that owns the request", async () => {
 });
 
 const change: ApprovalDetail = {
-  tool: "Write", path: "example.txt", before: "old", after: "new", replace_all: false, creates_file: false,
+  tool: "Write", path: "example.txt", before: "old", after: "new", place: null, replace_all: false, creates_file: false,
   risks: ["replaces_whole_file"], expires_at: "2999-01-01T00:00:00Z",
 };
 

@@ -90,7 +90,15 @@ function copyExactly(event: ClipboardEvent<HTMLElement>) {
 }
 
 /** One whole text of a change. Whatever does not fit is reached by scrolling, and a sentence says so. */
-const ApprovalText = memo(function ApprovalText({ label, text, empty }: { label: string; text: string | null; empty: string }) {
+const ApprovalText = memo(function ApprovalText({ label, text, empty, first = 1, unchanged = false }: {
+  label: string;
+  text: string | null;
+  empty?: string;
+  /** The number of the first line. */
+  first?: number;
+  /** Only shows where the change is. */
+  unchanged?: boolean;
+}) {
   const area = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
@@ -105,16 +113,17 @@ const ApprovalText = memo(function ApprovalText({ label, text, empty }: { label:
   }, [text]);
 
   const lines = text?.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  const marked = lines.flatMap((line, index) => /[ \t]\n?$/.test(line) ? [index + 1] : []);
+  const marked = lines.flatMap((line, index) => /[ \t]\n?$/.test(line) ? [index + first] : []);
   return (
-    <div className="approval-text">
+    <div className={unchanged ? "approval-text approval-unchanged" : "approval-text"}>
       <p className="approval-text-label" aria-hidden="true">{label}</p>
       <div ref={area} className="approval-text-area" role="region" aria-label={label} tabIndex={0}
-        onCopy={copyExactly}>
+        style={{ counterReset: `line ${first - 1}` }} onCopy={copyExactly}>
         {text ? lines.map((line, index) => <Line key={index} text={line} />) : empty}
       </div>
       {text ? (
         <p>
+          {unchanged ? "Stays as it is. " : null}
           {`${count(lines.length, "line")}, ${text.endsWith("\n") ? "with" : "without"} a line break at the end.`}
           {marked.length ? ` Spaces or tabs end ${nameLines(marked)}.` : null}
           {scrolls ? <strong>{` Scroll to read ${lines.length === 1 ? "the whole line" : `all ${count(lines.length, "line")}`}.`}</strong> : null}
@@ -125,18 +134,28 @@ const ApprovalText = memo(function ApprovalText({ label, text, empty }: { label:
 });
 
 function Change({ detail }: { detail: ApprovalDetail }) {
-  const { before, after, creates_file } = detail;
+  const { before, after, creates_file, place } = detail;
   const whole = creates_file || detail.tool === "Write";
-  const marks = /\t| (?=\n|$)/.test(`${before ?? ""}\n${after}`);
+  const around = place?.around;
+  const marks = [before, after, around?.above, around?.below].some((text) => text && /\t| (?=\n|$)/.test(text));
+  const first = place?.line ?? 1;
+  const breaks = (text: string | null | undefined) => (text ?? "").split("\n").length - 1;
   return (
     // A new request is announced by what it asks for. Reading the whole texts aloud is up to the user.
     <div className="approval-change" aria-live="off">
-      <ApprovalText label={whole ? "Before: the whole file now" : "Before: the text to replace"} text={before}
+      {place && place.matches > 1 ? (
+        <p>{count(place.matches, "place")} match. The line numbers{around ? " and the unchanged text" : ""} are those of the first one.</p>
+      ) : null}
+      {around?.above ? <ApprovalText label="Unchanged: just above" text={around.above} first={first - breaks(around.above)} unchanged /> : null}
+      <ApprovalText label={whole ? "Before: the whole file now" : "Before: the text to replace"} text={before} first={first}
         empty={creates_file ? "The file doesn't exist yet." : "Nothing. The file is empty now."} />
-      <ApprovalText label={whole ? "After: the whole new file" : "After: the new text"} text={after}
-        empty={whole ? "Nothing. The file will be empty." : "Nothing. The text above is removed."} />
+      <ApprovalText label={whole ? "After: the whole new file" : "After: the new text"} text={after} first={first}
+        empty={whole ? "Nothing. The file will be empty." : "Nothing. The text to replace is removed."} />
+      {around?.below ? <ApprovalText label="Unchanged: just below" text={around.below} first={first + breaks(before)} unchanged /> : null}
       <p>
-        {whole ? null : "Line numbers count from the start of each text, not of the file. "}
+        {place && !around ? "Devpulse can't show the unchanged text around this change exactly, so look at the file if its place matters. " : null}
+        {around && !around.above ? "The change begins at the start of the file. " : null}
+        {around && !around.below ? "Nothing follows it in the file. " : null}
         {marks ? "Outlined marks stand for what you can't see: · is a space at the end of a line, → is a tab." : null}
       </p>
     </div>
@@ -192,7 +211,7 @@ export function ApprovalRequest({ approval, provider, project, session, queue, h
   /** A press that began too early does not count, even if it ends in time. */
   const early = useRef(false);
   const press = () => { early.current = !settled; };
-  const rightToLeftText = [...approval.resources, detail?.path, detail?.before, detail?.after]
+  const rightToLeftText = [...approval.resources, detail?.path, detail?.before, detail?.after, detail?.place?.around?.above, detail?.place?.around?.below]
     .some((text) => text && rightToLeft.test(text));
   const problem = expired ? "The time to approve this has run out. You can still deny it."
     : !provider ? "You can approve this once Devpulse knows which agent asks."

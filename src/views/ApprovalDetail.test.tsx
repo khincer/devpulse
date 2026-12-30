@@ -9,6 +9,7 @@ import { ApprovalRequest } from "./ApprovalDetail";
 const now = new Date("2026-12-30T12:00:00Z");
 const detail: ApprovalDetail = {
   tool: "Edit", path: "src/login.ts", before: "const a = 1;\n", after: "const a = 2;\n", replace_all: false,
+  place: { line: 41, matches: 1, around: null },
   creates_file: false, risks: [], expires_at: "2026-12-30T12:25:00Z",
 };
 const approval = (change: Partial<ApprovalDetail> | null = {}, fields: Partial<SessionApproval> = {}): SessionApproval => ({
@@ -68,6 +69,48 @@ it.each([
   expect(within(screen.getByRole("list", { name: "Risks" })).getByText(text)).toBeTruthy();
 });
 
+/** The first number that the style draws beside the lines of a text. */
+const firstLine = (name: RegExp) => Number(region(name).style.counterReset.split(" ")[1]) + 1;
+
+it("shows where an edit is and what stays unchanged around it", () => {
+  const around = { above: "function a() {\n  if (b) {\n    return ", below: ";\n  }\n" };
+  show(approval({ before: "one\n+ two", after: "three", place: { line: 41, matches: 1, around } }));
+  expect(screen.getAllByRole("region").map((item) => item.getAttribute("aria-label"))).toEqual([
+    "Unchanged: just above", "Before: the text to replace", "After: the new text", "Unchanged: just below",
+  ]);
+  expect(region(/just above/).textContent).toBe(around.above);
+  expect(region(/just below/).textContent).toBe(around.below);
+  expect([/just above/, /^Before/, /^After/, /just below/].map(firstLine)).toEqual([39, 41, 41, 42]);
+  expect(screen.getAllByText(/^Stays as it is/)).toHaveLength(2);
+  expect(screen.queryByText(/can't show the unchanged text/)).toBeNull();
+});
+
+it("says so when the text around an edit is missing", () => {
+  show(approval());
+  expect(screen.getByText(/can't show the unchanged text around this change exactly/)).toBeTruthy();
+  cleanup();
+  show(approval({ place: { line: 1, matches: 1, around: { above: "", below: "" } } }));
+  expect(screen.queryByRole("region", { name: /Unchanged/ })).toBeNull();
+  expect(screen.getByText(/begins at the start of the file. Nothing follows it/)).toBeTruthy();
+  cleanup();
+  show(approval({ tool: "Write", place: null }));
+  expect(firstLine(/^Before/)).toBe(1);
+  expect(screen.queryByText(/unchanged text|start of the file/)).toBeNull();
+});
+
+it("says how many places match and which one is shown", () => {
+  show(approval({ replace_all: true, place: { line: 3, matches: 12, around: { above: "a\n", below: "" } } }));
+  expect(screen.getByText("12 places match. The line numbers and the unchanged text are those of the first one.")).toBeTruthy();
+});
+
+it("follows the rules of the change in the text around it", () => {
+  show(approval({ place: { line: 2, matches: 1, around: { above: "\tx  \n", below: "\u05d0" } } }));
+  expect(marks(/just above/)).toEqual(["Tab", "2 spaces at the end of the line"]);
+  expect(screen.getByText(/Spaces or tabs end line 1/)).toBeTruthy();
+  expect(screen.getByText(/· is a space at the end of a line/)).toBeTruthy();
+  expect(screen.getByText(reordered)).toBeTruthy();
+});
+
 it("does not let a file without that risk look harmless", () => {
   const neutral = "Your tools may still run this file.";
   show(approval({ risks: ["replaces_whole_file"] }));
@@ -87,7 +130,7 @@ it("says so when there is no text before or after", () => {
   expect(region(/^After/).textContent).toBe("Nothing. The file will be empty.");
   cleanup();
   show(approval({ after: "" }));
-  expect(region(/^After/).textContent).toBe("Nothing. The text above is removed.");
+  expect(region(/^After/).textContent).toBe("Nothing. The text to replace is removed.");
   cleanup();
   show(approval({ tool: "Write", before: "" }));
   expect(region(/^Before/).textContent).toBe("Nothing. The file is empty now.");
@@ -107,7 +150,7 @@ it("marks spaces at the end of a line and every tab, and explains the marks", ()
   expect(lines(/^After/)).toEqual(["key:  value\n", "    indented\n", "\n"]);
   expect(marks(/^After/)).toEqual([]);
   expect(screen.getByText(/· is a space at the end of a line/)).toBeTruthy();
-  expect(screen.getByText(/Spaces or tabs end lines 1, 3, and 4/)).toBeTruthy();
+  expect(screen.getByText(/Spaces or tabs end lines 41, 43, and 44/)).toBeTruthy();
 });
 
 it("copies the exact text, with the last line break that a browser would leave out", () => {

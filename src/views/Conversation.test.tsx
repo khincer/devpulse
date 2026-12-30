@@ -92,7 +92,7 @@ function record(payload: SessionEvent["payload"], fields: Partial<SessionEvent> 
 }
 const say = (text: string) => record({ type: "output_added", text });
 const detail: ApprovalDetail = {
-  tool: "Edit", path: "a.txt", before: "old\n", after: "new\n", replace_all: false, creates_file: false, risks: [],
+  tool: "Edit", path: "a.txt", before: "old\n", after: "new\n", place: null, replace_all: false, creates_file: false, risks: [],
   expires_at: "2999-01-01T00:00:00Z",
 };
 const pending = (given: ApprovalDetail | null, id = "a"): SessionApproval => ({

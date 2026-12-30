@@ -15,7 +15,10 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use devpulse_adapters::local_drive;
-use devpulse_core::{APPROVAL_DETAIL_LIMIT, ApprovalDetail, ApprovalRisk, TOOL_TARGET_LIMIT};
+use devpulse_core::{
+    APPROVAL_DETAIL_LIMIT, ApprovalDetail, ApprovalRisk, EditPlace, TOOL_TARGET_LIMIT,
+    UnchangedText,
+};
 use serde::Deserialize;
 use windows_sys::Win32::{
     Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash},
@@ -169,6 +172,7 @@ pub fn present(
             path,
             before: change.before,
             after: change.after,
+            place: change.place,
             replace_all: change.replace_all,
             creates_file: change.target.state == TargetState::Absent,
             risks,
@@ -194,6 +198,7 @@ struct Change {
     target: Target,
     before: Option<String>,
     after: String,
+    place: Option<EditPlace>,
     replace_all: bool,
     risk: Option<ApprovalRisk>,
 }
@@ -210,12 +215,14 @@ fn present_edit(root: &Path, edit: Edit) -> Result<Change, &'static str> {
         return Err(UNCHANGED);
     }
     let target = inspect(root, &parts)?;
-    let matches = count_matches(target.text.as_deref().ok_or(MISSING)?, &edit)?;
+    let text = comparable(target.text.as_deref().ok_or(MISSING)?)?;
+    let place = locate(&text, &edit)?;
     Ok(Change {
-        action: match matches {
+        action: match place.matches {
             1 => "Edit a file".into(),
-            _ => format!("Edit a file, replacing {matches} matches"),
+            matches => format!("Edit a file, replacing {matches} matches"),
         },
+        place: Some(place),
         target,
         before: Some(old.into()),
         after: new.into(),
@@ -250,6 +257,7 @@ fn present_write(root: &Path, write: Write) -> Result<Change, &'static str> {
         target,
         before,
         after: write.content.into(),
+        place: None,
         replace_all: false,
         risk,
     })
@@ -301,11 +309,10 @@ fn comparable(text: &str) -> Result<Cow<'_, str>, &'static str> {
     Ok(text.replace("\r\n", "\n").into())
 }
 
-/// How many places the edit changes, if its result is certain. Line breaks in the new text
-/// become those of the file.
-fn count_matches(text: &str, edit: &Edit) -> Result<usize, &'static str> {
+/// Where the edit changes the [`comparable`] text, if its result is certain. Line breaks in the
+/// new text become those of the file.
+fn locate(text: &str, edit: &Edit) -> Result<EditPlace, &'static str> {
     let old = edit.old_string;
-    let text = comparable(text)?;
     let first = text.find(old).ok_or(ABSENT)?;
     if !edit.replace_all && text.rfind(old) != Some(first) {
         return Err(AMBIGUOUS);
@@ -314,7 +321,33 @@ fn count_matches(text: &str, edit: &Edit) -> Result<usize, &'static str> {
     if edit.new_string.is_empty() && !old.ends_with('\n') && text.contains(&format!("{old}\n")) {
         return Err(REMOVAL);
     }
-    Ok(text.matches(old).count())
+    // Both fit, because the file is no longer than `FILE_LIMIT`.
+    Ok(EditPlace {
+        line: text[..first].matches('\n').count() as u32 + 1,
+        matches: text.matches(old).count() as u32,
+        around: around(text, first, edit),
+    })
+}
+
+/// How many whole lines are shown on each side of an edit.
+const LINES_AROUND: usize = 3;
+
+/// The text around the match at `first`, under the same rules as the change itself. The edit is
+/// still shown without it.
+fn around(text: &str, first: usize, edit: &Edit) -> Option<UnchangedText> {
+    let (above, below) = (&text[..first], &text[first + edit.old_string.len()..]);
+    // The first of these breaks ends the line before the one in which the match begins.
+    let start = above.rmatch_indices('\n').nth(LINES_AROUND);
+    let above = &above[start.map_or(0, |(at, _)| at + 1)..];
+    // After a line break, the line that follows is already a whole one.
+    let lines = LINES_AROUND + usize::from(!edit.old_string.ends_with('\n'));
+    let end = below.match_indices('\n').nth(lines - 1);
+    let below = &below[..end.map_or(below.len(), |(at, _)| at + 1)];
+    check_text(&[edit.old_string, edit.new_string, above, below]).ok()?;
+    Some(UnchangedText {
+        above: above.into(),
+        below: below.into(),
+    })
 }
 
 /// The parts of `path` below the root, if Claude may ask to change it. Does not look at the disk.

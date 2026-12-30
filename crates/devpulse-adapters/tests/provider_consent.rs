@@ -321,6 +321,7 @@ async fn an_older_disclosure_no_longer_counts_as_consent() {
             path: "a.txt".into(),
             before: None,
             after: "content".into(),
+            place: None,
             replace_all: false,
             creates_file: true,
             risks: vec![],

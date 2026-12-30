@@ -9,7 +9,9 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use devpulse_core::{APPROVAL_DETAIL_LIMIT, ApprovalDetail, ApprovalRisk};
+use devpulse_core::{
+    APPROVAL_DETAIL_LIMIT, ApprovalDetail, ApprovalRisk, EditPlace, UnchangedText,
+};
 use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
     approval_request::Shown,
@@ -143,6 +145,14 @@ fn an_edit_shows_the_whole_change() {
         path: "src/Main.rs".into(),
         before: Some("fn a() {}\nfn b".into()),
         after: "// \"é\"\tx\nfn c".into(),
+        place: Some(EditPlace {
+            line: 1,
+            matches: 1,
+            around: Some(UnchangedText {
+                above: String::new(),
+                below: "() {}\n".into(),
+            }),
+        }),
         replace_all: false,
         creates_file: false,
         risks: vec![],
@@ -163,9 +173,83 @@ fn an_edit_shows_the_whole_change() {
 }
 
 #[test]
+fn an_edit_shows_where_it_is_and_what_is_around_it() {
+    let project = Project::new();
+    let lines: String = (1..=9).map(|line| format!("line {line}\n")).collect();
+    project.add("a.txt", &lines);
+    project.add("windows.txt", lines.replace('\n', "\r\n"));
+    let place = |request: &ApprovalRequest| {
+        let place = project.shows(request).1.place.unwrap();
+        let around = place.around.unwrap();
+        (place.line, place.matches, around.above, around.below)
+    };
+    for file in ["a.txt", "windows.txt"] {
+        for (old, line, above, below) in [
+            (
+                "line 5\n",
+                5,
+                "line 2\nline 3\nline 4\n",
+                "line 6\nline 7\nline 8\n",
+            ),
+            // Also the rest of a line that is changed in part.
+            (
+                "5",
+                5,
+                "line 2\nline 3\nline 4\nline ",
+                "\nline 6\nline 7\nline 8\n",
+            ),
+            (
+                "5\nline",
+                5,
+                "line 2\nline 3\nline 4\nline ",
+                " 6\nline 7\nline 8\nline 9\n",
+            ),
+            ("line 1\n", 1, "", "line 2\nline 3\nline 4\n"),
+            ("line 2\n", 2, "line 1\n", "line 3\nline 4\nline 5\n"),
+            ("line 9\n", 9, "line 6\nline 7\nline 8\n", ""),
+            ("line 8\n", 8, "line 5\nline 6\nline 7\n", "line 9\n"),
+        ] {
+            let shown = place(&project.edit(file, old, "x"));
+            assert_eq!(
+                shown,
+                (line, 1, above.into(), below.into()),
+                "{file}: {old:?}"
+            );
+        }
+        let all = place(&edit_all(&project.path(file), "line", "x"));
+        assert_eq!(
+            all,
+            (1, 9, String::new(), " 1\nline 2\nline 3\nline 4\n".into())
+        );
+    }
+    let whole = project.shows(&project.write("a.txt", "x")).1;
+    assert!(whole.place.is_none());
+}
+
+#[test]
+fn an_edit_is_still_shown_if_the_text_around_it_cannot_be() {
+    let project = Project::new();
+    let long = "x".repeat(APPROVAL_DETAIL_LIMIT);
+    for hidden in ["\u{202e}", "a\u{200b}b", "\u{0}", &long] {
+        project.add("a.txt", format!("{hidden}\nstatus: draft\nend\n"));
+        let (_, detail) = project.shows(&project.edit("a.txt", "draft", "done"));
+        let expected = EditPlace {
+            line: 2,
+            matches: 1,
+            around: None,
+        };
+        assert!(detail.place == Some(expected));
+        // Too far away to matter.
+        project.add("a.txt", format!("{hidden}\n1\n2\n3\nstatus: draft\nend\n"));
+        let (_, detail) = project.shows(&project.edit("a.txt", "draft", "done"));
+        assert!(detail.place.unwrap().around.is_some());
+    }
+}
+
+#[test]
 fn a_shown_change_is_not_in_the_text_that_is_kept() {
     let project = Project::new();
-    project.add("a.txt", "old-secret");
+    project.add("a.txt", "secret above\nold-secret\nsecret below");
     let (shown, _) = project.shows(&project.edit("a.txt", "old-secret", "new-secret"));
     let kept = format!("{} {:?} {shown:?}", shown.action, shown.resources);
     assert!(!kept.contains("secret"), "{kept}");

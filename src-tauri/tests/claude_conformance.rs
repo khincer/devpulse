@@ -499,7 +499,20 @@ async fn complete_change(name: &str) {
         let detail = asked.detail.clone().unwrap();
         let expires_at = chrono::DateTime::parse_from_rfc3339(&detail.expires_at).unwrap();
         assert!(expires_at > began);
+        assert_eq!(detail.place.is_some(), tool == "Edit");
+        if let Some(place) = &detail.place {
+            // The real Claude Code found the text at the same place.
+            let whole = fs::read_to_string(world.path(path)).unwrap();
+            let whole = whole.replace("\r\n", "\n");
+            let around = place.around.as_ref().unwrap();
+            let shown = [&*around.above, before.unwrap(), &around.below].concat();
+            assert!(whole.contains(&shown));
+            let line = whole[..whole.find(before.unwrap()).unwrap()].matches('\n');
+            assert_eq!(place.line as usize, line.count() + 1);
+            assert_eq!(place.matches, if id == "e2" { 3 } else { 1 });
+        }
         let shown = ApprovalDetail {
+            place: detail.place.clone(),
             tool: tool.into(),
             path: path.into(),
             before: before.map(Into::into),

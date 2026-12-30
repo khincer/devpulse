@@ -76,7 +76,9 @@
 .approval-text > .approval-text-label { color: var(--text); font-weight: 600; }
 .approval-text strong { color: var(--text); font-weight: 600; }
 /* Long lines wrap, so nothing is out of reach at the side. */
-.approval-text-area { counter-reset: line; overflow-y: auto; max-block-size: min(320px, 40vh); padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); font: 13px/1.5 var(--mono); white-space: break-spaces; overflow-wrap: anywhere; tab-size: 4; }
+.approval-text-area { overflow-y: auto; max-block-size: min(320px, 40vh); padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); font: 13px/1.5 var(--mono); white-space: break-spaces; overflow-wrap: anywhere; tab-size: 4; }
+.approval-unchanged > .approval-text-label { color: var(--muted); font-weight: 400; }
+.approval-unchanged > .approval-text-area { border-style: dashed; background: none; color: var(--muted); }
 .approval-line { counter-increment: line; position: relative; display: block; min-block-size: 1.5em; padding-inline-start: 5ch; }
 .approval-line::before { content: counter(line); position: absolute; inset-inline-start: 0; inline-size: 4ch; color: var(--muted); font-size: 11px; line-height: 19.5px; text-align: end; white-space: nowrap; }
 .approval-mark { outline: 1px solid var(--warning); outline-offset: -1px; }

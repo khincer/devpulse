@@ -51,8 +51,27 @@ pub struct ProviderEvent {pub id:Uuid,pub session_id:Uuid,pub run_id:Uuid,pub pa
 #[serde(rename_all="snake_case")] pub enum TruthStatus {NotDispatched,Applied,Unknown,PermissionUnavailable}
 pub struct ProviderTruth {pub status:TruthStatus,pub events:Vec<ProviderEvent>}
 }
-/// The change a request proposes. `before` and `after` can hold secrets: they are shown only
-/// while the request waits and never enter the event log.
+/// Where an edit changes a file. For more than one match, this is about the first.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditPlace {
+    /// The line of the file in which the replaced text begins, counted from 1.
+    pub line: u32,
+    /// How many places are changed.
+    pub matches: u32,
+    /// Missing if the text around the change cannot be shown exactly.
+    pub around: Option<UnchangedText>,
+}
+/// What stays as it is right before and right after a replaced text: up to three lines on each
+/// side, and the rest of the line in which the replaced text begins or ends.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnchangedText {
+    pub above: String,
+    pub below: String,
+}
+/// The change a request proposes. `before`, `after` and the text around them can hold secrets:
+/// they are shown only while the request waits and never enter the event log.
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalDetail {
@@ -63,6 +82,8 @@ pub struct ApprovalDetail {
     /// The text to replace, or the current text of a file that would be rewritten.
     pub before: Option<String>,
     pub after: String,
+    /// Missing if the whole file is written.
+    pub place: Option<EditPlace>,
     pub replace_all: bool,
     pub creates_file: bool,
     pub risks: Vec<ApprovalRisk>,
@@ -82,8 +103,12 @@ impl std::fmt::Debug for ApprovalDetail {
 }
 impl ApprovalDetail {
     fn is_valid(&self) -> bool {
-        let content = self.before.as_ref().map_or(0, String::len) + self.after.len();
+        let place = self.place.as_ref();
+        let around = place.and_then(|place| place.around.as_ref());
+        let around = around.map_or(0, |text| text.above.len() + text.below.len());
+        let content = self.before.as_ref().map_or(0, String::len) + self.after.len() + around;
         content <= APPROVAL_DETAIL_LIMIT
+            && place.is_none_or(|place| place.line > 0 && place.matches > 0)
             && !self.tool.is_empty()
             && self.tool.chars().count() <= TOOL_NAME_LIMIT
             && !self.path.is_empty()
