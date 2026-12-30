@@ -1,6 +1,8 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { canApprove } from "../approvalTesting";
 import type { ApprovalDetail, SessionApproval, SessionProviderKind } from "../desktop";
 import { ApprovalRequest } from "./ApprovalDetail";
 
@@ -15,7 +17,7 @@ const approval = (change: Partial<ApprovalDetail> | null = {}, fields: Partial<S
   detail: change && { ...detail, ...change }, ...fields,
 });
 
-beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date", "setInterval", "clearInterval"] }); });
+beforeEach(() => { vi.useFakeTimers({ now, toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] }); });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -24,8 +26,9 @@ afterEach(() => {
 const reply = vi.fn();
 function show(item: SessionApproval, provider: SessionProviderKind | undefined = "claude", busy = false) {
   reply.mockClear();
-  return render(<ApprovalRequest approval={item} provider={provider} project="Demo" busy={busy} onReply={reply} />);
+  return render(<ApprovalRequest approval={item} provider={provider} project="Demo" queue="a" busy={busy} onReply={reply} />);
 }
+const wait = (time = 1000) => act(() => { vi.advanceTimersByTime(time); });
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const facts = () => Object.fromEntries([...document.querySelectorAll(".approval-facts > div")]
   .map((row) => [row.querySelector("dt")?.textContent, row.querySelector("dd")?.textContent]));
@@ -77,13 +80,132 @@ it("says so when there is no text before or after", () => {
   expect(region(/^Before/).textContent).toBe("Nothing. The file is empty now.");
 });
 
+const marks = (name: RegExp) => [...region(name).querySelectorAll('.approval-mark[role="img"]')]
+  .map((mark) => mark.getAttribute("aria-label"));
+
 it("marks spaces at the end of a line and every tab, and explains the marks", () => {
-  show(approval({ before: "key:  value  \n\tindented\n \t\n", after: "key:  value\n    indented\n\n" }));
-  expect(lines(/^Before/)).toEqual(["key:  value··\n", "→\tindented\n", "·→\n"]);
-  expect([...region(/^Before/).querySelectorAll(".approval-mark")].map((mark) => mark.textContent)).toEqual(["··", "→", "·→"]);
+  const before = "key:  value  \n\tindented\n \t\n\t\t";
+  show(approval({ before, after: "key:  value\n    indented\n\n" }));
+  // Selecting and copying gives the real text, without the marks.
+  expect(region(/^Before/).textContent).toBe(before);
+  expect(marks(/^Before/)).toEqual([
+    "2 spaces at the end of the line", "Tab", "1 space and 1 tab at the end of the line", "2 tabs at the end of the line",
+  ]);
   expect(lines(/^After/)).toEqual(["key:  value\n", "    indented\n", "\n"]);
+  expect(marks(/^After/)).toEqual([]);
   expect(screen.getByText(/· is a space at the end of a line/)).toBeTruthy();
-  expect(screen.getByText(/Spaces or tabs end lines 1 and 3/)).toBeTruthy();
+  expect(screen.getByText(/Spaces or tabs end lines 1, 3, and 4/)).toBeTruthy();
+});
+
+it("copies the exact text, with the last line break that a browser would leave out", () => {
+  show(approval({ before: "a  \n\tb\n\n" }));
+  const copy = (range: (range: Range) => void) => {
+    const selection = getSelection()!;
+    selection.removeAllRanges();
+    const selected = document.createRange();
+    range(selected);
+    selection.addRange(selected);
+    const setData = vi.fn();
+    const area = region(/^Before/);
+    const taken = !fireEvent.copy(area, { clipboardData: { setData } });
+    return [taken, ...setData.mock.calls.flat()];
+  };
+  expect(copy((range) => range.selectNodeContents(region(/^Before/)))).toEqual([true, "text/plain", "a  \n\tb\n\n"]);
+  // A selection that goes on outside is left to the browser.
+  expect(copy((range) => range.selectNodeContents(document.body))).toEqual([false]);
+});
+
+it("shows a very long run of spaces without getting stuck", () => {
+  // Work that grows with the square of the length would take minutes here.
+  const before = `a${" ".repeat(300_000)}b\n`;
+  show(approval({ before }));
+  expect(region(/^Before/).textContent).toBe(before);
+  expect(marks(/^Before/)).toEqual([]);
+});
+
+const reordered = /right-to-left letters/;
+it.each([
+  ["path", { path: "src/\u05d0.ts" }], ["before", { before: "f(\"\u05d0\", 100, 5, \"\u05d1\")" }], ["after", { after: "\u0627\u0628" }],
+])("says how right-to-left letters are shown in the %s", (_name, change) => {
+  show(approval(change));
+  expect(screen.getByText(reordered)).toBeTruthy();
+});
+
+it("does not mention right-to-left letters without any", () => {
+  show(approval({ after: "caf\u00e9 \u65e5\u672c \ud83d\ude00" }));
+  expect(screen.queryByText(reordered)).toBeNull();
+});
+
+it("shows the path and both texts in the order of the file, with every space", () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/views/CodingSessions.css", "utf8");
+  document.head.append(style);
+  try {
+    show(approval());
+    for (const element of [screen.getByText("src/login.ts"), ...document.querySelectorAll(".approval-line")]) {
+      const { direction, unicodeBidi } = getComputedStyle(element);
+      expect([direction, unicodeBidi]).toEqual(["ltr", "bidi-override"]);
+    }
+    expect(getComputedStyle(region(/^Before/)).whiteSpace).toBe("break-spaces");
+  } finally {
+    style.remove();
+  }
+});
+
+it("approves only a second after the request appeared, without losing focus", () => {
+  show(approval());
+  const approve = button("Approve once");
+  approve.focus();
+  expect(canApprove(approve)).toBe(false);
+  expect(approve.disabled).toBe(false);
+  wait(999);
+  approve.click();
+  expect(reply).not.toHaveBeenCalled();
+  wait(1);
+  expect(canApprove(approve)).toBe(true);
+  expect(document.activeElement).toBe(approve);
+  approve.click();
+  expect(reply).toHaveBeenCalledOnce();
+});
+
+it("starts the wait again when the requests on screen change or an answer ends", () => {
+  const props = { approval: approval(), provider: "claude" as const, project: "Demo", onReply: reply };
+  const { rerender } = render(<ApprovalRequest {...props} queue="x a" busy={false} />);
+  wait();
+  expect(canApprove(button("Approve once"))).toBe(true);
+  rerender(<ApprovalRequest {...props} queue="a" busy={false} />);
+  expect(canApprove(button("Approve once"))).toBe(false);
+  wait();
+  expect(canApprove(button("Approve once"))).toBe(true);
+  rerender(<ApprovalRequest {...props} queue="a" busy />);
+  rerender(<ApprovalRequest {...props} queue="a" busy={false} />);
+  expect(canApprove(button("Approve once"))).toBe(false);
+});
+
+it.each(["Approve once", "Deny"])("ignores repeated clicks and a held key on %s", (name) => {
+  show(approval());
+  wait();
+  fireEvent.click(button(name), { detail: 2 });
+  expect(reply).not.toHaveBeenCalled();
+  // A cancelled key press does not click.
+  expect(fireEvent.keyDown(button(name), { key: "Enter", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(button(name), { key: " ", repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(button(name), { key: "Enter" })).toBe(true);
+  expect(fireEvent.keyDown(button(name), { key: "Tab", repeat: true })).toBe(true);
+});
+
+it.each([
+  ["pointer", () => fireEvent.pointerDown(button("Approve once"))],
+  ["key", () => fireEvent.keyDown(button("Approve once"), { key: " " })],
+])("ignores a %s press that began before the wait was over", (_name, press) => {
+  show(approval());
+  press();
+  wait();
+  fireEvent.click(button("Approve once"));
+  expect(reply).not.toHaveBeenCalled();
+  press();
+  fireEvent.click(button("Approve once"));
+  expect(reply).toHaveBeenCalledOnce();
 });
 
 it("tells real characters from marks and leaves the explanation out without marks", () => {
@@ -131,6 +253,7 @@ it("cannot approve once the time is up, but can still deny", async () => {
 
 it("checks the time again when it is clicked, because timers stop while the computer sleeps", () => {
   show(approval());
+  wait();
   vi.setSystemTime(new Date("2026-12-30T12:26:00Z"));
   act(() => button("Approve once").click());
   expect(reply).not.toHaveBeenCalled();
@@ -148,13 +271,13 @@ it("does not let Claude's request be approved before the whole change is there",
   expect(button("Deny").disabled).toBe(false);
   expect(screen.getByText("Loading the full change. You can approve it once it is shown.")).toBeTruthy();
   expect(screen.getByText("src/login.ts")).toBeTruthy();
-  rerender(<ApprovalRequest approval={approval()} provider="claude" project="Demo" busy={false} onReply={reply} />);
+  rerender(<ApprovalRequest approval={approval()} provider="claude" project="Demo" queue="a" busy={false} onReply={reply} />);
   expect(button("Approve once").disabled).toBe(false);
 });
 
 it("waits to know who asks before it offers approval", () => {
   // A default would take the place of `undefined`.
-  render(<ApprovalRequest approval={approval()} provider={undefined} project="Demo" busy={false} onReply={reply} />);
+  render(<ApprovalRequest approval={approval()} provider={undefined} project="Demo" queue="a" busy={false} onReply={reply} />);
   expect(button("Approve once").disabled).toBe(true);
   expect(button("Deny").disabled).toBe(false);
   expect(facts().Agent).toBe("Not known yet");
@@ -165,6 +288,7 @@ it("keeps the simulation's label, its exact resources and its approval without a
   expect(facts()).toEqual({ Agent: "Simulation", Project: "Demo" });
   expect(screen.getByText("Simulation. Approving edits only a private temporary file.")).toBeTruthy();
   expect(screen.getByText(/^a\s+b\.txt$/).className).toBe("approval-resource");
+  wait();
   button("Approve once").click();
   expect(reply).toHaveBeenCalledWith(expect.objectContaining({ id: "a", revision: 1 }), "once", button("Approve once"));
 });

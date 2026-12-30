@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { ApprovalDetail, ApprovalRisk, Decision, SessionApproval, SessionProviderKind } from "../desktop";
 import { providerName } from "./sessionText";
 
@@ -7,6 +7,10 @@ const risks: Record<ApprovalRisk, string> = {
   replaces_whole_file: "Text that is only in the current file is lost.",
   replaces_all_matches: "Every place that matches the text before is changed, not only one.",
 };
+/** Scripts written from right to left. Every such block is in one of these ranges. */
+const rightToLeft = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+/** How long a request must stay in place before it can be approved, in milliseconds. */
+const APPROVAL_WAIT = 1000;
 /** How many lines with invisible endings are named one by one. */
 const NAMED_LINES = 5;
 
@@ -30,21 +34,41 @@ function describeChange({ tool, creates_file, replace_all, risks }: ApprovalDeta
   return replace_all ? "Edits every matching place in this file." : "Edits one place in this file.";
 }
 
-/** Replaces what cannot be seen at the end of a line, and points out every other tab. */
+/** Where the spaces and tabs at the end of a line begin. Reads each character once: a line can be very long. */
+function endingStart(line: string) {
+  let start = line.endsWith("\n") ? line.length - 1 : line.length;
+  while (line[start - 1] === " " || line[start - 1] === "\t") start -= 1;
+  return start;
+}
+
+/** Keeps the real tabs, so that copied text is what would be written. The style draws the arrows. */
+function Tabs({ text, label }: { text: string; label?: string }) {
+  return text.split("\t").map((part, index) => index ? (
+    <Fragment key={index}>
+      <span className="approval-mark approval-tab" role={label && "img"} aria-label={label}>{"\t"}</span>{part}
+    </Fragment>
+  ) : part);
+}
+
+function describeEnding(text: string) {
+  const tabs = text.split("\t").length - 1;
+  const spaces = text.length - tabs;
+  const parts = [spaces ? count(spaces, "space") : null, tabs ? count(tabs, "tab") : null];
+  return `${parts.filter(Boolean).join(" and ")} at the end of the line`;
+}
+
+/** Points out what cannot be seen: spaces and tabs at the end of a line, and every other tab. */
 function Line({ text }: { text: string }) {
-  const end = /[ \t]+(?=\n?$)/.exec(text);
-  const body = end ? text.slice(0, end.index) : text.replace(/\n$/, "");
+  const start = endingStart(text);
+  const end = text.endsWith("\n") ? text.length - 1 : text.length;
+  const ending = text.slice(start, end);
   return (
     <span className="approval-line">
-      {body.split("\t").map((part, index) => index ? (
-        <span key={index}><span className="approval-mark" role="img" aria-label="Tab">→</span>{"\t"}{part}</span>
-      ) : part)}
-      {end ? (
-        <span className="approval-mark" role="img" aria-label={`${count(end[0].length, "invisible character")} at the end of the line`}>
-          {end[0].replaceAll(" ", "·").replaceAll("\t", "→")}
-        </span>
+      <Tabs text={text.slice(0, start)} label="Tab" />
+      {ending ? (
+        <span className="approval-mark approval-ending" role="img" aria-label={describeEnding(ending)}><Tabs text={ending} /></span>
       ) : null}
-      {text.endsWith("\n") ? "\n" : null}
+      {text.slice(end)}
     </span>
   );
 }
@@ -54,6 +78,15 @@ function nameLines(numbers: number[]) {
   const more = numbers.length - names.length;
   if (more) names.push(`${more.toLocaleString("en-US")} more`);
   return `${numbers.length === 1 ? "line" : "lines"} ${new Intl.ListFormat("en").format(names)}`;
+}
+
+/** Browsers leave out the last line break of a block, so the selected characters are copied as they are. */
+function copyExactly(event: ClipboardEvent<HTMLElement>) {
+  const selection = getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  if (!range || range.collapsed || !event.currentTarget.contains(range.commonAncestorContainer)) return;
+  event.clipboardData.setData("text/plain", range.cloneContents().textContent ?? "");
+  event.preventDefault();
 }
 
 /** One whole text of a change. Whatever does not fit is reached by scrolling, and a sentence says so. */
@@ -76,7 +109,8 @@ const ApprovalText = memo(function ApprovalText({ label, text, empty }: { label:
   return (
     <div className="approval-text">
       <p className="approval-text-label" aria-hidden="true">{label}</p>
-      <div ref={area} className="approval-text-area" role="region" aria-label={label} tabIndex={0}>
+      <div ref={area} className="approval-text-area" role="region" aria-label={label} tabIndex={0}
+        onCopy={copyExactly}>
         {text ? lines.map((line, index) => <Line key={index} text={line} />) : empty}
       </div>
       {text ? (
@@ -93,7 +127,7 @@ const ApprovalText = memo(function ApprovalText({ label, text, empty }: { label:
 function Change({ detail }: { detail: ApprovalDetail }) {
   const { before, after, creates_file } = detail;
   const whole = creates_file || detail.tool === "Write";
-  const marks = /\t|[ ](?=\n|$)/.test(`${before ?? ""}\n${after}`);
+  const marks = /\t| (?=\n|$)/.test(`${before ?? ""}\n${after}`);
   return (
     // A new request is announced by what it asks for. Reading the whole texts aloud is up to the user.
     <div className="approval-change" aria-live="off">
@@ -109,15 +143,38 @@ function Change({ detail }: { detail: ApprovalDetail }) {
   );
 }
 
+/**
+ * Whether nothing moved for a while. A request can appear under a pointer that is about to click, or move
+ * there because another one left, and nobody has read it then.
+ */
+function useSettled(situation: string) {
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(situation), APPROVAL_WAIT);
+    return () => {
+      clearTimeout(timer);
+      setSettled(null);
+    };
+  }, [situation]);
+  return settled === situation;
+}
+
+/** A held key clicks a button again and again, also one that got the focus meanwhile. */
+function ignoreHeldKey(event: KeyboardEvent) {
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+}
+
 export type ApprovalReply = (approval: SessionApproval, decision: Decision, control: HTMLElement) => void;
 
 /** One request with everything the user needs to decide. Only a complete and current one can be approved. */
-export function ApprovalRequest({ approval, provider, project, session, heading: Heading = "h3", busy, onReply, children }: {
+export function ApprovalRequest({ approval, provider, project, session, queue, heading: Heading = "h3", busy, onReply, children }: {
   approval: SessionApproval;
   /** Who runs the session, as stored. Undefined until that is known. */
   provider: SessionProviderKind | undefined;
   project: string;
   session?: string;
+  /** The requests on screen, in order. A change can move this one. */
+  queue: string;
   heading?: "h2" | "h3";
   busy: boolean;
   onReply: ApprovalReply;
@@ -131,6 +188,12 @@ export function ApprovalRequest({ approval, provider, project, session, heading:
   const pending = approval.state === "pending";
   const expired = detail !== null && detail !== undefined && left === null;
   const canApprove = pending && !expired && (provider === "fake" || (provider === "claude" && !!detail));
+  const settled = useSettled([approval.id, approval.revision, queue, canApprove && !busy].join("/"));
+  /** A press that began too early does not count, even if it ends in time. */
+  const early = useRef(false);
+  const press = () => { early.current = !settled; };
+  const rightToLeftText = [...approval.resources, detail?.path, detail?.before, detail?.after]
+    .some((text) => text && rightToLeft.test(text));
   const problem = expired ? "The time to approve this has run out. You can still deny it."
     : !provider ? "You can approve this once Devpulse knows which agent asks."
     : provider === "claude" && !detail ? "Loading the full change. You can approve it once it is shown." : null;
@@ -163,14 +226,32 @@ export function ApprovalRequest({ approval, provider, project, session, heading:
           <Change detail={detail} />
         </>
       ) : null}
+      {rightToLeftText ? (
+        <p className="approval-notice">
+          This request has right-to-left letters, as in Arabic or Hebrew. They are shown one by one from left to right, in
+          the order they have in the file, so those words look reversed.
+        </p>
+      ) : null}
       {problem ? <p id={id} className="approval-problem">{problem}</p> : null}
       <div className="row-actions">
         {children}
-        <button type="button" className="button secondary compact" disabled={busy || !pending}
-          onClick={(event) => onReply(approval, "reject", event.currentTarget)}>Deny</button>
+        <button type="button" className="button secondary compact" disabled={busy || !pending} onKeyDown={ignoreHeldKey}
+          onClick={(event) => {
+            if (event.detail <= 1) onReply(approval, "reject", event.currentTarget);
+          }}>Deny</button>
         <button type="button" className="button primary compact" disabled={busy || !canApprove}
           aria-describedby={problem ? id : undefined}
+          // Unlike `disabled`, this keeps the focus here during the wait.
+          aria-disabled={(canApprove && !busy && !settled) || undefined}
+          onPointerDown={press}
+          onKeyDown={(event) => {
+            ignoreHeldKey(event);
+            if (!event.repeat) press();
+          }}
           onClick={(event) => {
+            const ignored = !settled || early.current || event.detail > 1;
+            early.current = false;
+            if (ignored) return;
             // Timers stop while the computer sleeps, so the time on screen may be old.
             if (detail && timeLeft(detail.expires_at) === null) lookAgain();
             else onReply(approval, "once", event.currentTarget);

@@ -60,7 +60,7 @@ function ToolCalls({ calls }: { calls: ToolCall[] }) {
   );
 }
 
-type Asked = { provider: SessionProviderKind | undefined; project: string; busy: boolean; onReply: ApprovalReply };
+type Asked = { provider: SessionProviderKind | undefined; project: string; queue: string; busy: boolean; onReply: ApprovalReply };
 
 function Message({ item, asked }: { item: ConversationItem; asked: Asked }) {
   switch (item.kind) {
@@ -205,6 +205,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   const stops = useSessionStops(projectId, message);
   const replies = useApprovalReplies(message);
   const items = useMemo(() => buildConversation(events, prompts, approvals), [events, prompts, approvals]);
+  const queue = approvals.filter(({ state }) => state === "pending").map(({ id }) => id).join(" ");
   const visible = showAll ? items : items.slice(-VISIBLE_ITEMS);
   const working = session?.state === "starting" || session?.state === "running";
   const { follow, onScroll, holdPosition } = useFollowedEnd(transcript, items, working, showAll);
@@ -248,6 +249,8 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   function sendOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
+    // Still held down from a button that had the focus before.
+    if (event.repeat) return;
     // Enter also confirms text in an input method editor. Some browsers report that only as key code 229.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.currentTarget.form?.requestSubmit();
@@ -288,7 +291,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
           ) : null}
           {visible.map((item) => (
             <Message key={item.id} item={item} asked={{
-              provider, project, busy: replies.busy,
+              provider, project, queue, busy: replies.busy,
               onReply: (approval, decision, control) => void replies.reply(approval, decision, control),
             }} />
           ))}

@@ -59,12 +59,15 @@
 .approval-request > .row-actions { justify-content: flex-end; }
 .approval-request > .approval-resources { margin: 0; }
 /* HTML would otherwise collapse spaces, and the user would approve different text. */
-.approval-resource { white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-resource { white-space: break-spaces; overflow-wrap: anywhere; }
+/* Right-to-left letters would otherwise move the text around them, and code would seem to say something else. */
+.approval-resource, .approval-line { direction: ltr; unicode-bidi: bidi-override; }
 .approval-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; }
 .approval-facts > div { min-inline-size: 0; }
 .approval-facts dt { color: var(--muted); font-size: 12px; }
 .approval-facts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .approval-facts .approval-resource { font: 13px/1.6 var(--mono); }
+.approval-request > .approval-notice { color: var(--warning); font-size: 14px; }
 .approval-request > :is(.approval-effect, .approval-problem) { color: var(--text); font-size: 14px; font-weight: 600; }
 .approval-risks { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--warning); font-size: 14px; }
 .approval-change { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -73,10 +76,15 @@
 .approval-text > .approval-text-label { color: var(--text); font-weight: 600; }
 .approval-text strong { color: var(--text); font-weight: 600; }
 /* Long lines wrap, so nothing is out of reach at the side. */
-.approval-text-area { counter-reset: line; overflow-y: auto; max-block-size: min(320px, 40vh); padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.approval-text-area { counter-reset: line; overflow-y: auto; max-block-size: min(320px, 40vh); padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface-low); font: 13px/1.5 var(--mono); white-space: break-spaces; overflow-wrap: anywhere; tab-size: 4; }
 .approval-line { counter-increment: line; position: relative; display: block; min-block-size: 1.5em; padding-inline-start: 5ch; }
 .approval-line::before { content: counter(line); position: absolute; inset-inline-start: 0; inline-size: 4ch; color: var(--muted); font-size: 11px; line-height: 19.5px; text-align: end; white-space: nowrap; }
-.approval-mark { outline: 1px solid var(--warning); outline-offset: -1px; color: var(--warning); }
+.approval-mark { outline: 1px solid var(--warning); outline-offset: -1px; }
+/* The marks are drawn behind the real characters, so that copied text stays exact. */
+.approval-ending { background: radial-gradient(circle, var(--warning) 1.3px, transparent 1.8px) 0 50% / 1ch 100% repeat-x; }
+.approval-tab { position: relative; background: var(--surface-low); }
+.approval-tab::before { content: "→"; position: absolute; inset-block-start: 50%; inset-inline-start: 0; color: var(--warning); line-height: 1; transform: translateY(-50%); }
+.approval-request .button[aria-disabled="true"] { opacity: .62; cursor: default; }
 .inbox-list .approval-request { inline-size: 100%; padding: 0; border: 0; background: none; }
 
 .composer { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 24px 14px; }

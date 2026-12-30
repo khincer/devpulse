@@ -24,6 +24,9 @@ export function ApprovalInbox({ onOpenSession }: {
   const providers = new Map(sessions.flatMap(({ data }) => data ?? []).map((session) => [session.id, session.provider]));
   const problem = error ?? approvals.error ?? sessions.find((query) => query.error)?.error ?? null;
 
+  // The error is drawn above the requests, so it moves them too.
+  const queue = [problem ? "error" : "", ...approvals.data?.map(({ id }) => id) ?? []].join(" ");
+
   const projectName = (id: string) => projects.data?.find((project) => project.id === id)?.name ?? id;
   return (
     <>
@@ -47,7 +50,8 @@ export function ApprovalInbox({ onOpenSession }: {
               {approvals.data.map((item) => (
                 <li key={item.id}>
                   <ApprovalRequest approval={item} provider={providers.get(item.session_id)} heading="h2"
-                    project={projectName(item.project_id)} session={item.session_id} busy={busy || approvals.isFetching}
+                    project={projectName(item.project_id)} session={item.session_id} busy={busy}
+                    queue={queue}
                     onReply={(approval, decision, control) => void reply(approval, decision, control)}>
                     <button type="button" className="button secondary compact"
                       onClick={() => onOpenSession(item.project_id, item.session_id)}>Open session</button>

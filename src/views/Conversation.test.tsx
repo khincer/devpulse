@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { approveOnce, canApprove } from "../approvalTesting";
 import type {
   ApprovalDetail, ClaudeReadiness, CodingSession, SessionApproval, SessionCursor, SessionDraft, SessionEvent,
 } from "../desktop";
@@ -27,6 +28,7 @@ const backend = vi.hoisted(() => ({
   resumed: null as Partial<CodingSession> | null,
   reply: { status: "applied" } as { status: string; reason?: string },
   replies: [] as { revision: number; decision: string }[],
+  replied: [] as string[],
   listeners: new Set<(draft: SessionDraft) => void>(),
 }));
 const find = (id: string) => backend.sessions.find((item) => item.id === id)!;
@@ -65,6 +67,7 @@ vi.mock("../desktop", () => ({ desktop: {
     return structuredClone(find(id));
   },
   replySessionApproval: async (_p: string, _s: string, id: string, revision: number, _key: string, decision: string) => {
+    backend.replied.push(id);
     backend.replies.push({ revision, decision });
     backend.approvals = backend.approvals.map((item) => item.id === id ? { ...item, state: "unavailable", detail: null } : item);
     backend.sessions[0].state = "running";
@@ -92,8 +95,8 @@ const detail: ApprovalDetail = {
   tool: "Edit", path: "a.txt", before: "old\n", after: "new\n", replace_all: false, creates_file: false, risks: [],
   expires_at: "2999-01-01T00:00:00Z",
 };
-const pending = (given: ApprovalDetail | null): SessionApproval => ({
-  id: "a", project_id: "p", session_id: "s", run_id: "r", revision: 3, provider_request_id: "q",
+const pending = (given: ApprovalDetail | null, id = "a"): SessionApproval => ({
+  id, project_id: "p", session_id: "s", run_id: "r", revision: 3, provider_request_id: id,
   action: "Edit a file", resources: ["a.txt"], state: "pending", detail: given,
 });
 
@@ -102,7 +105,7 @@ beforeEach(() => {
   Object.assign(backend, {
     sessions: [session("s")], approvals: [], events: [], generation: "g", outdated: false,
     readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" }, checks: 0,
-    resumes: [], resumed: null, reply: { status: "applied" }, replies: [],
+    resumes: [], resumed: null, reply: { status: "applied" }, replies: [], replied: [],
   });
   backend.listeners.clear();
   record({ type: "session_created" });
@@ -303,7 +306,7 @@ it("offers approval only once the snapshot brings the whole change", async () =>
   backend.approvals = [pending(detail)];
   await changed();
   await waitFor(() => expect(button("Approve once").disabled).toBe(false));
-  await userEvent.click(button("Approve once"));
+  await userEvent.click(await approveOnce());
   await waitFor(() => expect(backend.replies).toEqual([{ revision: 3, decision: "once" }]));
 });
 
@@ -319,7 +322,7 @@ it.each([
   await waitFor(() => expect(button("Approve once").disabled).toBe(false));
   backend.reply = { status: "not_applied", reason };
   record({ type: "approval_withdrawn", approval_id: "a", reason });
-  await userEvent.click(button("Approve once"));
+  await userEvent.click(await approveOnce());
   expect((await screen.findByRole("alert")).textContent).toMatch(message);
   expect(await screen.findByText(note)).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/You approved/);
@@ -354,6 +357,53 @@ it("shows a tall request from its start, and follows again once it is answered",
   expect(area.scrollTop).toBe(1100);
   tall.mockRestore();
   top.mockRestore();
+});
+
+const approvals = () => screen.getAllByRole("button", { name: "Approve once" });
+async function twoRequests() {
+  Object.assign(backend.sessions[0], { state: "awaiting_approval", outcome: "none" });
+  backend.approvals = [pending(detail), pending(detail, "b")];
+  for (const item of backend.approvals) record({ type: "approval_asked", approval: { ...item, detail: null } });
+  const view = mount();
+  await approveOnce();
+  await waitFor(() => expect(approvals().map(canApprove)).toEqual([true, true]));
+  return view;
+}
+
+it("does not let a double-click approve the request that moves into place", async () => {
+  await twoRequests();
+  record({ type: "approval_resolved", approval_id: "a", decision: "once" });
+  await userEvent.dblClick(approvals()[0]);
+  await screen.findByText(/You approved this once/);
+  await waitFor(() => expect(approvals()[0].matches(":disabled")).toBe(false));
+  expect(approvals()).toHaveLength(1);
+  fireEvent.click(approvals()[0], { detail: 1 });
+  fireEvent.click(approvals()[0], { detail: 2 });
+  expect(backend.replied).toEqual(["a"]);
+  await userEvent.click(await approveOnce());
+  await waitFor(() => expect(backend.replied).toEqual(["a", "b"]));
+}, 10_000);
+
+it("waits again when the request before it expires", async () => {
+  const { changed } = await twoRequests();
+  backend.approvals[0] = { ...backend.approvals[0], state: "unavailable", detail: null };
+  record({ type: "approval_withdrawn", approval_id: "a", reason: "expired" });
+  await changed();
+  await screen.findByText(/expired without a decision/);
+  expect(approvals().map(canApprove)).toEqual([false]);
+  fireEvent.click(approvals()[0]);
+  expect(backend.replied).toEqual([]);
+  await userEvent.click(await approveOnce());
+  await waitFor(() => expect(backend.replied).toEqual(["b"]));
+}, 10_000);
+
+it("does not send a message with an Enter that is still held down", async () => {
+  mount();
+  await waitFor(() => expect(hint()).toMatch(/Enter to send/));
+  await userEvent.type(screen.getByLabelText("Message"), "Go on");
+  fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter", repeat: true });
+  expect(button("Send").disabled).toBe(false);
+  expect(backend.resumes).toEqual([]);
 });
 
 // The message box

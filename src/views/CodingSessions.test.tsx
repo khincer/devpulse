@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { approveOnce } from "../approvalTesting";
 import type { CodingSession, SessionApproval, SessionCursor, SessionEvent, SessionPrompt } from "../desktop";
 import { CodingSessions } from "./CodingSessions";
 
@@ -356,7 +357,7 @@ it("answers an approval in the conversation with the revision that was read", as
   mount();
   await loaded();
   expect(within(log()).getByText(/^a\s+b\.txt$/).className).toBe("approval-resource");
-  await userEvent.click(button("Approve once"));
+  await userEvent.click(await approveOnce());
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve once" })).toBeNull());
   expect(backend.replies).toEqual([{ revision: 3, decision: "once" }]);
   await waitFor(() => expect(document.activeElement).toBe(box()));
