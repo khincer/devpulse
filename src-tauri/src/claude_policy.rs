@@ -1,0 +1,474 @@
+//! Decides which requests of Claude can be shown to the user completely. The rest is denied:
+//! whatever cannot be shown exactly as Claude Code would apply it is never offered.
+//!
+//! Claude Code reads and writes the file itself, after the answer. How it treats line breaks, a
+//! byte order mark or an empty text is not documented, so a change whose result depends on
+//! that is denied too.
+use std::{
+    fs::File,
+    io::{self, Read},
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    path::Path,
+    time::Duration,
+};
+
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use devpulse_adapters::local_drive;
+use devpulse_core::{APPROVAL_DETAIL_LIMIT, ApprovalDetail, ApprovalRisk, TOOL_TARGET_LIMIT};
+use serde::Deserialize;
+use windows_sys::Win32::{
+    Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash},
+    Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileInformationByHandle,
+    },
+};
+
+use crate::{
+    approval_ipc::ApprovalRequest,
+    approval_request::{Shown, is_hidden, is_plain_relative},
+    claude_cli::final_path,
+    claude_provider::DENIED,
+};
+
+const TOOL: &str = "Devpulse does not allow this tool.";
+const UNREADABLE: &str = "Devpulse could not read this request.";
+const OUTSIDE: &str = "Devpulse only allows files inside the project.";
+const PATH: &str = "Devpulse cannot allow this path. Use the full, plain path of the file.";
+const LINK: &str = "Devpulse does not allow changes through links or short names.";
+const CONTROL: &str = "Devpulse does not allow changes to this file.";
+const HIDDEN: &str = "The change contains text that cannot be displayed.";
+const TOO_LARGE: &str = "The change is too large to show in full. Make smaller edits.";
+const FILE: &str = "Devpulse could not read this file safely.";
+const LINES: &str = "Devpulse cannot show how this change treats line breaks.";
+const MISSING: &str = "This file does not exist.";
+const EMPTY: &str = "The text to replace is empty. Use Write to create a file.";
+const UNCHANGED: &str = "This edit changes nothing.";
+const ABSENT: &str = "The text to replace is not in the file exactly as given.";
+const AMBIGUOUS: &str =
+    "The text to replace is in the file more than once. Include more of the text around it.";
+const REMOVAL: &str =
+    "Include the line break after the removed text, or replace the text around it.";
+const NO_DEADLINE: &str = "Devpulse could not limit how long this request waits.";
+
+/// The largest file that is read, in bytes.
+const FILE_LIMIT: u64 = 4 * 1024 * 1024;
+/// Files and folders that control Claude, Git or an agent, besides those that hold secrets.
+const CONTROL_NAMES: [&str; 6] = [
+    ".git",
+    ".claude",
+    ".mcp.json",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "AGENTS.md",
+];
+const CODE_NAMES: [&str; 3] = ["package.json", "build.rs", "Makefile"];
+const CODE_EXTENSIONS: [&str; 4] = ["ps1", "bat", "cmd", "sh"];
+
+/// What was at the path when the change was shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetState {
+    Absent,
+    File {
+        volume: u32,
+        index: u64,
+        sha256: [u8; 32],
+    },
+}
+
+struct Target {
+    /// Relative to the root, with `/`, and as it is spelled on disk.
+    path: String,
+    state: TargetState,
+    /// The content of an existing file.
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit<'a> {
+    file_path: &'a str,
+    old_string: &'a str,
+    new_string: &'a str,
+    #[serde(default)]
+    replace_all: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Write<'a> {
+    file_path: &'a str,
+    content: &'a str,
+}
+
+/// Shows a request completely, or returns the reason for denying it. `root` is the canonical
+/// project folder. Reads files, so it blocks.
+pub fn present(
+    root: &Path,
+    request: &ApprovalRequest,
+    now: DateTime<Utc>,
+    deadline: Duration,
+) -> Result<Shown, &'static str> {
+    let expires_at = TimeDelta::from_std(deadline)
+        .ok()
+        .and_then(|deadline| now.checked_add_signed(deadline))
+        .ok_or(NO_DEADLINE)?
+        .to_rfc3339_opts(SecondsFormat::Secs, true);
+    let change = match request.tool_name.as_str() {
+        "Edit" => present_edit(root, fields(request)?)?,
+        "Write" => present_write(root, fields(request)?)?,
+        _ => return Err(TOOL),
+    };
+    let path = change.target.path;
+    let mut risks = vec![];
+    if runs_code(&path) {
+        risks.push(ApprovalRisk::RunsCode);
+    }
+    risks.extend(change.risk);
+    Ok(Shown {
+        action: change.action,
+        resources: vec![path.clone()],
+        detail: Some(ApprovalDetail {
+            tool: request.tool_name.clone(),
+            path,
+            before: change.before,
+            after: change.after,
+            replace_all: change.replace_all,
+            creates_file: change.target.state == TargetState::Absent,
+            risks,
+            expires_at,
+        }),
+        target: Some(change.target.state),
+    })
+}
+
+/// Whether the change still applies to exactly what was shown. Reads the file again, so it
+/// blocks. It does not check the time limit.
+pub fn still_valid(root: &Path, shown: &Shown) -> bool {
+    let (Some(detail), Some(state)) = (&shown.detail, &shown.target) else {
+        return false;
+    };
+    is_plain_relative(&detail.path)
+        && inspect(root, &detail.path.split('/').collect::<Vec<_>>())
+            .is_ok_and(|target| target.path == detail.path && target.state == *state)
+}
+
+struct Change {
+    action: String,
+    target: Target,
+    before: Option<String>,
+    after: String,
+    replace_all: bool,
+    risk: Option<ApprovalRisk>,
+}
+
+fn present_edit(root: &Path, edit: Edit) -> Result<Change, &'static str> {
+    let (old, new) = (edit.old_string, edit.new_string);
+    let parts = allowed_path(root, edit.file_path)?;
+    check_text(&[old, new])?;
+    if old.is_empty() {
+        return Err(EMPTY);
+    }
+    if old == new {
+        return Err(UNCHANGED);
+    }
+    let target = inspect(root, &parts)?;
+    let matches = count_matches(target.text.as_deref().ok_or(MISSING)?, &edit)?;
+    Ok(Change {
+        action: match matches {
+            1 => "Edit a file".into(),
+            _ => format!("Edit a file, replacing {matches} matches"),
+        },
+        target,
+        before: Some(old.into()),
+        after: new.into(),
+        replace_all: edit.replace_all,
+        risk: edit.replace_all.then_some(ApprovalRisk::ReplacesAllMatches),
+    })
+}
+
+fn present_write(root: &Path, write: Write) -> Result<Change, &'static str> {
+    let parts = allowed_path(root, write.file_path)?;
+    check_text(&[write.content])?;
+    let mut target = inspect(root, &parts)?;
+    let before = target.text.take();
+    if let Some(current) = &before {
+        check_text(&[current, write.content])?;
+    }
+    let (action, risk) = match before {
+        Some(_) => (
+            "Replace a whole file",
+            Some(ApprovalRisk::ReplacesWholeFile),
+        ),
+        None => ("Create a file", None),
+    };
+    Ok(Change {
+        action: action.into(),
+        target,
+        before,
+        after: write.content.into(),
+        replace_all: false,
+        risk,
+    })
+}
+
+fn fields<'a, T: Deserialize<'a>>(request: &'a ApprovalRequest) -> Result<T, &'static str> {
+    // A list would be read as the fields in order.
+    if !request.input.is_object() {
+        return Err(UNREADABLE);
+    }
+    T::deserialize(&request.input).map_err(|_| UNREADABLE)
+}
+
+/// Whether these texts, shown together, look like what they are.
+fn check_text(texts: &[&str]) -> Result<(), &'static str> {
+    if texts.iter().map(|text| text.len()).sum::<usize>() > APPROVAL_DETAIL_LIMIT {
+        return Err(TOO_LARGE);
+    }
+    if texts.iter().any(|text| text.chars().any(is_hidden)) {
+        return Err(HIDDEN);
+    }
+    if texts.iter().any(|text| text.contains('\r')) {
+        return Err(LINES);
+    }
+    Ok(())
+}
+
+/// How many places the edit changes, if its result is certain.
+fn count_matches(text: &str, edit: &Edit) -> Result<usize, &'static str> {
+    let old = edit.old_string;
+    if text.contains('\r') {
+        // Claude Code may unify mixed line breaks, and may convert those of the new text.
+        let mixed = text.replace("\r\n", "").contains(['\r', '\n']);
+        if mixed || old.contains('\n') || edit.new_string.contains('\n') {
+            return Err(LINES);
+        }
+    }
+    let first = text.find(old).ok_or(ABSENT)?;
+    if !edit.replace_all && text.rfind(old) != Some(first) {
+        return Err(AMBIGUOUS);
+    }
+    // Claude Code may remove the line break after removed text as well.
+    let before_line_break = |(at, _): (usize, &str)| {
+        let rest = &text[at + old.len()..];
+        rest.starts_with('\n') || rest.starts_with("\r\n")
+    };
+    if edit.new_string.is_empty()
+        && !old.ends_with('\n')
+        && text.match_indices(old).any(before_line_break)
+    {
+        return Err(REMOVAL);
+    }
+    Ok(text.matches(old).count())
+}
+
+/// The parts of `path` below the root, if Claude may ask to change it. Does not look at the disk.
+fn allowed_path<'a>(root: &Path, path: &'a str) -> Result<Vec<&'a str>, &'static str> {
+    let root = root.to_str().and_then(split_absolute).ok_or(OUTSIDE)?;
+    let (drive, parts) = split_absolute(path).ok_or(OUTSIDE)?;
+    let root_parts: Vec<_> = root.1.into_iter().filter(|part| !part.is_empty()).collect();
+    // A `\\?\` path is accepted for the root only. The root must be spelled exactly, because a
+    // folder can tell upper and lower case apart.
+    if path.starts_with('\\')
+        || !drive.eq_ignore_ascii_case(root.0)
+        || parts.len() <= root_parts.len()
+        || !parts.starts_with(&root_parts)
+    {
+        return Err(OUTSIDE);
+    }
+    let parts = parts[root_parts.len()..].to_vec();
+    if parts.iter().any(|part| part.chars().any(is_hidden)) {
+        return Err(HIDDEN);
+    }
+    let relative = parts.join("/");
+    if !is_plain_relative(&relative)
+        || relative.chars().count() > TOOL_TARGET_LIMIT
+        || relative.chars().any(has_other_spelling)
+        || parts.iter().any(|part| is_like_short_name(part))
+    {
+        return Err(PATH);
+    }
+    if parts.iter().any(|part| is_control_file(part)) {
+        return Err(CONTROL);
+    }
+    Ok(parts)
+}
+
+/// The drive, such as `C:`, and the parts after it.
+fn split_absolute(path: &str) -> Option<(&str, Vec<&str>)> {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let (drive, rest) = path.split_at_checked(2)?;
+    let letter = drive.strip_suffix(':')?;
+    let rest = rest.strip_prefix(['\\', '/'])?;
+    letter
+        .starts_with(|c: char| c.is_ascii_alphabetic())
+        .then(|| (drive, rest.split(['\\', '/']).collect()))
+}
+
+/// Characters that Unicode can also write in another way. A program that converts between the
+/// two would change another file, whose name looks the same.
+fn has_other_spelling(c: char) -> bool {
+    matches!(c,
+        '\u{300}'..='\u{36f}' | '\u{1100}'..='\u{11ff}' | '\u{2126}' | '\u{212a}' | '\u{212b}'
+        | '\u{f900}'..='\u{faff}' | '\u{2f800}'..='\u{2fa1f}')
+}
+
+/// Such as `PROGRA~1`. An existing file is also compared with its real name.
+fn is_like_short_name(part: &str) -> bool {
+    part.split('~')
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Applies to files and folders with these names, at any depth.
+fn is_control_file(part: &str) -> bool {
+    CONTROL_NAMES
+        .iter()
+        .any(|name| part.eq_ignore_ascii_case(name))
+        || DENIED.iter().any(|pattern| matches_denied(pattern, part))
+}
+
+/// For the patterns of [`DENIED`]: a name after `**/`, with one `*` at most.
+fn matches_denied(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.trim_start_matches("**/").to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    match pattern.split_once('*') {
+        None => name == pattern,
+        Some((start, end)) => name
+            .strip_prefix(start)
+            .is_some_and(|rest| rest.ends_with(end)),
+    }
+}
+
+fn runs_code(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is = |known: &&str| name.eq_ignore_ascii_case(known);
+    let ends = |extension: &&str| {
+        name.rsplit_once('.')
+            .is_some_and(|(_, found)| found.eq_ignore_ascii_case(extension))
+    };
+    CODE_NAMES.iter().any(is)
+        || CODE_EXTENSIONS.iter().any(ends)
+        || format!("/{}", path.to_ascii_lowercase()).contains("/.github/workflows/")
+}
+
+/// Finds out what is at a path below the root, which must be made of plain parts. Fails if any
+/// part is a link, and on every doubt.
+fn inspect(root: &Path, parts: &[&str]) -> Result<Target, &'static str> {
+    let root = Some(root)
+        .filter(|root| local_drive(root))
+        .and_then(Path::to_str)
+        .ok_or(OUTSIDE)?;
+    let root = root.strip_prefix(r"\\?\").unwrap_or(root);
+    let base = format!(r"\\?\{}\", root.trim_end_matches('\\'));
+    // From the target up to the deepest folder that exists.
+    for existing in (0..=parts.len()).rev() {
+        let is_target = existing == parts.len();
+        let path = format!("{base}{}", parts[..existing].join(r"\"));
+        let file = match open(&path, is_target) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(FILE),
+        };
+        let found = information(&file)?;
+        if found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(LINK);
+        }
+        // Of the opened file, so a link in any earlier part shows here.
+        let real = final_path(&file).map_err(|_| FILE)?;
+        let real = real.to_str().ok_or(FILE)?;
+        let without_end = |path: &str| path.trim_end_matches('\\').to_owned();
+        if !without_end(real).eq_ignore_ascii_case(&without_end(&path)) {
+            return Err(LINK);
+        }
+        let is_folder = found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if is_folder == is_target {
+            return Err(FILE);
+        }
+        // Both have the same length, because they differ in the case of ASCII letters only.
+        let real = real.get(base.len()..).unwrap_or_default();
+        let spelled = real.split('\\').filter(|part| !part.is_empty());
+        let path: Vec<_> = spelled.chain(parts[existing..].iter().copied()).collect();
+        let path = path.join("/");
+        if !is_target {
+            return Ok(Target {
+                path,
+                state: TargetState::Absent,
+                text: None,
+            });
+        }
+        // Another name of the file can be outside the project.
+        if found.nNumberOfLinks != 1 {
+            return Err(LINK);
+        }
+        let content = read(&file)?;
+        return Ok(Target {
+            path,
+            state: TargetState::File {
+                volume: found.dwVolumeSerialNumber,
+                index: u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow),
+                sha256: sha256(&content)?,
+            },
+            text: Some(plain_text(content)?),
+        });
+    }
+    Err(OUTSIDE)
+}
+
+/// Opens a file or folder, and a link as itself. While it is open, nobody can move it, and
+/// nobody can write to the target. Fails if another program could write to the target.
+fn open(path: &str, is_target: bool) -> io::Result<File> {
+    let share = if is_target {
+        FILE_SHARE_READ
+    } else {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    };
+    File::options()
+        .read(true)
+        .share_mode(share)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+fn information(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION, &'static str> {
+    let mut found = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: The handle is live and the structure is writable.
+    let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut found) };
+    if read == 0 { Err(FILE) } else { Ok(found) }
+}
+
+fn read(file: &File) -> Result<Vec<u8>, &'static str> {
+    let mut content = vec![];
+    let read = file.take(FILE_LIMIT + 1).read_to_end(&mut content);
+    match read {
+        Ok(size) if size as u64 <= FILE_LIMIT => Ok(content),
+        _ => Err(FILE),
+    }
+}
+
+/// UTF-8 without a byte order mark, which Claude Code may keep or remove.
+fn plain_text(content: Vec<u8>) -> Result<String, &'static str> {
+    String::from_utf8(content)
+        .ok()
+        .filter(|text| !text.starts_with('\u{feff}'))
+        .ok_or(FILE)
+}
+
+fn sha256(content: &[u8]) -> Result<[u8; 32], &'static str> {
+    let size = u32::try_from(content.len()).map_err(|_| FILE)?;
+    let mut hash = [0; 32];
+    // SAFETY: Both buffers are live for the lengths passed, and SHA-256 takes no secret.
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            std::ptr::null(),
+            0,
+            content.as_ptr(),
+            size,
+            hash.as_mut_ptr(),
+            hash.len() as u32,
+        )
+    };
+    if status == 0 { Ok(hash) } else { Err(FILE) }
+}

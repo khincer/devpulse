@@ -229,6 +229,8 @@ impl RunAdapter for Script {
         Ok(Shown {
             action: "Edit".into(),
             resources: vec![],
+            detail: None,
+            target: None,
         })
     }
 

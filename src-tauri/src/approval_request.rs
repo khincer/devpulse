@@ -1,16 +1,22 @@
 //! Decides whether a permission request can be shown to the user completely. Anything that
 //! cannot is denied; nothing is shortened and then offered for approval.
+use devpulse_core::ApprovalDetail;
 use serde_json::{Map, Value};
 
-use crate::approval_ipc::ApprovalRequest;
+use crate::{approval_ipc::ApprovalRequest, claude_policy::TargetState};
 
 const LINE_LIMIT: usize = 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shown {
     pub action: String,
-    /// One `field: JSON value` line for every field of the request.
+    /// Kept in the event log. The simulator has one `field: JSON value` line for every field
+    /// of the request, and Claude the path only.
     pub resources: Vec<String>,
+    /// The change itself, which never enters the event log.
+    pub detail: Option<ApprovalDetail>,
+    /// What the change was shown for. It must be the same when the change is approved.
+    pub target: Option<TargetState>,
 }
 
 pub fn present(request: &ApprovalRequest) -> Result<Shown, &'static str> {
@@ -52,10 +58,12 @@ pub fn present(request: &ApprovalRequest) -> Result<Shown, &'static str> {
     Ok(Shown {
         action: format!("Simulated {} of a private file", request.tool_name),
         resources,
+        detail: None,
+        target: None,
     })
 }
 
-fn is_plain_relative(path: &str) -> bool {
+pub(crate) fn is_plain_relative(path: &str) -> bool {
     path.split(['/', '\\']).all(|part| {
         let stem = part.split('.').next().unwrap_or_default().trim_end();
         let device = matches!(
@@ -74,7 +82,7 @@ fn is_plain_relative(path: &str) -> bool {
 
 /// Characters that would make the text on screen look different from the text that is applied,
 /// including spaces that cannot be told apart from an ordinary one.
-fn is_hidden(c: char) -> bool {
+pub(crate) fn is_hidden(c: char) -> bool {
     (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
         || matches!(c,
             '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'

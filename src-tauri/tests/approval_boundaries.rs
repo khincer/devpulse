@@ -273,6 +273,25 @@ async fn the_helper_offers_one_tool_and_relays_one_answer() {
     }
 }
 
+/// Devpulse then denies it with a reason that Claude can act on.
+#[tokio::test]
+async fn a_request_too_large_to_show_still_arrives() {
+    let run = Uuid::new_v4();
+    let endpoint = ApprovalEndpoint::random().unwrap();
+    let mut pipe = endpoint.listen().unwrap();
+    let mut helper = Helper::start(endpoint.pipe_name(), &run.to_string()).await;
+    let content = "x".repeat(900_000);
+    let large = json!({"tool_name":"Write","input":{"content":content},"tool_use_id":"a"});
+    let serve = async {
+        pipe.connect().await.unwrap();
+        let request = receive(&mut pipe, run).await.unwrap();
+        assert_eq!(request.input["content"], content);
+        assert!(answer(&mut pipe, run, Answer::Deny("Too large.".into())).await);
+    };
+    let ((), relayed) = tokio::join!(serve, helper.decide(large));
+    assert_eq!(relayed, json!({"behavior":"deny","message":"Too large."}));
+}
+
 #[tokio::test]
 async fn the_helper_denies_when_it_cannot_ask() {
     let run = Uuid::new_v4().to_string();
@@ -283,7 +302,7 @@ async fn the_helper_denies_when_it_cannot_ask() {
     let mut helper = Helper::start(endpoint.pipe_name(), &run).await;
     let _pipe = endpoint.listen().unwrap();
     let huge =
-        json!({"tool_name":"Write","input":{"content":"x".repeat(70_000)},"tool_use_id":"a"});
+        json!({"tool_name":"Write","input":{"content":"x".repeat(1_100_000)},"tool_use_id":"a"});
     assert_denied(&helper.decide(huge).await);
     for (pipe, run) in [
         (r"\\.\pipe\somebody-else", run.as_str()),
