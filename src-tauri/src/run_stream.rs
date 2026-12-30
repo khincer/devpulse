@@ -215,7 +215,7 @@ fn failed(result: &Value) -> Option<SessionEventPayload> {
 }
 
 /// An API error can have the subtype `success`.
-fn is_failure(result: &Value) -> bool {
+pub(crate) fn is_failure(result: &Value) -> bool {
     let subtype = result["subtype"].as_str().unwrap_or_default();
     result["is_error"] == true || subtype.starts_with("error_")
 }
@@ -241,7 +241,7 @@ fn call_id(value: &Value) -> Option<String> {
         .map(Into::into)
 }
 
-fn shorten(text: &str, limit: usize) -> String {
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.into();
     }

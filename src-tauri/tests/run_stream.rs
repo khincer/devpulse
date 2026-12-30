@@ -160,13 +160,17 @@ fn unknown_or_malformed_messages_show_nothing() {
     }
 }
 
-/// Starts what the test needs, and can claim success whatever happened.
+/// Starts what the test needs, and can claim an outcome whatever happened.
 struct Script {
     folder: PathBuf,
     /// Runs the simulator instead of `run.cmd`.
     simulate: Option<Scenario>,
-    rejects: bool,
-    claims_success: bool,
+    /// Why every message is rejected.
+    rejects: Option<String>,
+    /// Denies every request without showing it.
+    denies: bool,
+    claims: Option<RunOutcome>,
+    final_text: Option<String>,
 }
 
 #[async_trait]
@@ -211,13 +215,16 @@ impl RunAdapter for Script {
         _: &mut RunFacts,
         message: &Value,
     ) -> Result<Vec<SessionEventPayload>, String> {
-        if self.rejects {
-            return Err("not supported".into());
+        if let Some(reason) = &self.rejects {
+            return Err(reason.clone());
         }
         Ok(activity(message))
     }
 
     fn present(&self, _: &CodingSession, _: &ApprovalRequest) -> Result<Shown, &'static str> {
+        if self.denies {
+            return Err("Never allowed.");
+        }
         Ok(Shown {
             action: "Edit".into(),
             resources: vec![],
@@ -230,9 +237,9 @@ impl RunAdapter for Script {
         code: Option<i32>,
         stderr: &str,
     ) -> (SessionState, RunOutcome, Option<String>) {
-        if self.claims_success {
+        if let Some(outcome) = &self.claims {
             let text = Some("Finished successfully.".into());
-            return (SessionState::Idle, RunOutcome::Succeeded, text);
+            return (SessionState::Idle, outcome.clone(), text);
         }
         let outcome = outcome(code, facts);
         let state = match outcome {
@@ -240,7 +247,8 @@ impl RunAdapter for Script {
             RunOutcome::Failed => SessionState::Failed,
             _ => SessionState::Idle,
         };
-        (state, outcome, failure_text(facts, stderr))
+        let text = self.final_text.clone();
+        (state, outcome, text.or(failure_text(facts, stderr)))
     }
 }
 
@@ -281,8 +289,10 @@ impl Started {
         let mut script = Script {
             folder: folder.path().into(),
             simulate: None,
-            rejects: false,
-            claims_success: false,
+            rejects: None,
+            denies: false,
+            claims: None,
+            final_text: None,
         };
         prepare(&mut script, folder.path());
         let (provider, reports) = SupervisedProvider::with_adapter(script, config);
@@ -437,7 +447,7 @@ async fn one_large_line_is_read() {
 async fn a_line_over_16_mib_ends_the_run() {
     let output = lines(&[init(), text("m1", &"x".repeat(LINE_LIMIT)), success()]);
     let run = Started::new(limits(), |script, folder| {
-        script.claims_success = true;
+        script.claims = Some(RunOutcome::Succeeded);
         printing(folder, &output, "", 0);
     });
     let (stored, state, outcome) = run.await.finish().await;
@@ -649,9 +659,10 @@ async fn a_run_in_doubt_is_unknown_even_when_its_adapter_claims_success() {
     let mut broken = lines(&[init()]);
     broken.extend(b"not json\n");
     broken.extend(lines(&[success()]));
-    for (rejects, output) in [(false, broken), (true, lines(&[init(), success()]))] {
+    let rejected = (Some("not supported".into()), lines(&[init(), success()]));
+    for (rejects, output) in [(None, broken), rejected] {
         let run = Started::new(limits(), |script, folder| {
-            script.claims_success = true;
+            script.claims = Some(RunOutcome::Succeeded);
             script.rejects = rejects;
             printing(folder, &output, "", 0);
         });
@@ -662,6 +673,80 @@ async fn a_run_in_doubt_is_unknown_even_when_its_adapter_claims_success() {
         };
         assert!(!message.contains("Finished"), "{message}");
     }
+}
+
+#[tokio::test]
+async fn a_rejected_message_shows_the_exact_reason() {
+    let output = lines(&[init(), success()]);
+    let long = "é".repeat(ERROR_TEXT_LIMIT + 1);
+    let short = format!("{}…", "é".repeat(ERROR_TEXT_LIMIT - 1));
+    let generic = "Devpulse ended this run because of what it reported. Its outcome is unknown.";
+    for (reason, expected) in [
+        ("Unexpected settings.", "Unexpected settings."),
+        (" ", generic),
+        (&long, &short),
+    ] {
+        let run = Started::new(limits(), |script, folder| {
+            script.rejects = Some(reason.into());
+            printing(folder, &output, "noise", 0);
+        });
+        let (stored, state, outcome) = run.await.finish().await;
+        assert_eq!((state, outcome), UNKNOWN);
+        assert_eq!(stored, [error(expected)]);
+    }
+}
+
+#[tokio::test]
+async fn a_final_text_that_cannot_be_stored_does_not_hold_back_the_end() {
+    let long = "é".repeat(ERROR_TEXT_LIMIT + 1);
+    let short = format!("{}…", "é".repeat(ERROR_TEXT_LIMIT - 1));
+    for (text, expected) in [("", "This run ended with an error."), (&long, &short)] {
+        let run = Started::new(limits(), |script, folder| {
+            script.final_text = Some(text.into());
+            printing(folder, &lines(&[init(), success()]), "", 0);
+        });
+        let (stored, state, outcome) = run.await.finish().await;
+        assert_eq!((state, outcome), SUCCEEDED);
+        assert_eq!(stored, [used(), error(expected)]);
+    }
+}
+
+const HELPER_LOST: &str = "The approval helper stopped during this run, so its outcome is unknown.";
+
+#[tokio::test]
+async fn a_run_that_lost_its_helper_cannot_claim_it_finished() {
+    for claim in [RunOutcome::Succeeded, RunOutcome::Denied] {
+        let run = Started::new(limits(), |script, _| {
+            script.simulate = Some(Scenario::HelperLost);
+            script.claims = Some(claim);
+        });
+        let (stored, state, outcome) = run.await.finish().await;
+        assert_eq!((state, outcome), UNKNOWN);
+        assert_eq!(stored.last(), Some(&error(HELPER_LOST)));
+    }
+}
+
+#[tokio::test]
+async fn a_failure_the_provider_reported_stands_after_the_helper_is_lost() {
+    let run = Started::new(limits(), |script, _| {
+        script.simulate = Some(Scenario::HelperLost);
+    });
+    let (stored, state, outcome) = run.await.finish().await;
+    assert_eq!((state, outcome), (SessionState::Failed, RunOutcome::Failed));
+    assert!(stored.contains(&error("error_during_execution")));
+    assert!(!stored.contains(&error(HELPER_LOST)));
+}
+
+#[tokio::test]
+async fn an_automatic_denial_must_be_confirmed() {
+    let run = Started::new(limits(), |script, _| {
+        // It hangs up instead of confirming, then reports success.
+        script.simulate = Some(Scenario::UnconfirmedAnswer);
+        script.denies = true;
+    });
+    let (stored, state, outcome) = run.await.finish().await;
+    assert_eq!((state, outcome), UNKNOWN);
+    assert_eq!(stored.last(), Some(&error(HELPER_LOST)));
 }
 
 /// Waits for a request and approves it once `delay` has passed.
@@ -687,7 +772,7 @@ async fn approve(run: &mut Started, delay: Duration) -> Result<(), SessionError>
 async fn an_uncertain_approval_is_unknown_even_when_its_adapter_claims_success() {
     let run = Started::new(limits(), |script, _| {
         script.simulate = Some(Scenario::UnconfirmedAnswer);
-        script.claims_success = true;
+        script.claims = Some(RunOutcome::Succeeded);
     });
     let mut run = run.await;
     assert!(approve(&mut run, Duration::ZERO).await.is_err());
@@ -704,7 +789,7 @@ async fn a_process_that_goes_silent_is_ended_with_an_unknown_outcome() {
     };
     let run = Started::new(config, |script, _| {
         script.simulate = Some(Scenario::Stall);
-        script.claims_success = true;
+        script.claims = Some(RunOutcome::Succeeded);
     });
     let (stored, state, outcome) = run.await.finish().await;
     assert_eq!((state, outcome), UNKNOWN);

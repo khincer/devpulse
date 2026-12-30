@@ -215,7 +215,7 @@ async fn a_message_the_adapter_rejects_ends_the_run() {
         payloads,
         [
             SessionEventPayload::ErrorReported {
-                message: "unreadable".into()
+                message: "not supported".into()
             },
             SessionEventPayload::StateChanged {
                 state: SessionState::Interrupted,

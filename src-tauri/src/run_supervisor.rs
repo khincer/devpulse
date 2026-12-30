@@ -32,7 +32,7 @@ use crate::{
     approval_ipc::{Answer, ApprovalEndpoint, ApprovalRequest, answer, receive},
     approval_request::Shown,
     process_job::ProcessJob,
-    run_stream::{DraftText, ReadEnd, draft, read_errors, read_lines},
+    run_stream::{DraftText, ReadEnd, draft, is_failure, read_errors, read_lines, shorten},
 };
 
 /// How long a provider may take until its first `init` message.
@@ -110,7 +110,8 @@ pub trait RunAdapter: Send + Sync + 'static {
     ) -> Result<LaunchSpec, Refusal>;
 
     /// Reads one message of the output as activity to show. An error ends the run with an
-    /// unknown outcome; it is logged, so it must not contain session content.
+    /// unknown outcome. It is shown to the user as the reason and logged, so it must not
+    /// contain session content.
     ///
     /// Activity beyond the limit for one run is not stored. Everything else always is, so an
     /// adapter must not return a state change for each message.
@@ -136,8 +137,10 @@ pub trait RunAdapter: Send + Sync + 'static {
     /// not be logged, and only a short part may be returned as the error.
     ///
     /// The supervisor has the last word. When it cannot vouch for the outcome, the run ends as
-    /// interrupted and unknown whatever this returns. The error is then used only if this also
-    /// returned interrupted and unknown, and the supervisor has no more exact reason.
+    /// interrupted and unknown whatever this returns, with the supervisor's own reason. There
+    /// are two exceptions. For unreadable output, this error is used if this also returned
+    /// interrupted and unknown. After the approval helper is lost, a failure stands if the
+    /// provider's result reports one.
     fn ended(
         &self,
         facts: &RunFacts,
@@ -330,22 +333,25 @@ impl Pace {
 }
 
 /// Why Devpulse cannot vouch for how a run ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug)]
 enum Doubt {
     Unreadable,
-    Rejected,
+    /// The adapter's reason.
+    Rejected(String),
     TooLong,
     Overdue(Overdue),
     Approval,
+    HelperLost,
 }
 
 impl Doubt {
-    fn text(self) -> &'static str {
+    fn text(&self) -> &str {
         match self {
             Self::Unreadable => {
                 "Part of this run's output could not be read, so its outcome is unknown."
             }
-            Self::Rejected => {
+            Self::Rejected(reason) if !reason.trim().is_empty() => reason,
+            Self::Rejected(_) => {
                 "Devpulse ended this run because of what it reported. Its outcome is unknown."
             }
             Self::TooLong => {
@@ -359,6 +365,9 @@ impl Doubt {
             }
             Self::Approval => {
                 "Devpulse could not confirm an approval with this run, so its outcome is unknown."
+            }
+            Self::HelperLost => {
+                "The approval helper stopped during this run, so its outcome is unknown."
             }
         }
     }
@@ -650,12 +659,20 @@ impl Activity {
     }
 
     /// Queues the end of the run, with an error unless the run already reported the same one.
-    fn end(mut self, error: Option<String>, ended: SessionEventPayload) {
+    /// The error always fits a stored event, because it is saved together with the end.
+    fn end(self, error: Option<String>, ended: SessionEventPayload) {
+        if !self.late_result.is_empty() {
+            let _ = self.unsaved.send(self.late_result);
+        }
+        let error = error.map(|message| match message.trim() {
+            "" => "This run ended with an error.".into(),
+            _ => shorten(&message, ERROR_TEXT_LIMIT),
+        });
         let error = error.filter(|message| self.last_error.as_ref() != Some(message));
-        let mut last = std::mem::take(&mut self.late_result);
-        last.extend(error.map(|message| SessionEventPayload::ErrorReported { message }));
-        last.push(ended);
-        let _ = self.unsaved.send(last);
+        let error = error.map(|message| SessionEventPayload::ErrorReported { message });
+        let _ = self
+            .unsaved
+            .send(error.into_iter().chain([ended]).collect());
     }
 }
 
@@ -723,7 +740,8 @@ impl<A: RunAdapter> Follower<'_, A> {
     async fn follow(&mut self, output: ChildStdout) {
         let doubt = match read_lines(output, |line| self.line(line)).await {
             ReadEnd::Complete => return,
-            ReadEnd::Stopped => Doubt::Rejected,
+            // Set together with the reason.
+            ReadEnd::Stopped => self.doubt.take().unwrap_or(Doubt::Rejected(String::new())),
             ReadEnd::TooLong => Doubt::TooLong,
             ReadEnd::Failed => Doubt::Unreadable,
         };
@@ -756,6 +774,7 @@ impl<A: RunAdapter> Follower<'_, A> {
             Err(error) => {
                 let provider = label(self.adapter.kind());
                 tracing::warn!(%error, "{provider} session ended by Devpulse");
+                self.doubt = Some(Doubt::Rejected(error));
                 return ControlFlow::Break(());
             }
         };
@@ -775,20 +794,25 @@ impl<A: RunAdapter> Follower<'_, A> {
     }
 }
 
-/// How a run ended for the user. A doubt overrides whatever the adapter made of it.
+/// How a run ended for the user. A doubt overrides what the adapter made of it, except for a
+/// failure that the provider reported after its helper was lost: that does not claim that
+/// anything was completed.
 fn settle(
     ended: (SessionState, RunOutcome, Option<String>),
     doubt: Option<Doubt>,
+    provider_failed: bool,
 ) -> (SessionState, RunOutcome, Option<String>) {
-    let Some(doubt) = doubt else { return ended };
     let text = match (doubt, ended) {
+        (None, ended) => return ended,
+        (Some(Doubt::HelperLost), ended) if provider_failed && ended.1 == RunOutcome::Failed => {
+            return ended;
+        }
         // The adapter can know better what was wrong with the output, unless it took the run
         // for finished.
-        (
-            Doubt::Rejected | Doubt::Unreadable,
-            (SessionState::Interrupted, RunOutcome::Unknown, Some(text)),
-        ) => text,
-        _ => doubt.text().into(),
+        (Some(Doubt::Unreadable), (SessionState::Interrupted, RunOutcome::Unknown, Some(text))) => {
+            text
+        }
+        (Some(doubt), _) => doubt.text().into(),
     };
     (SessionState::Interrupted, RunOutcome::Unknown, Some(text))
 }
@@ -911,6 +935,8 @@ impl<A: RunAdapter> Supervisor<A> {
         let gone = run.job.wait_empty(self.config.exit_limit).await;
         run.over.send_replace(true);
         if timeout(self.config.exit_limit, &mut serving).await.is_err() {
+            // A request may still be open, and nobody will answer it.
+            run.bridge_lost.store(true, Ordering::Release);
             serving.abort();
         }
         let Follower {
@@ -920,19 +946,27 @@ impl<A: RunAdapter> Supervisor<A> {
             ..
         } = follower;
         let uncertain = run.uncertain.load(Ordering::Acquire);
-        let doubt = overdue.or(doubt).or(uncertain.then_some(Doubt::Approval));
-        if let Some(doubt) = doubt {
+        let helper_lost = run.bridge_lost.load(Ordering::Acquire);
+        let doubt = overdue
+            .or(doubt)
+            .or(uncertain.then_some(Doubt::Approval))
+            .or(helper_lost.then_some(Doubt::HelperLost));
+        if let Some(doubt) = &doubt {
             let provider = label(self.adapter.kind());
-            tracing::warn!(?doubt, "{provider} session ended with an unknown outcome");
+            tracing::warn!(
+                ?doubt,
+                "Devpulse cannot vouch for how a {provider} session ended"
+            );
         }
         let (ended, outcome, error) = if gone {
             self.forget(&run);
             let code = status.ok().and_then(|status| status.code());
             facts.denied |= run.denied.load(Ordering::Acquire);
-            facts.bridge_lost |= run.bridge_lost.load(Ordering::Acquire);
+            facts.bridge_lost |= helper_lost;
             let ended = self.adapter.ended(&facts, code, &stderr);
             self.adapter.finished(&run.session);
-            settle(ended, doubt)
+            let provider_failed = facts.result.as_ref().is_some_and(is_failure);
+            settle(ended, doubt, provider_failed)
         } else {
             let error = doubt.map(|doubt| doubt.text().into());
             (SessionState::Unknown, RunOutcome::Unknown, error)
@@ -1066,7 +1100,9 @@ impl<A: RunAdapter> Supervisor<A> {
 
 async fn deny(run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
     run.denied.store(true, Ordering::Release);
-    answer(pipe, run.id, Answer::Deny(reason.into())).await;
+    if !answer(pipe, run.id, Answer::Deny(reason.into())).await {
+        run.bridge_lost.store(true, Ordering::Release);
+    }
 }
 
 async fn finish(
