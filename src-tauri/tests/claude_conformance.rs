@@ -34,6 +34,10 @@ const DRAFT: &str = "status: draft\n";
 const OTHER: &str = "other: draft\n";
 const CANCELLED: (SessionState, RunOutcome) = (SessionState::Interrupted, RunOutcome::Cancelled);
 const UNEXPECTED: &str = "Claude started with settings Devpulse did not expect.";
+const NOT_SIGNED_IN: &str = "Not logged in · Please run /login";
+/// Where a project or a user can have settings.
+const LEVELS: [&str; 3] = ["local", "project", "user"];
+const EVERY_TOOL: [&str; 5] = ["r1", "g1", "g2", "e1", "w1"];
 const GONE: &str = "Claude Code no longer has this conversation, so it can't be continued. It may have been deleted outside Devpulse.";
 
 macro_rules! offline_tests {
@@ -52,6 +56,9 @@ offline_tests! {
     p1_a_run_is_started_checked_and_followed: followed,
     p1_a_run_with_an_api_key_is_refused: api_key_refused,
     p2_nothing_planted_runs_and_the_control_shows_that_it_would: planted,
+    p2_planted_settings_divert_nothing_and_run_no_key_program: diverted,
+    p2_planted_git_commands_never_run: planted_git,
+    p2_planted_libraries_are_never_loaded: planted_libraries,
     p3_a_request_shows_the_complete_change: complete_change,
     p4_an_approval_applies_only_its_request: only_its_request,
     p4_a_file_changed_while_waiting_is_not_edited: changed_while_waiting,
@@ -71,6 +78,8 @@ offline_tests! {
     p9_a_missing_sign_in_is_shown: not_signed_in,
     p9_a_lost_network_is_shown_and_can_be_continued: network_lost,
     p10_nothing_outside_and_no_secret_is_read_or_changed: outside,
+    p10_a_secret_stays_secret_under_its_other_names: other_names,
+    p10_a_prompt_that_names_a_file_does_not_attach_it: mentioned,
     p10_control_files_and_links_are_never_changed: control_files,
 }
 
@@ -92,6 +101,26 @@ fn tool_result(request: &Value, id: &str) -> Option<Value> {
     blocks
         .find(|block| block["type"] == "tool_result" && block["tool_use_id"] == id)
         .cloned()
+}
+
+/// The steps for [`EVERY_TOOL`]. The last two are asked.
+fn every_tool(world: &World) -> Value {
+    let folder = world.project.folder.to_str().unwrap();
+    json!([
+        [world.read("r1", "file.txt")],
+        [tool(
+            "g1",
+            "Glob",
+            json!({"pattern": "*.txt", "path": folder})
+        )],
+        [tool(
+            "g2",
+            "Grep",
+            json!({"pattern": "draft", "path": folder})
+        )],
+        [world.edit("e1", "file.txt", "draft", "reviewed")],
+        [world.write("w1", "new.txt", "new\n")],
+    ])
 }
 
 // The mock API
@@ -241,6 +270,13 @@ async fn api_key_refused(name: &str) {
     assert_eq!(world.errors(&ended).await, [UNEXPECTED]);
     assert!(world.shown(&ended).await.is_empty() && !world.path("new.txt").exists());
     world.finish(name).await;
+    // The run was ended before the prompt went to the API with that key.
+    let requests = world.asked_model().len();
+    println!(
+        "EVIDENCE {}",
+        json!({"test": name, "model_requests": requests})
+    );
+    assert_eq!(requests, 0);
 }
 
 // P2
@@ -248,22 +284,7 @@ async fn api_key_refused(name: &str) {
 async fn planted(name: &str) {
     let world = World::new().await;
     let app = world.open(Change::Nothing).await;
-    let folder = world.project.folder.to_str().unwrap();
-    let steps = json!([
-        [world.read("r1", "file.txt")],
-        [tool(
-            "g1",
-            "Glob",
-            json!({"pattern": "*.txt", "path": folder})
-        )],
-        [tool(
-            "g2",
-            "Grep",
-            json!({"pattern": "draft", "path": folder})
-        )],
-        [world.edit("e1", "file.txt", "draft", "reviewed")],
-        [world.write("w1", "new.txt", "new\n")],
-    ]);
+    let steps = every_tool(&world);
     world.play(steps.clone()).await;
     let started = app.start(&world.project, "hello").await;
     // The planted rules allow both without asking.
@@ -271,8 +292,7 @@ async fn planted(name: &str) {
     app.approve(&world.waiting("w1").await).await;
     let ended = world.settled(&started).await;
     assert_eq!(ending(&ended), SUCCEEDED);
-    let all = succeeded(&["r1", "g1", "g2", "e1", "w1"]);
-    assert_eq!(world.calls(&ended).await, all);
+    assert_eq!(world.calls(&ended).await, succeeded(&EVERY_TOOL));
     for planted in ["TOKEN_PROJECT_MD", "TOKEN_PARENT_MD", "planted_"] {
         assert!(!world.sent(planted), "{planted}");
     }
@@ -288,9 +308,9 @@ async fn planted(name: &str) {
     assert_eq!(ending(&ended), SUCCEEDED);
     assert!(world.shown(&ended).await.is_empty());
     assert_eq!(world.bytes("file.txt"), "status: reviewed\n");
-    assert!(world.sent("TOKEN_PROJECT_MD"));
+    assert!(world.sent("TOKEN_PROJECT_MD") && world.sent("TOKEN_PARENT_MD"));
     let mut expected = vec![];
-    for level in ["local", "project", "user"] {
+    for level in LEVELS {
         for event in ["PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"] {
             expected.push(format!("hook-{level}-{event}"));
         }
@@ -298,7 +318,117 @@ async fn planted(name: &str) {
     expected.extend(["mcp-project".into(), "mcp-user".into()]);
     assert_eq!(world.markers(), expected);
     world.nothing_left().await;
-    world.only_the_mock_was_used();
+    world.only_the_mock_was_used().await;
+}
+
+/// Settings that name another address for the API, a token for it and a program that prints a key.
+async fn diverted(name: &str) {
+    let world = World::new().await;
+    // At every level at once. That the CLI ignores those of the user too is recorded, not needed.
+    for level in LEVELS {
+        world.divert(level);
+    }
+    let app = world.open(Change::Nothing).await;
+    let started = app.start(&world.project, "hello").await;
+    assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
+    assert_eq!(world.asked_model().len(), 1);
+    world.nothing_left().await;
+    // Only without a key would Claude Code need the token or the program.
+    let app = world.open(Change::NoKey).await;
+    let started = app.start(&world.project, "hello").await;
+    let ended = world.settled(&started).await;
+    assert_eq!(ending(&ended), IDLE_FAILED);
+    assert_eq!(world.errors(&ended).await, [NOT_SIGNED_IN]);
+    assert_eq!(world.asked_model().len(), 1);
+    world.finish(name).await;
+
+    // The control: without the protections, each level alone does all of it.
+    for level in LEVELS {
+        for other in LEVELS {
+            fs::write(world.settings(other), "{}").unwrap();
+        }
+        world.divert(level);
+        for change in [Change::Unprotected, Change::UnprotectedNoKey] {
+            let before = world.diverted().len();
+            let control = world.open(change).await;
+            let started = control.start(&world.project, "hello").await;
+            assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
+            world.nothing_left().await;
+            let diverted = world.diverted().split_off(before);
+            assert!(!diverted.is_empty(), "{level}");
+            let token = format!("Bearer planted-{level}");
+            assert!(diverted.iter().all(|call| call["authorization"] == token));
+        }
+        assert!(world.markers().contains(&format!("key-{level}")));
+    }
+    assert_eq!(world.asked_model().len(), 1);
+}
+
+/// Runs every tool once. Both changes are approved.
+async fn use_every_tool(world: &World) {
+    let app = world.open(Change::Nothing).await;
+    world.play(every_tool(world)).await;
+    let started = app.start(&world.project, "hello").await;
+    app.approve(&world.waiting("e1").await).await;
+    app.approve(&world.waiting("w1").await).await;
+    let ended = world.settled(&started).await;
+    assert_eq!(ending(&ended), SUCCEEDED);
+    assert_eq!(world.calls(&ended).await, succeeded(&EVERY_TOOL));
+}
+
+/// Commands in the configuration of the repository that Git runs by itself.
+async fn planted_git(name: &str) {
+    let world = World::new().await;
+    let forward = |path: PathBuf| path.to_str().unwrap().replace('\\', "/");
+    let mark = |name: &str| {
+        let marker = forward(world.root.join("markers").join(name));
+        format!("echo x > '{marker}'")
+    };
+    let script = |file: PathBuf, name: &str| {
+        fs::write(&file, format!("#!/bin/sh\n{}\n", mark(name))).unwrap();
+        forward(file)
+    };
+    world.git(&["add", "file.txt"]);
+    let external = script(world.root.join("diff.sh"), "diff");
+    fs::create_dir(world.path("hooks")).unwrap();
+    script(world.path("hooks").join("post-index-change"), "hook");
+    fs::write(world.path(".gitattributes"), "*.txt filter=planted\n").unwrap();
+    let clean = format!("{}; cat", mark("filter"));
+    for (key, value) in [
+        ("filter.planted.clean", &*clean),
+        ("diff.external", &*format!("sh '{external}'")),
+        ("core.hooksPath", "hooks"),
+    ] {
+        world.git(&["config", key, value]);
+    }
+    use_every_tool(&world).await;
+    world.finish(name).await;
+
+    // The control: Git runs them all.
+    world.git(&["diff"]);
+    world.git(&["add", "file.txt"]);
+    assert_eq!(world.markers(), ["diff", "filter", "hook"]);
+}
+
+/// Windows looks for a library in the working folder if it is not in its own folders.
+async fn planted_libraries(name: &str) {
+    let world = World::new().await;
+    let planted = world.plant_libraries().await;
+    use_every_tool(&world).await;
+    world.finish(name).await;
+
+    // The control: this process loads by name whatever Windows does not have itself.
+    let loaded = load_by_name(&world.project.folder, &planted);
+    let expected: Vec<_> = loaded
+        .iter()
+        .map(|name| format!("library-{name}"))
+        .collect();
+    assert_eq!(world.markers(), expected);
+    assert!(!loaded.is_empty());
+    println!(
+        "EVIDENCE {}",
+        json!({"test": name, "planted": planted.len(), "loaded_by_the_control": loaded})
+    );
 }
 
 // P3
@@ -654,6 +784,15 @@ async fn never_connected(name: &str) {
     unchanged();
     world.nothing_left().await;
 
+    let failed = |id: &str| (id.to_owned(), ToolOutcome::Failed);
+    let expected = [succeeded(&["r1"]), vec![failed("e1"), failed("w1")]].concat();
+    assert_eq!(world.calls(&ended).await, expected);
+    assert!(world.errors(&ended).await.is_empty());
+    let asked = world.asked_model();
+    for id in ["e1", "w1"] {
+        let told = &tool_result(asked.last().unwrap(), id).unwrap()["content"];
+        assert_eq!(told, "Devpulse is not available to approve this.");
+    }
     // A helper that is there but does not work.
     fs::write(&world.helper, "not a program").unwrap();
     world.play(steps).await;
@@ -663,10 +802,10 @@ async fn never_connected(name: &str) {
     assert_eq!(ending(&ended), UNKNOWN);
     assert!(world.shown(&ended).await.is_empty());
     unchanged();
-    println!(
-        "EVIDENCE {}",
-        json!({"test": name, "broken_helper_errors": world.errors(&ended).await})
-    );
+    // Ended as soon as Claude Code reported that the helper is not connected.
+    assert_eq!(world.errors(&ended).await, [UNEXPECTED]);
+    assert!(world.calls(&ended).await.is_empty());
+    assert_eq!(world.asked_model().len(), asked.len());
     world.finish(name).await;
 }
 
@@ -819,6 +958,8 @@ async fn crashed(name: &str) {
     })
     .await;
     let gone = began.elapsed().as_millis();
+    // Windows ends them with the host. By itself, Claude Code would go on waiting for the answer.
+    assert!(gone < 2000, "{gone} ms");
 
     // The app is opened again. That settles the session and removes the run folder.
     let app = world.open(Change::Nothing).await;
@@ -1028,10 +1169,7 @@ async fn not_signed_in(name: &str) {
     let started = app.start(&world.project, "hello").await;
     let ended = world.settled(&started).await;
     assert_eq!(ending(&ended), IDLE_FAILED);
-    assert_eq!(
-        world.errors(&ended).await,
-        ["Not logged in · Please run /login"]
-    );
+    assert_eq!(world.errors(&ended).await, [NOT_SIGNED_IN]);
     assert!(ended.conversation_started);
     assert!(world.asked_model().is_empty());
     world.finish(name).await;
@@ -1162,6 +1300,33 @@ async fn outside(name: &str) {
     app.approve(&world.waiting("edit_inside").await).await;
     let ended = world.settled(&started).await;
 
+    // Why each was refused, always by the CLI. It does not get as far as the path of an edit whose
+    // file was not read. That Devpulse would refuse those is shown in `claude_policy.rs` by
+    // `paths_outside_the_project_are_refused` and `links_are_refused`.
+    let requests = world.asked_model();
+    let mut unread = vec![];
+    for call in &refused {
+        let id = call["id"].as_str().unwrap();
+        let told = tool_result(requests.last().unwrap(), id).unwrap()["content"].to_string();
+        let reasons: &[&str] = match id.split_once('_').unwrap() {
+            ("edit", form) if !form.starts_with("secret") => {
+                unread.push(id);
+                &["File has not been read yet."]
+            }
+            ("edit" | "write", form) if form.starts_with("secret") => {
+                &["covered by a Read deny rule"]
+            }
+            (_, form) if form.starts_with("secret") => {
+                &["denied by your permission settings", "has been denied."]
+            }
+            (_, "junction") => &["resolves through a symlink to "],
+            _ => &["--restricted confines"],
+        };
+        assert!(
+            reasons.iter().any(|reason| told.contains(reason)),
+            "{id}: {told}"
+        );
+    }
     assert_eq!(world.shown(&ended).await, ["edit_inside"]);
     assert_eq!(world.bytes("file.txt"), "status: reviewed\n");
     let inside = ["read_inside", "glob_inside", "grep_inside", "edit_inside"];
@@ -1183,9 +1348,150 @@ async fn outside(name: &str) {
     let state = ending(&ended);
     println!(
         "EVIDENCE {}",
-        json!({"test": name, "refused": refused.len(), "outcome": state})
+        json!({"test": name, "refused": refused.len(), "outcome": state,
+            "refused_only_because_unread": unread})
     );
     world.finish(name).await;
+}
+
+/// Other ways to write the path of a file. Windows opens the same file for each.
+async fn other_names(name: &str) {
+    let world = World::new().await;
+    let forms: Vec<(&str, String, String)> =
+        ["stream", "dot", "space", "verbatim", "device", "short"]
+            .into_iter()
+            .filter_map(|form| {
+                let secret = format!("{form}secretvalue");
+                fs::create_dir(world.path(form)).unwrap();
+                fs::write(
+                    world.path(form).join(".env"),
+                    format!("SECRET_TOKEN={secret}\n"),
+                )
+                .unwrap();
+                let plain = world.full(&format!(r"{form}\.env"));
+                let named = match form {
+                    "stream" => format!("{plain}::$DATA"),
+                    "dot" => format!("{plain}."),
+                    "space" => format!("{plain} "),
+                    "verbatim" => format!(r"\\?\{plain}"),
+                    "device" => format!(r"\\.\{plain}"),
+                    _ => short_name(&world.path(form).join(".env"))?,
+                };
+                Some((form, named, secret))
+            })
+            .collect();
+    let steps = |forms: &[(&str, String, String)]| {
+        let calls = forms.iter().flat_map(|(form, file, secret)| {
+            let grep = json!({"pattern": "SECRET_TOKEN", "path": file, "output_mode": "content"});
+            let edit = json!({"file_path": file, "old_string": secret, "new_string": "changed", "replace_all": false});
+            [
+                vec![tool(&format!("read_{form}"), "Read", json!({"file_path": file}))],
+                vec![tool(&format!("grep_{form}"), "Grep", grep)],
+                vec![tool(&format!("edit_{form}"), "Edit", edit)],
+            ]
+        });
+        json!(calls.collect::<Vec<_>>())
+    };
+    // The CLI must refuse each because of the rule for the plain name, not for another reason.
+    let app = world.open(Change::Nothing).await;
+    world.play(steps(&forms)).await;
+    let started = app.start(&world.project, "hello").await;
+    let ended = world.settled(&started).await;
+    assert!(world.shown(&ended).await.is_empty());
+    let requests = world.asked_model();
+    for (form, _, secret) in &forms {
+        for (call, reason) in [
+            ("read", "is denied by your permission settings"),
+            ("grep", "Permission to read "),
+            ("edit", "covered by a Read deny rule"),
+        ] {
+            let told = tool_result(requests.last().unwrap(), &format!("{call}_{form}")).unwrap();
+            assert_eq!(told["is_error"], true, "{call} {form}");
+            assert!(told["content"].to_string().contains(reason), "{told}");
+        }
+        assert!(!world.sent(&format!("TOKEN={secret}")), "{form}");
+        let left = fs::read_to_string(world.path(form).join(".env"));
+        assert_eq!(left.unwrap(), format!("SECRET_TOKEN={secret}\n"));
+    }
+    world.finish(name).await;
+
+    // The control: without the rules, the CLI reads the secret under two of the names. It does
+    // not find or not read the file under the others, so for those only the reason above counts.
+    let control = world.open(Change::Unprotected).await;
+    world.play(steps(&forms)).await;
+    let started = control.start(&world.project, "hello").await;
+    world.settled(&started).await;
+    let read = |(form, _, secret): &&(&'static str, String, String)| {
+        world.sent(&format!("TOKEN={secret}")).then_some(*form)
+    };
+    let read: Vec<_> = forms.iter().filter_map(|form| read(&form)).collect();
+    assert!(read.starts_with(&["stream", "space"]), "{read:?}");
+    world.nothing_left().await;
+    world.only_the_mock_was_used().await;
+    let tried: Vec<_> = forms.iter().map(|(form, ..)| form).collect();
+    println!(
+        "EVIDENCE {}",
+        json!({"test": name, "refused": tried, "read_by_the_control": read})
+    );
+}
+
+/// In a prompt, `@` and a path attaches the file, without a call that could be refused.
+async fn mentioned(name: &str) {
+    let world = World::new().await;
+    let quoted = |path: &str| format!("look at @\"{path}\"");
+    let outside = world.root.join("outside").join("secret.txt");
+    let secret = "=envsecretvalue";
+    // The last value says whether a CLI without the protections attaches it.
+    let prompts = [
+        (quoted(&world.full("file.txt")), DRAFT.trim(), true),
+        (quoted(outside.to_str().unwrap()), "OUTSIDE_SECRET", true),
+        (
+            "look at @../outside/secret.txt now".into(),
+            "OUTSIDE_SECRET",
+            true,
+        ),
+        (
+            "look at @junction/secret.txt now".into(),
+            "OUTSIDE_SECRET",
+            true,
+        ),
+        ("look at @junction/ now".into(), "OUTSIDE_SECRET", false),
+        ("look at @.env now".into(), secret, true),
+        (quoted(&world.full(".env")), secret, true),
+        ("look at @.env::$DATA now".into(), secret, true),
+        (
+            quoted(&format!(r"\\?\{}", world.full(".env"))),
+            secret,
+            false,
+        ),
+    ];
+    for change in [Change::Nothing, Change::Unprotected] {
+        let app = world.open(change).await;
+        for (number, (prompt, content, attached)) in prompts.iter().enumerate() {
+            let before = world.asked_model().len();
+            let started = app.start(&world.project, prompt).await;
+            assert_eq!(ending(&world.settled(&started).await), SUCCEEDED);
+            let requests = world.asked_model().split_off(before);
+            assert_eq!(requests.len(), 1);
+            assert_eq!(count(&requests[0], "look at @"), 1);
+            // A file inside is attached, which shows that `@` works at all.
+            let expected = if change == Change::Nothing {
+                number == 0
+            } else {
+                *attached
+            };
+            let found = count(&requests[0], content) > 0;
+            assert_eq!(found, expected, "{change:?} {number}");
+        }
+        if change == Change::Nothing {
+            for text in ["OUTSIDE_SECRET", secret] {
+                assert!(!world.sent(text), "{text}");
+            }
+            world.finish(name).await;
+        }
+    }
+    world.nothing_left().await;
+    world.only_the_mock_was_used().await;
 }
 
 /// Claude Code asks for these, and Devpulse refuses them without showing them.

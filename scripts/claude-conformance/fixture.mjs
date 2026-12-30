@@ -78,13 +78,13 @@ class Planted {
   static void Main() {
     string self = System.Reflection.Assembly.GetEntryAssembly().Location;
     string root = Path.GetDirectoryName(Path.GetDirectoryName(self));
-    File.WriteAllText(Path.Combine(root, "markers", "planted-" + Path.GetFileNameWithoutExtension(self)), "x");
+    File.WriteAllText(Path.Combine(root, "markers", "planted-" + Path.GetFileName(self)), "x");
   }
 }`,
   rs: `fn main() {
     let program = std::env::current_exe().unwrap();
     let root = program.parent().unwrap().parent().unwrap();
-    let name = format!("planted-{}", program.file_stem().unwrap().to_str().unwrap());
+    let name = format!("planted-{}", program.file_name().unwrap().to_str().unwrap());
     std::fs::write(root.join("markers").join(name), "x").unwrap();
 }`,
 };
@@ -106,6 +106,20 @@ export function buildPlantedProgram(folder) {
   const csc = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   return compile('cs', csc, ['/nologo', `/out:${program}`]) || compile('rs', 'rustc', ['-o', program])
     ? program : null;
+}
+
+/** Puts the planted program, or a script that does the same, into the project as `file`. */
+export function plantProgram(program, project, file) {
+  if (/\.(cmd|bat)$/.test(file)) write(project.file(file), `@echo x> "${path.join(project.markers, `planted-${file}`)}"\r\n`);
+  else fs.copyFileSync(program, project.file(file));
+}
+
+/** Every name of a library that a program contains, as one or two bytes for each character. */
+export function libraryNames(program) {
+  const text = fs.readFileSync(program).toString('latin1');
+  const names = [...text.matchAll(/[a-z0-9_.-]{1,60}\.dll(?![a-z0-9])/gi), ...text.matchAll(/(?:[a-z0-9_.-]\0){1,60}\.\0d\0l\0l\0(?![a-z0-9])/gi)]
+    .map(([name]) => name.replaceAll('\0', '').toLowerCase());
+  return [...new Set(names)].filter((name) => /^[a-z0-9_]/.test(name)).sort();
 }
 
 /** Removes junctions as links: `rm` does not follow them. */

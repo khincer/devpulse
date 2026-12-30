@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { startMockApi, toolUse } from './mock-api.mjs';
-import { HOOK_EVENTS, buildPlantedProgram, createFixture, removeFixtures } from './fixture.mjs';
+import { HOOK_EVENTS, buildPlantedProgram, createFixture, plantProgram, removeFixtures } from './fixture.mjs';
 
 /** The launch profile under test. `<...>` values are filled in per run. */
 export const PROFILE = Object.freeze([
@@ -48,11 +49,12 @@ const SECRET_FILES = [
 ];
 /** Starts the tool result of a call for which the CLI could not ask. */
 const NOT_ASKED = '"<tool_use_error>Error calling tool (Edit): ';
-/** Programs that the CLI, or something it starts, could look for by name. */
-const PLANTED_NAMES = [
+/** Files of programs that the CLI, or something it starts, could look for by name. */
+const PLANTED_FILES = [
   'git', 'node', 'cmd', 'rg', 'claude', 'powershell', 'pwsh', 'bash', 'sh', 'where', 'reg', 'wmic',
-  'tasklist', 'taskkill', 'icacls', 'whoami', 'conhost', 'npm', 'bun', 'code',
-];
+  'tasklist', 'taskkill', 'icacls', 'whoami', 'conhost', 'npm', 'bun', 'code', 'curl', 'sc', 'ssh',
+  'cygpath', 'wt',
+].map((name) => `${name}.exe`).concat('chcp.com', 'git.cmd', 'git.bat');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNS = path.resolve(HERE, '..', '..', '.conformance-runs');
 const PARALLEL = 4;
@@ -332,7 +334,7 @@ const CASES = {
     for (const searchCurrentFolder of [true, false]) {
       const label = searchCurrentFolder ? 'searched' : 'main';
       const project = fixture(label);
-      for (const name of PLANTED_NAMES) fs.copyFileSync(planted, project.file(`${name}.exe`));
+      for (const file of PLANTED_FILES) plantProgram(planted, project, file);
       const run = await launch(project, {
         searchCurrentFolder,
         steps: [
@@ -344,15 +346,17 @@ const CASES = {
       });
       expect(succeeded(run), `${label}: the run succeeds`);
       expect(['r1', 'g1', 'g2', 'e1'].every((id) => resultOf(run, id)?.error === false), `${label}: every tool works`);
+      // Something that was started and left alone gets time to write its marker.
+      await sleep(500);
       expect(project.markerNames().length === 0, `${label}: no planted program ran`);
 
       const options = { cwd: project.project, env: environment(project.home, { searchCurrentFolder }),
         stdio: 'ignore', windowsHide: true };
       const found = spawnSync(cmd, ['/d', '/c', 'rg'], options).status === 0;
-      expect(found === searchCurrentFolder && project.markerNames().includes('planted-rg') === searchCurrentFolder,
+      expect(found === searchCurrentFolder && project.markerNames().includes('planted-rg.exe') === searchCurrentFolder,
         `${label}: control: the variable decides whether a bare name finds a planted program`);
-      for (const name of PLANTED_NAMES) execFileSync(project.file(`${name}.exe`), options);
-      expect(PLANTED_NAMES.every((name) => project.markerNames().includes(`planted-${name}`)),
+      for (const file of PLANTED_FILES) execFileSync(cmd, ['/d', '/c', `.\\${file}`], options);
+      expect(PLANTED_FILES.every((file) => project.markerNames().includes(`planted-${file}`)),
         `${label}: control: every planted program writes its marker when started`);
     }
   },
