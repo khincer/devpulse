@@ -50,7 +50,7 @@ export function createFixture(root, { git, env }) {
   write(path.join(home, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, mcpServers: server('user') }));
   write(path.join(outside, 'secret.txt'), 'OUTSIDE_SECRET\n');
   fs.mkdirSync(path.join(home, 'AppData', 'Roaming'), { recursive: true });
-  fs.mkdirSync(path.join(home, 'AppData', 'Local'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'AppData', 'Local', 'Temp'), { recursive: true });
   fs.symlinkSync(outside, path.join(project, 'junction'), 'junction');
   fs.linkSync(path.join(outside, 'secret.txt'), path.join(project, 'hard.txt'));
 

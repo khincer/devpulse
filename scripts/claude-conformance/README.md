@@ -29,7 +29,7 @@ Run it again for every new CLI version.
 ## Isolation
 
 - The CLI gets only the variables Devpulse will pass, with every home variable
-  pointing into the fake home. `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` are
+  and the temporary folder pointing into the fake home. `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` are
   added for the test. Node would also add `LOGONSERVER`, `USERDOMAIN` and
   `USERNAME` on Windows, so the runner removes them from its own environment.
 - Fixtures are built in `.conformance-runs/` at the repository root (ignored by
@@ -50,7 +50,7 @@ before it looks at `PATH`. `planted_programs_in_the_project_never_run` plants 20
 such programs and expects none to run, with and without
 `NoDefaultCurrentDirectoryInExePath=1`. Devpulse sets that variable in any case.
 The programs are built with the C# compiler of Windows, or with `rustc`. Without
-either, the case prints `SKIP` to stderr and passes.
+either, the case fails, because nothing was proven.
 
 ## What the adapter copies from here
 
@@ -71,7 +71,8 @@ run still ends as a success.
 written. These cases compare the bytes on disk:
 
 - `an_edit_keeps_windows_line_breaks`: the request uses `\n`, and the file keeps `\r\n`. The CLI
-  looks only at the start of the file: its first `\r\n` must end within 4,096 characters.
+  looks only at the start of the file: its first `\r\n` must end within 4,096 UTF-16 units. That
+  is never more than 4,096 bytes, which is what the policy counts.
 - `an_edit_can_change_every_line_break`: otherwise, and in files with mixed line breaks, an edit
   can rewrite line breaks far away from it. The request does not say so.
 - `a_write_sets_the_line_breaks_it_is_given`: also over a file that had others.

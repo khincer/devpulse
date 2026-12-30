@@ -58,7 +58,8 @@ const NO_DEADLINE: &str = "Devpulse could not limit how long this request waits.
 /// The largest file that is read, in bytes.
 const FILE_LIMIT: u64 = 4 * 1024 * 1024;
 /// In a file with Windows line breaks, the first must end within this many bytes. Claude Code
-/// looks at as many characters. If it finds none there, it changes every one in the file.
+/// looks at as many UTF-16 units, which are never more than the bytes. If it finds none there, it
+/// changes every one in the file.
 const BREAK_SEARCH: usize = 4096;
 /// Files and folders that control Claude, Git or an agent, besides those that hold secrets.
 const CONTROL_NAMES: [&str; 6] = [

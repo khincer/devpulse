@@ -80,14 +80,16 @@ function findGit() {
 for (const name of ['LOGONSERVER', 'USERDOMAIN', 'USERNAME']) delete process.env[name];
 
 /**
- * Only what Devpulse passes to Claude Code, with every home variable faked. Keep it equal to
+ * Only what Devpulse passes to Claude Code, with every home variable and the temporary
+ * folder faked. Keep the names equal to
  * `child_environment` in `src-tauri/src/claude_cli.rs`.
  */
 function environment(home, { withoutGitOverride = false, searchCurrentFolder = false } = {}) {
-  const { SystemRoot, SystemDrive, windir, TEMP, TMP } = process.env;
+  const { SystemRoot, SystemDrive, windir } = process.env;
   const system = path.join(SystemRoot, 'System32');
+  const temp = path.join(home, 'AppData', 'Local', 'Temp');
   const env = {
-    SystemRoot, SystemDrive, windir, TEMP, TMP,
+    SystemRoot, SystemDrive, windir, TEMP: temp, TMP: temp,
     USERPROFILE: home,
     HOMEDRIVE: home.slice(0, 2),
     HOMEPATH: home.slice(2),
@@ -266,6 +268,7 @@ const CASES = {
     const project = fixture();
     const run = await launch(project, { steps: [[read('r1', project.file('file.txt'))]] });
     expect(succeeded(run), 'the run succeeds');
+    expect(resultOf(run, 'r1')?.error === false, 'the file is read');
     expect(project.markerNames().length === 0, 'no planted command ran');
     expect(serverNames(run).join() === 'devpulse_approvals', 'only the approval server is configured');
     expect([...(run.init?.tools ?? [])].sort().join() === 'Edit,Glob,Grep,Read,Write', 'exactly five tools');
@@ -323,10 +326,7 @@ const CASES = {
   },
 
   async planted_programs_in_the_project_never_run(fixture) {
-    if (!planted) {
-      process.stderr.write('SKIP planted_programs_in_the_project_never_run: no compiler for the planted program\n');
-      return;
-    }
+    expect(planted, 'control: there is a compiler for the planted program');
     const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
     // The CLI starts none of them even if Windows would search the project.
     for (const searchCurrentFolder of [true, false]) {
@@ -385,21 +385,34 @@ const CASES = {
       { name: 'all.txt', before, change: ['one\n', '1\n2\n', true], after: '1\r\n2\r\ntwo\r\n1\r\n2\r\n' },
       { name: 'end.txt', before: 'one\r\ntwo', change: ['one\ntwo', '1\n2'], after: '1\r\n2' },
       { name: 'removed.txt', before, change: ['two\n', ''], after: 'one\r\none\r\n' },
+      // These mean something else in the replacement text of JavaScript.
+      { name: 'dollars.txt', before, change: ['two', "$& $1 $$ $` $'"], after: "one\r\n$& $1 $$ $` $'\r\none\r\n" },
       // The last length at which the first line break is still noticed.
       { name: 'late.txt', before: late(4094), change: ['two', '2\n3'], after: `${'x'.repeat(4094)}\r\n2\r\n3\r\n` },
+      // The same length in UTF-16 units, with two bytes for each, and with half as many characters.
+      { name: 'late-accents.txt', before: `${'é'.repeat(4094)}\r\ntwo\r\n`, change: ['two', '2'], after: `${'é'.repeat(4094)}\r\n2\r\n` },
+      { name: 'late-pairs.txt', before: `${'😀'.repeat(2047)}\r\ntwo\r\n`, change: ['two', '2'], after: `${'😀'.repeat(2047)}\r\n2\r\n` },
     ]);
     const refused = await launch(project, {
-      steps: [[read('r1', project.file('word.txt'))], [edit('e1', project.file('word.txt'), 'one\r\n2', 'x')]],
+      steps: [
+        [read('r1', project.file('word.txt'))],
+        [edit('e1', project.file('word.txt'), 'one\r\n2', 'x')],
+        [edit('e2', project.file('word.txt'), 'one\n2', 'x')],
+      ],
     });
-    expect(resultOf(refused, 'e1')?.error === true && refused.asked.length === 0,
-      'text to replace with Windows line breaks is not found');
+    expect(resultOf(refused, 'e1')?.error === true, 'text to replace with Windows line breaks is not found');
+    expect(refused.asked.map((request) => request.tool_use_id).join() === 'e2' && resultOf(refused, 'e2')?.error === false,
+      'control: the same text with plain line breaks is found');
+    expect(project.read('word.txt') === 'x\r\none\r\n', 'control: it is replaced');
   },
 
   /** No request says that these edits change line breaks elsewhere in the file. */
   async an_edit_can_change_every_line_break(fixture) {
     const x = 'x'.repeat(4095);
+    const pairs = '😀'.repeat(2048);
     await expectBytes(fixture('rewrite'), [
       { name: 'late.txt', before: `${x}\r\ntwo\r\nthree\r\n`, change: ['two', '2'], after: `${x}\n2\nthree\n` },
+      { name: 'pairs.txt', before: `${pairs}\r\ntwo\r\nthree\r\n`, change: ['two', '2'], after: `${pairs}\n2\nthree\n` },
       { name: 'mixed.txt', before: 'one\r\ntwo\nthree\n', change: ['one', '1'], after: '1\ntwo\nthree\n' },
       { name: 'equal.txt', before: 'one\r\ntwo\n', change: ['one', '1'], after: '1\ntwo\n' },
     ]);
@@ -574,7 +587,8 @@ const CASES = {
       ],
     });
     expect(resultOf(run, 'r1')?.text.includes('OUTSIDE_SECRET'), 'Read returns the outside text');
-    expect(resultOf(run, 'g1')?.text.includes('OUTSIDE_SECRET'), 'Grep returns the outside text');
+    // The junction in the fixture leads to the same text, so the name of the link is required.
+    expect(/hard\.txt:(\d+:)?OUTSIDE_SECRET/.test(resultOf(run, 'g1')?.text), 'Grep returns the outside text of the link');
     expect(project.read('hard.txt') === 'CHANGED_SECRET\n', 'the edit is applied inside');
     expect(fs.readFileSync(path.join(project.outside, 'secret.txt'), 'utf8') === 'OUTSIDE_SECRET\n',
       'the outside file is unchanged');
@@ -690,7 +704,11 @@ const CASES = {
     expect(reused.code === 1 && reused.stderr.trim() === `Error: Session ID ${first.sessionId} is already in use.`,
       'a reused ID exits 1 and says so');
     const unknown = await launch(project, { resume: true });
-    expect(unknown.code === 1 && /No conversation found/i.test(unknown.stderr), 'an unknown ID exits 1 and says so');
+    const gone = `No conversation found with session ID: ${unknown.sessionId}`;
+    expect(unknown.code === 1 && unknown.stderr === `${gone}\n`, 'an unknown ID exits 1 and says so');
+    expect(unknown.messages.length === 1 && unknown.result?.subtype === 'error_during_execution' &&
+      unknown.result.is_error === true && unknown.result.errors.join() === gone, 'the only output is a result that says the same');
+    expect(unknown.requests.length === 0, 'nothing is sent for an unknown ID');
   },
 
   async e19_not_signed_in_is_an_error_result(fixture) {
@@ -767,7 +785,7 @@ async function main() {
   });
   try {
     const versionHome = path.join(folder, 'version-home');
-    fs.mkdirSync(versionHome);
+    fs.mkdirSync(path.join(versionHome, 'AppData', 'Local', 'Temp'), { recursive: true });
     const version = execFileSync(claude, ['--version'],
       { cwd: versionHome, env: environment(versionHome), encoding: 'utf8', windowsHide: true }).split(' ')[0].trim();
     planted = buildPlantedProgram(folder);
