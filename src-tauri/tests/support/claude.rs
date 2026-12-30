@@ -189,7 +189,41 @@ impl World {
     }
 
     pub fn file(&self) -> String {
-        fs::read_to_string(self.projects[0].folder.join("example.txt")).unwrap()
+        self.file_of(0)
+    }
+
+    pub fn file_of(&self, project: usize) -> String {
+        fs::read_to_string(self.projects[project].folder.join("example.txt")).unwrap()
+    }
+
+    /// The request of this session that waits for the user.
+    pub async fn asked(&self, session: &CodingSession) -> SessionApproval {
+        eventually("an approval request", || async {
+            let waiting = self.repo.list_approvals().await.unwrap();
+            waiting
+                .into_iter()
+                .find(|approval| approval.session_id == session.id)
+        })
+        .await
+    }
+
+    pub async fn reply(
+        &self,
+        approval: &SessionApproval,
+        decision: Decision,
+    ) -> Result<CodingSession, SessionError> {
+        let session = Some(approval.session_id);
+        let kind = reply(approval, decision);
+        self.service
+            .execute(
+                approval.project_id,
+                None,
+                session,
+                Uuid::new_v4(),
+                kind,
+                now(),
+            )
+            .await
     }
 
     pub fn run_folder(&self, session: &CodingSession) -> PathBuf {
@@ -297,4 +331,12 @@ pub async fn eventually<T, F: Future<Output = Option<T>>>(what: &str, check: imp
 
 pub fn ending(session: &CodingSession) -> (SessionState, RunOutcome) {
     (session.state.clone(), session.outcome.clone())
+}
+
+pub fn reply(approval: &SessionApproval, decision: Decision) -> CommandKind {
+    CommandKind::Reply {
+        approval_id: approval.id,
+        expected_revision: approval.revision,
+        decision,
+    }
 }

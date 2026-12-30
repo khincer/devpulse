@@ -3,23 +3,68 @@
 use std::{
     collections::HashSet,
     sync::{Arc, atomic::Ordering},
+    time::Duration,
 };
 
+use chrono::{DateTime, Utc};
 use devpulse_core::*;
 use tokio::{
-    io::AsyncReadExt, net::windows::named_pipe::NamedPipeServer, sync::oneshot, time::sleep,
+    io::AsyncReadExt,
+    net::windows::named_pipe::NamedPipeServer,
+    sync::oneshot,
+    task::spawn_blocking,
+    time::{Instant, sleep_until, timeout},
 };
 use uuid::Uuid;
 
 use crate::{
-    approval_ipc::{Answer, answer, receive},
+    approval_ipc::{Answer, ApprovalRequest, answer, receive},
+    approval_request::Shown,
     run_supervisor::{Run, RunAdapter, Supervisor, lock, state},
 };
+
+/// How long checking the file of an approved request again may take, and then the consent. With
+/// the 3 seconds that the helper has to confirm the answer, this is less than
+/// [`PROVIDER_TIMEOUT`].
+const FILE_CHECK_LIMIT: Duration = Duration::from_millis(1000);
+const CONSENT_CHECK_LIMIT: Duration = Duration::from_millis(800);
+/// How long a request waits for the run's `init` message. The provider prints that before it
+/// asks, but Devpulse reads the output and the requests separately.
+const INIT_LIMIT: Duration = Duration::from_secs(2);
+
+const STOPPED: &str = "The run was stopped.";
+const EXPIRED: &str = "Nobody approved this in time.";
+const CHANGED: &str = "The file changed after this was shown to the user. Read it again.";
+
+type Verdict = (Answer, oneshot::Sender<bool>);
 
 /// The one request that waits for the user. Whoever takes it decides how it ends.
 pub(crate) struct Pending {
     approval_id: Uuid,
-    decide: oneshot::Sender<(Decision, oneshot::Sender<bool>)>,
+    shown: Arc<Shown>,
+    deadline: Instant,
+    /// The answer, and where to say whether the helper confirmed it.
+    decide: oneshot::Sender<Verdict>,
+}
+
+impl Pending {
+    /// Also by the time that the user was shown, which the clock of the computer can pass first.
+    fn is_expired(&self) -> bool {
+        let shown = self.shown.detail.as_ref().map(|detail| &detail.expires_at);
+        let passed = |at: &String| {
+            DateTime::parse_from_rfc3339(at).map_or(true, |expires_at| Utc::now() >= expires_at)
+        };
+        Instant::now() >= self.deadline || shown.is_some_and(passed)
+    }
+}
+
+/// Why an approval of the user is not passed on.
+enum Refused {
+    /// The run is being ended, so nothing can be answered.
+    Ending,
+    NotAllowed,
+    Expired,
+    Changed,
 }
 
 /// Ends the run if approvals stop being served while its processes still live.
@@ -29,7 +74,7 @@ impl Drop for Serving<'_> {
     fn drop(&mut self) {
         if !*self.0.over.borrow() {
             self.0.uncertain.store(true, Ordering::Release);
-            self.0.job.terminate();
+            self.0.end();
         }
     }
 }
@@ -41,20 +86,31 @@ impl Run {
 }
 
 impl<A: RunAdapter> Supervisor<A> {
-    /// Succeeds only once the helper confirmed that it read the decision.
+    /// Succeeds only once it is certain what became of the decision. An approval that cannot be
+    /// passed on is a denial, and the request is then reported as withdrawn, not as approved.
+    ///
+    /// Dropping this before the answer is sent denies the request.
     pub(crate) async fn deliver(
-        &self,
-        run: &Run,
+        self: &Arc<Self>,
+        run: &Arc<Run>,
         approval_id: Uuid,
         decision: Decision,
     ) -> Result<Vec<SessionEventPayload>, SessionError> {
         let pending = run
             .take_pending(approval_id)
             .ok_or(SessionError::Conflict)?;
+        let answer = match decision {
+            Decision::Reject => Answer::Deny("The user denied this.".into()),
+            // Nothing waits between these checks and sending the answer.
+            Decision::Once => match self.recheck(run, &pending).await {
+                Ok(()) => Answer::Allow,
+                Err(refused) => return Ok(withdraw(run, pending, refused).await),
+            },
+        };
         let (delivered, confirmation) = oneshot::channel();
         pending
             .decide
-            .send((decision.clone(), delivered))
+            .send((answer, delivered))
             .map_err(|_| SessionError::Unavailable)?;
         if confirmation.await != Ok(true) {
             return Err(SessionError::Unavailable);
@@ -66,6 +122,30 @@ impl<A: RunAdapter> Supervisor<A> {
             },
             state(SessionState::Running, RunOutcome::None),
         ])
+    }
+
+    /// Whether an approval may still be passed on. Every doubt refuses it.
+    async fn recheck(self: &Arc<Self>, run: &Arc<Run>, pending: &Pending) -> Result<(), Refused> {
+        let (this, checked, shown) = (self.clone(), run.clone(), pending.shown.clone());
+        let valid = spawn_blocking(move || this.adapter.still_valid(&checked.session, &shown));
+        let valid = matches!(timeout(FILE_CHECK_LIMIT, valid).await, Ok(Ok(true)));
+        let allowed = timeout(
+            CONSENT_CHECK_LIMIT,
+            self.adapter.still_allowed(&run.session),
+        )
+        .await;
+        // Last, because the checks above take time.
+        if run.is_ending() {
+            Err(Refused::Ending)
+        } else if allowed != Ok(true) {
+            Err(Refused::NotAllowed)
+        } else if pending.is_expired() {
+            Err(Refused::Expired)
+        } else if !valid {
+            Err(Refused::Changed)
+        } else {
+            Ok(())
+        }
     }
 
     /// Answers the run's requests one at a time until its processes are gone.
@@ -87,24 +167,32 @@ impl<A: RunAdapter> Supervisor<A> {
         }
     }
 
-    async fn exchange(&self, run: &Run, pipe: &mut NamedPipeServer, seen: &mut HashSet<String>) {
+    async fn exchange(
+        self: &Arc<Self>,
+        run: &Arc<Run>,
+        pipe: &mut NamedPipeServer,
+        seen: &mut HashSet<String>,
+    ) {
         let Ok(request) = receive(pipe, run.id).await else {
-            run.bridge_lost.store(true, Ordering::Release);
             run.denied.store(true, Ordering::Release);
-            return;
+            return self.lose_bridge(run);
         };
-        let id = &request.tool_use_id;
+        let id = request.tool_use_id.clone();
+        // Before the request is read, so that it never waits longer than the user was told.
+        let deadline = Instant::now() + self.config.approval_deadline;
         let shown = if id.is_empty() || id.len() > 200 || !id.bytes().all(|b| b.is_ascii_graphic())
         {
             Err("Devpulse could not read this request.")
         } else if !seen.insert(id.clone()) {
             Err("This request was already made.")
+        } else if !has_started(run).await {
+            Err("Devpulse could not check how this run started.")
         } else {
-            self.adapter.present(&run.session, &request)
+            self.present(run, request).await
         };
         let shown = match shown {
-            Ok(shown) => shown,
-            Err(reason) => return deny(run, pipe, reason).await,
+            Ok(shown) => Arc::new(shown),
+            Err(reason) => return self.deny(run, pipe, reason).await,
         };
         let approval = SessionApproval {
             id: Uuid::new_v4(),
@@ -112,11 +200,11 @@ impl<A: RunAdapter> Supervisor<A> {
             session_id: run.session_id,
             run_id: run.id,
             revision: 1,
-            provider_request_id: request.tool_use_id,
-            action: shown.action,
-            resources: shown.resources,
+            provider_request_id: id,
+            action: shown.action.clone(),
+            resources: shown.resources.clone(),
             state: ApprovalState::Pending,
-            detail: None,
+            detail: shown.detail.clone(),
         };
         let approval_id = approval.id;
         let (decide, mut decision) = oneshot::channel();
@@ -124,64 +212,128 @@ impl<A: RunAdapter> Supervisor<A> {
         // Before the request is visible, because an answer can follow at once.
         *lock(&run.pending) = Some(Pending {
             approval_id,
+            shown,
+            deadline,
             decide,
         });
         let asked = vec![SessionEventPayload::ApprovalAsked { approval }];
         if self.report(run, asked).await.is_err() {
             run.take_pending(approval_id);
-            return deny(run, pipe, "Devpulse could not ask for approval.").await;
+            let reason = "Devpulse could not ask for approval.";
+            return self.deny(run, pipe, reason).await;
         }
-        let withdrawn = tokio::select! {
+        let reason = tokio::select! {
             biased;
-            decided = &mut decision => return finish(run, pipe, decided).await,
-            () = sleep(self.config.approval_deadline) => WithdrawnReason::Expired,
+            decided = &mut decision => return self.respond(run, pipe, decided).await,
+            () = sleep_until(deadline) => WithdrawnReason::Expired,
             _ = pipe.read_u8() => {
-                run.bridge_lost.store(true, Ordering::Release);
+                self.lose_bridge(run);
                 WithdrawnReason::ConnectionLost
             }
             () = run.ended() => WithdrawnReason::ConnectionLost,
         };
         if run.take_pending(approval_id).is_none() {
             // A decision or a stop took the request first.
-            return finish(run, pipe, decision.await).await;
+            return self.respond(run, pipe, decision.await).await;
         }
-        deny(run, pipe, "Nobody approved this in time.").await;
-        let withdrawn = SessionEventPayload::ApprovalWithdrawn {
-            approval_id,
-            reason: withdrawn,
-        };
-        let running = state(SessionState::Running, RunOutcome::None);
-        let _ = self.report(run, vec![withdrawn, running]).await;
+        self.deny(run, pipe, EXPIRED).await;
+        let _ = self.report(run, withdrawn(approval_id, reason)).await;
     }
-}
 
-async fn deny(run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
-    run.denied.store(true, Ordering::Release);
-    if !answer(pipe, run.id, Answer::Deny(reason.into())).await {
+    async fn present(
+        self: &Arc<Self>,
+        run: &Arc<Run>,
+        request: ApprovalRequest,
+    ) -> Result<Shown, &'static str> {
+        let (this, run) = (self.clone(), run.clone());
+        let shown = spawn_blocking(move || {
+            let deadline = this.config.approval_deadline;
+            this.adapter.present(&run.session, &request, deadline)
+        });
+        let failed = Err("Devpulse could not check this request.");
+        shown.await.unwrap_or(failed)
+    }
+
+    fn lose_bridge(&self, run: &Run) {
         run.bridge_lost.store(true, Ordering::Release);
+        if self.adapter.ends_without_helper() {
+            run.end();
+        }
+    }
+
+    async fn deny(&self, run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
+        run.denied.store(true, Ordering::Release);
+        if !answer(pipe, run.id, Answer::Deny(reason.into())).await {
+            self.lose_bridge(run);
+        }
+    }
+
+    async fn respond(
+        &self,
+        run: &Run,
+        pipe: &mut NamedPipeServer,
+        decided: Result<Verdict, oneshot::error::RecvError>,
+    ) {
+        let Ok((reply, confirm)) = decided else {
+            return self.deny(run, pipe, STOPPED).await;
+        };
+        if reply != Answer::Allow {
+            run.denied.store(true, Ordering::Release);
+        }
+        // Until the helper confirms, it may have denied what the user allowed.
+        run.uncertain.store(true, Ordering::Release);
+        let confirmed = answer(pipe, run.id, reply).await;
+        if confirmed {
+            run.uncertain.store(false, Ordering::Release);
+        } else {
+            run.end();
+        }
+        let _ = confirm.send(confirmed);
     }
 }
 
-async fn finish(
-    run: &Run,
-    pipe: &mut NamedPipeServer,
-    decided: Result<(Decision, oneshot::Sender<bool>), oneshot::error::RecvError>,
-) {
-    let (reply, confirm) = match decided {
-        Ok((Decision::Once, confirm)) => (Answer::Allow, confirm),
-        Ok((Decision::Reject, confirm)) => {
-            run.denied.store(true, Ordering::Release);
-            (Answer::Deny("The user denied this.".into()), confirm)
-        }
-        Err(_) => return deny(run, pipe, "The run was stopped.").await,
-    };
-    // Until the helper confirms, it may have denied what the user allowed.
-    run.uncertain.store(true, Ordering::Release);
-    let confirmed = answer(pipe, run.id, reply).await;
-    if confirmed {
-        run.uncertain.store(false, Ordering::Release);
-    } else {
-        run.job.terminate();
+/// Whether the provider has reported a valid start, or does so now.
+async fn has_started(run: &Run) -> bool {
+    tokio::select! {
+        biased;
+        started = timeout(INIT_LIMIT, run.pace.has_started()) => started.is_ok(),
+        () = run.ended() => false,
     }
-    let _ = confirm.send(confirmed);
+}
+
+/// Denies a request that the user approved. Nothing was allowed, whether or not the helper
+/// confirms that, so what happened to the request is certain.
+async fn withdraw(run: &Run, pending: Pending, refused: Refused) -> Vec<SessionEventPayload> {
+    let approval_id = pending.approval_id;
+    let (reason, text) = match refused {
+        Refused::Ending => {
+            drop(pending);
+            return withdrawn(approval_id, WithdrawnReason::ConnectionLost);
+        }
+        Refused::NotAllowed => (WithdrawnReason::ConnectionLost, STOPPED),
+        Refused::Expired => (WithdrawnReason::Expired, EXPIRED),
+        Refused::Changed => (WithdrawnReason::TargetChanged, CHANGED),
+    };
+    let (delivered, confirmation) = oneshot::channel();
+    if pending
+        .decide
+        .send((Answer::Deny(text.into()), delivered))
+        .is_ok()
+    {
+        let _ = confirmation.await;
+    }
+    if matches!(refused, Refused::NotAllowed) {
+        run.end();
+    }
+    withdrawn(approval_id, reason)
+}
+
+fn withdrawn(approval_id: Uuid, reason: WithdrawnReason) -> Vec<SessionEventPayload> {
+    vec![
+        SessionEventPayload::ApprovalWithdrawn {
+            approval_id,
+            reason,
+        },
+        state(SessionState::Running, RunOutcome::None),
+    ]
 }

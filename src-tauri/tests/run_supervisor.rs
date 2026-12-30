@@ -6,7 +6,7 @@ use devpulse_desktop::{
     approval_ipc::ApprovalRequest,
     approval_request::Shown,
     run_supervisor::{
-        LaunchSpec, Refusal, RunAdapter, RunFacts, SupervisedProvider, SupervisorConfig,
+        LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, SupervisedProvider, SupervisorConfig,
     },
     simulated_provider::{Launch, Scenario},
 };
@@ -14,6 +14,7 @@ use serde_json::Value;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    thread::{self, ThreadId},
     time::Duration,
 };
 use tokio::{sync::Barrier, time::timeout};
@@ -30,6 +31,8 @@ struct Calls {
     finished: Mutex<Vec<Uuid>>,
     /// How many `finished` calls have returned.
     released: Mutex<usize>,
+    /// The threads that ran checks which can block.
+    blocking: Mutex<Vec<ThreadId>>,
 }
 
 struct TestAdapter {
@@ -48,6 +51,8 @@ struct TestAdapter {
     resumable: bool,
     /// How long `finished` takes.
     release: Duration,
+    /// Checks an approved request again. Without it, every request is denied.
+    recheck: Option<fn() -> bool>,
 }
 
 impl TestAdapter {
@@ -63,6 +68,7 @@ impl TestAdapter {
             refuses: None,
             resumable: false,
             release: Duration::ZERO,
+            recheck: None,
         }
     }
 }
@@ -118,8 +124,39 @@ impl RunAdapter for TestAdapter {
         self.message.clone().map(|()| vec![])
     }
 
-    fn present(&self, _: &CodingSession, _: &ApprovalRequest) -> Result<Shown, &'static str> {
-        Err("Never allowed.")
+    fn present(
+        &self,
+        _: &CodingSession,
+        _: &ApprovalRequest,
+        _: Duration,
+    ) -> Result<Shown, &'static str> {
+        if self.recheck.is_none() {
+            return Err("Never allowed.");
+        }
+        self.calls
+            .blocking
+            .lock()
+            .unwrap()
+            .push(thread::current().id());
+        Ok(Shown {
+            action: "Edit".into(),
+            resources: vec![],
+            detail: None,
+            target: None,
+        })
+    }
+
+    fn still_valid(&self, _: &CodingSession, _: &Shown) -> bool {
+        self.calls
+            .blocking
+            .lock()
+            .unwrap()
+            .push(thread::current().id());
+        self.recheck.is_some_and(|check| check())
+    }
+
+    async fn still_allowed(&self, _: &CodingSession) -> bool {
+        !self.calls.blocking.lock().unwrap().is_empty()
     }
 
     fn ended(
@@ -441,4 +478,152 @@ async fn a_message_the_adapter_rejects_ends_the_run() {
     );
     assert_eq!(provider.processes().unwrap(), 0);
     assert_eq!(*calls.finished.lock().unwrap(), [session.run_id]);
+}
+
+// Approvals that are checked again
+
+/// A run of the simulator whose request waits for a decision.
+struct Asked {
+    provider: SupervisedProvider<TestAdapter>,
+    reports: Reports,
+    session: CodingSession,
+    approval_id: Uuid,
+    calls: Arc<Calls>,
+    folder: tempfile::TempDir,
+}
+
+const ORIGINAL: &str = "status: draft\n";
+
+impl Asked {
+    async fn new(config: SupervisorConfig, recheck: fn() -> bool) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("example.txt"), ORIGINAL).unwrap();
+        let calls = Arc::new(Calls::default());
+        let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
+        adapter.scenario = Scenario::Normal;
+        adapter.recheck = Some(recheck);
+        let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, config);
+        let session = session(Uuid::new_v4());
+        let launch = provider.dispatch(operation(&session, start()), session.clone());
+        launch.await.unwrap();
+        let report = timeout(LONG, reports.recv()).await.unwrap().unwrap();
+        let SessionEventPayload::ApprovalAsked { approval } = &report.events[0].payload else {
+            panic!("{:?}", report.events)
+        };
+        let approval_id = approval.id;
+        report.recorded.send(Ok(())).unwrap();
+        Self {
+            provider,
+            reports,
+            session,
+            approval_id,
+            calls,
+            folder,
+        }
+    }
+
+    async fn approve(&self) -> Result<Vec<SessionEventPayload>, SessionError> {
+        let reply = CommandKind::Reply {
+            approval_id: self.approval_id,
+            expected_revision: 1,
+            decision: Decision::Once,
+        };
+        let reply = operation(&self.session, reply);
+        let answered = self.provider.dispatch(reply, self.session.clone()).await;
+        answered.map(payloads)
+    }
+
+    fn withdrawn(&self, reason: WithdrawnReason) -> Vec<SessionEventPayload> {
+        let approval_id = self.approval_id;
+        vec![
+            SessionEventPayload::ApprovalWithdrawn {
+                approval_id,
+                reason,
+            },
+            ended(SessionState::Running, RunOutcome::None),
+        ]
+    }
+
+    /// Waits for the end, after which nothing can change the file any more.
+    async fn assert_unchanged(mut self) {
+        let end = async {
+            while let Some(report) = self.reports.recv().await {
+                let settled = |event: &ProviderEvent| matches!(&event.payload, SessionEventPayload::StateChanged { state, .. } if state.is_settled());
+                let over = report.events.iter().any(settled);
+                let _ = report.recorded.send(Ok(()));
+                if over {
+                    return;
+                }
+            }
+        };
+        timeout(LONG, end).await.unwrap();
+        assert_eq!(self.provider.processes().unwrap(), 0);
+        let file = std::fs::read_to_string(self.folder.path().join("example.txt"));
+        assert_eq!(file.unwrap(), ORIGINAL);
+    }
+}
+
+#[tokio::test]
+async fn an_approval_is_checked_again_without_blocking_the_runtime() {
+    let asked = Asked::new(limits(), || true).await;
+    let resolved = SessionEventPayload::ApprovalResolved {
+        approval_id: asked.approval_id,
+        decision: Decision::Once,
+    };
+    let running = ended(SessionState::Running, RunOutcome::None);
+    assert_eq!(asked.approve().await.unwrap(), [resolved, running]);
+    let threads = asked.calls.blocking.lock().unwrap().clone();
+    assert_eq!(threads.len(), 2);
+    assert!(!threads.contains(&thread::current().id()));
+}
+
+#[tokio::test]
+async fn an_approval_that_expires_while_it_is_checked_is_not_passed_on() {
+    let config = SupervisorConfig {
+        approval_deadline: Duration::from_secs(1),
+        ..limits()
+    };
+    let slow = || {
+        thread::sleep(Duration::from_millis(1200));
+        true
+    };
+    let asked = Asked::new(config, slow).await;
+    let expired = asked.withdrawn(WithdrawnReason::Expired);
+    assert_eq!(asked.approve().await.unwrap(), expired);
+    asked.assert_unchanged().await;
+}
+
+#[tokio::test]
+async fn an_approval_that_cannot_be_checked_is_not_passed_on() {
+    let never: fn() -> bool = || {
+        thread::sleep(PROVIDER_TIMEOUT);
+        true
+    };
+    for recheck in [|| false, || panic!("the check failed"), never] {
+        let asked = Asked::new(limits(), recheck).await;
+        let changed = asked.withdrawn(WithdrawnReason::TargetChanged);
+        let answered = timeout(PROVIDER_TIMEOUT, asked.approve()).await;
+        assert_eq!(answered.unwrap().unwrap(), changed);
+        asked.assert_unchanged().await;
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_an_approval_is_checked_prevents_the_change() {
+    let slow = || {
+        thread::sleep(Duration::from_millis(700));
+        true
+    };
+    let asked = Asked::new(limits(), slow).await;
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let stop = operation(&asked.session, CommandKind::Stop);
+        asked.provider.dispatch(stop, asked.session.clone()).await
+    };
+    let (answered, stopped) = tokio::join!(asked.approve(), stop);
+    let lost = asked.withdrawn(WithdrawnReason::ConnectionLost);
+    assert_eq!(answered.unwrap(), lost);
+    let cancelled = ended(SessionState::Interrupted, RunOutcome::Cancelled);
+    assert_eq!(payloads(stopped.unwrap()), [cancelled]);
+    asked.assert_unchanged().await;
 }

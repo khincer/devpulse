@@ -5,6 +5,7 @@ use std::{
     error::Error,
     fs,
     io::{BufRead, BufReader, Read, Write},
+    os::windows::fs::OpenOptionsExt,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, ExitCode, Stdio},
     thread::sleep,
@@ -12,6 +13,9 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_WRITE_DATA, SYNCHRONIZE,
+};
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
@@ -74,6 +78,7 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
     let config = value(args, "--mcp-config").ok_or("no MCP configuration")?;
     let mut helper = Helper::start(Path::new(config))?;
     let init = init(conversation)?;
+    let mut denied = vec![];
     match scenario {
         "no_init" => wait_forever(),
         "result_without_init" => {
@@ -97,6 +102,12 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             print_success(&[], "result-2");
             return Ok(ExitCode::SUCCESS);
         }
+        "asks_before_init" => denied.extend(helper.edit("toolu_1", "reviewed")?),
+        "asks_after_bad_init" => {
+            print(&changed(init, "api_key")?);
+            helper.edit("toolu_1", "reviewed")?;
+            wait_forever();
+        }
         "bad_init" => {
             print(&changed(init, detail)?);
             say("hidden", "msg_1");
@@ -106,8 +117,8 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
     }
     print(&init);
 
-    let mut denied = vec![];
     match scenario {
+        "asks_before_init" => {}
         "hello" => say("Hello.", "msg_1"),
         "flags" => say(&format!("{flag} {conversation}"), "msg_1"),
         "activity_before_init" => {
@@ -139,18 +150,36 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             denied.extend(helper.edit("toolu_1", "reviewed")?);
             denied.extend(helper.edit("toolu_2", "published")?);
         }
+        "repeated_id" => {
+            denied.extend(helper.edit("toolu_1", "reviewed")?);
+            denied.extend(helper.edit("toolu_1", "published")?);
+        }
+        "write" => denied.extend(helper.write("toolu_1", "new.txt", "new\n")?),
+        "pipe_breaks" => {
+            // Takes the helper's place, and hangs up without asking anything.
+            let server = read_server(Path::new(config))?;
+            let pipe = server["env"]["DEVPULSE_APPROVAL_PIPE"].as_str();
+            fs::OpenOptions::new()
+                .access_mode(FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+                .open(pipe.ok_or("no pipe")?)?;
+            wait_forever();
+        }
         "helper_dies" => {
             match detail {
-                "asked" => {
+                "asked" | "asked_and_hangs" => {
                     let input = edit_input("reviewed")?;
-                    use_tool("toolu_1", &input);
-                    helper.send_decide("toolu_1", &input)?;
+                    use_tool("toolu_1", "Edit", &input);
+                    helper.send_decide("toolu_1", "Edit", &input)?;
+                    wait_for_go();
                     helper.process.kill()?;
+                    if detail == "asked_and_hangs" {
+                        wait_forever();
+                    }
                     failed_call("toolu_1", "Connection closed");
                 }
                 "between" => {
                     helper.process.kill()?;
-                    use_tool("toolu_1", &edit_input("reviewed")?);
+                    use_tool("toolu_1", "Edit", &edit_input("reviewed")?);
                     failed_call(
                         "toolu_1",
                         "MCP server \"devpulse_approvals\" is not connected",
@@ -159,7 +188,7 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
                 "closed" => {
                     denied.extend(helper.edit("toolu_1", "reviewed")?);
                     helper.process.kill()?;
-                    use_tool("toolu_2", &edit_input("published")?);
+                    use_tool("toolu_2", "Edit", &edit_input("published")?);
                     failed_call("toolu_2", "Connection closed");
                 }
                 "restarted" => {
@@ -183,8 +212,10 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
                 .arg("--child")
                 .stdin(Stdio::null())
                 .spawn()?;
-            while !Path::new("go").exists() {
-                sleep(Duration::from_millis(20));
+            if detail == "asks" {
+                denied.extend(helper.edit("toolu_1", "reviewed")?);
+            } else {
+                wait_for_go();
             }
         }
         "not_signed_in" => {
@@ -202,7 +233,7 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
         "budget" => {
-            use_tool("toolu_1", &edit_input("reviewed")?);
+            use_tool("toolu_1", "Edit", &edit_input("reviewed")?);
             print(
                 &json!({"type": "result", "subtype": "error_max_budget_usd", "is_error": true,
                 "terminal_reason": "budget_exhausted", "errors": ["Reached maximum budget ($5)"],
@@ -233,6 +264,13 @@ fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 fn wait_forever() -> ! {
     loop {
         sleep(Duration::from_secs(60));
+    }
+}
+
+/// Until the test creates this file in the project.
+fn wait_for_go() {
+    while !Path::new("go").exists() {
+        sleep(Duration::from_millis(20));
     }
 }
 
@@ -343,11 +381,21 @@ fn print_success(denied: &[Value], id: &str) {
 
 fn edit_input(new: &str) -> Outcome<Value> {
     let file = std::env::current_dir()?.join("example.txt");
-    Ok(json!({"replace_all": false, "file_path": file, "old_string": "draft", "new_string": new}))
+    // What an earlier edit wrote, if there was one.
+    let old = match fs::read_to_string(&file)? {
+        content if content.contains("reviewed") => "reviewed",
+        _ => "draft",
+    };
+    Ok(json!({"replace_all": false, "file_path": file, "old_string": old, "new_string": new}))
 }
 
-fn use_tool(id: &str, input: &Value) {
-    let block = json!({"type": "tool_use", "id": id, "name": "Edit", "input": input});
+fn read_server(config: &Path) -> Outcome<Value> {
+    let mut config: Value = serde_json::from_slice(&fs::read(config)?)?;
+    Ok(config["mcpServers"]["devpulse_approvals"].take())
+}
+
+fn use_tool(id: &str, tool: &str, input: &Value) {
+    let block = json!({"type": "tool_use", "id": id, "name": tool, "input": input});
     print(&assistant(block, id));
 }
 
@@ -376,8 +424,7 @@ struct Helper {
 
 impl Helper {
     fn start(config: &Path) -> Outcome<Self> {
-        let config: Value = serde_json::from_slice(&fs::read(config)?)?;
-        let server = &config["mcpServers"]["devpulse_approvals"];
+        let server = read_server(config)?;
         let mut command = Command::new(server["command"].as_str().ok_or("no helper")?);
         for (name, value) in server["env"].as_object().ok_or("no environment")? {
             command.env(name, value.as_str().ok_or("not text")?);
@@ -417,8 +464,8 @@ impl Helper {
         Ok(message["result"].take())
     }
 
-    fn send_decide(&mut self, id: &str, input: &Value) -> Outcome<()> {
-        let arguments = json!({"tool_name": "Edit", "input": input, "tool_use_id": id});
+    fn send_decide(&mut self, id: &str, tool: &str, input: &Value) -> Outcome<()> {
+        let arguments = json!({"tool_name": tool, "input": input, "tool_use_id": id});
         self.send(json!({"id": 2, "method": "tools/call",
             "params": {"name": "decide", "arguments": arguments}}))
     }
@@ -426,20 +473,40 @@ impl Helper {
     /// Asks for an edit and makes it if it is allowed. Returns what was denied.
     fn edit(&mut self, id: &str, new: &str) -> Outcome<Option<Value>> {
         let input = edit_input(new)?;
-        use_tool(id, &input);
-        self.send_decide(id, &input)?;
+        self.change(id, "Edit", input, |input| {
+            // Whatever else is in the file by now, as recorded from the real program.
+            let old = input["old_string"].as_str().ok_or("not text")?;
+            let content = fs::read_to_string("example.txt")?;
+            Ok(fs::write("example.txt", content.replacen(old, new, 1))?)
+        })
+    }
+
+    fn write(&mut self, id: &str, name: &str, content: &str) -> Outcome<Option<Value>> {
+        let file = std::env::current_dir()?.join(name);
+        let input = json!({"file_path": file, "content": content});
+        self.change(id, "Write", input, |_| Ok(fs::write(&file, content)?))
+    }
+
+    fn change(
+        &mut self,
+        id: &str,
+        tool: &str,
+        input: Value,
+        apply: impl FnOnce(&Value) -> Outcome<()>,
+    ) -> Outcome<Option<Value>> {
+        use_tool(id, tool, &input);
+        self.send_decide(id, tool, &input)?;
         let result = self.receive()?;
         let reply = result["content"][0]["text"].as_str().ok_or("no decision")?;
         let reply: Value = serde_json::from_str(reply)?;
         if reply["behavior"] == "allow" {
-            let content = fs::read_to_string("example.txt")?;
-            fs::write("example.txt", content.replacen("draft", new, 1))?;
+            apply(&input)?;
             tool_result(id, "The file has been updated successfully.", false);
             return Ok(None);
         }
         tool_result(id, reply["message"].as_str().unwrap_or_default(), true);
         Ok(Some(
-            json!({"tool_name": "Edit", "tool_use_id": id, "tool_input": input}),
+            json!({"tool_name": tool, "tool_use_id": id, "tool_input": input}),
         ))
     }
 }

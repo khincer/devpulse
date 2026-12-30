@@ -206,6 +206,8 @@ fn present_write(root: &Path, write: Write) -> Result<Change, &'static str> {
     let before = target.text.take();
     if let Some(current) = &before {
         if current.contains('\r') {
+            // Edit refuses some of these files too.
+            comparable(current)?;
             return Err(BREAKS);
         }
         check_text(&[current, write.content])?;

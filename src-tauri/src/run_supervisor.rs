@@ -44,6 +44,9 @@ pub use crate::{
 pub const START_LIMIT: Duration = Duration::from_secs(60);
 /// How long a provider may print nothing while no approval waits.
 pub const STALL_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How long an approval may wait for the user. Below the 30 minutes after which Claude's
+/// documentation says an idle tool call ends.
+pub const APPROVAL_DEADLINE: Duration = Duration::from_secs(25 * 60);
 /// Between attempts to report what a run did or how it ended, while Devpulse cannot save it.
 const REPORT_RETRY: Duration = Duration::from_secs(2);
 
@@ -124,12 +127,27 @@ pub trait RunAdapter: Send + Sync + 'static {
     ) -> Result<Vec<SessionEventPayload>, String>;
 
     /// Decides whether a request can be shown to the user completely. The error is the reason
-    /// for denying it.
+    /// for denying it. `deadline` is how long the user has. Called on a thread that may block.
     fn present(
         &self,
         session: &CodingSession,
         request: &ApprovalRequest,
+        deadline: Duration,
     ) -> Result<Shown, &'static str>;
+
+    /// Whether an approved request would still do exactly what was shown. Called on a thread
+    /// that may block, right before the approval is passed on.
+    fn still_valid(&self, session: &CodingSession, shown: &Shown) -> bool;
+
+    /// Whether the user still lets this session work in its project. Asked after
+    /// [`Self::still_valid`]. If not, the run is ended.
+    async fn still_allowed(&self, session: &CodingSession) -> bool;
+
+    /// Whether a run ends as soon as its connection to the approval helper is lost. Otherwise
+    /// the provider is left to report its own failure.
+    fn ends_without_helper(&self) -> bool {
+        false
+    }
 
     /// What the end of the run shows besides how it ended. Stored before the end. The arguments
     /// are those of [`Self::ended`].
@@ -272,6 +290,8 @@ pub(crate) struct Run {
     pub(crate) pace: Pace,
     pub(crate) denied: AtomicBool,
     pub(crate) bridge_lost: AtomicBool,
+    /// Set before the processes are ended. Nothing is approved after that.
+    ending: AtomicBool,
     /// Set when an approval may have ended differently for Devpulse and the provider. What
     /// the provider reports afterwards cannot be trusted.
     pub(crate) uncertain: AtomicBool,
@@ -286,7 +306,7 @@ struct Unfinished<'a>(Option<&'a Run>);
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         if let Some(run) = self.0 {
-            run.job.terminate();
+            run.end();
         }
     }
 }
@@ -413,9 +433,10 @@ impl<A: RunAdapter> SupervisedProvider<A> {
                     continue;
                 }
             };
-            // Dropping the request denies it before the processes end.
+            // Dropping the request denies it. An approval that is still being checked is
+            // denied because the run ends.
             lock(&run.pending).take();
-            run.job.terminate();
+            run.end();
             if !run.job.wait_empty(self.0.config.exit_limit).await {
                 return Err(SessionError::Unavailable);
             }
@@ -428,7 +449,7 @@ impl<A: RunAdapter> SupervisedProvider<A> {
 impl<A: RunAdapter> Drop for SupervisedProvider<A> {
     fn drop(&mut self) {
         for run in self.0.live() {
-            run.job.terminate();
+            run.end();
         }
     }
 }
@@ -517,6 +538,16 @@ pub(crate) type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
 type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
 
 impl Run {
+    /// Ends the processes.
+    pub(crate) fn end(&self) {
+        self.ending.store(true, Ordering::Release);
+        self.job.terminate();
+    }
+
+    pub(crate) fn is_ending(&self) -> bool {
+        self.ending.load(Ordering::Acquire)
+    }
+
     pub(crate) async fn ended(&self) {
         // The sender lives in this run, so waiting cannot fail.
         let _ = self.over.subscribe().wait_for(|over| *over).await;
@@ -579,6 +610,7 @@ impl<A: RunAdapter> Supervisor<A> {
             pace: Pace::new(),
             denied: AtomicBool::new(false),
             bridge_lost: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
             over: watch::Sender::new(false),
             finished: Once::new(),
@@ -611,7 +643,7 @@ impl<A: RunAdapter> Supervisor<A> {
                 tokio::join!(follower.follow(output), read_errors(errors), async {
                     let status = child.wait().await;
                     // Descendants must not outlive the run, and can hold its output open.
-                    run.job.terminate();
+                    run.end();
                     status
                 })
             };
@@ -621,7 +653,7 @@ impl<A: RunAdapter> Supervisor<A> {
                 // First, so that a process that never stops printing cannot delay it.
                 biased;
                 overdue = run.pace.overdue(limits.start_limit, limits.stall_limit) => {
-                    run.job.terminate();
+                    run.end();
                     let ((), stderr, status) = process.await;
                     (Some(Doubt::Overdue(overdue)), stderr, status)
                 }

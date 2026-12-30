@@ -16,6 +16,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use chrono::Utc;
 use devpulse_adapters::local_drive;
 use devpulse_core::*;
 use serde_json::{Value, json};
@@ -37,6 +38,7 @@ use crate::{
         CheckedCli, Lookup, ReadinessState, Variables, child_environment, final_path, find,
         user_path, verify,
     },
+    claude_policy,
     run_stream::{activity, failure_text, outcome},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunFacts},
 };
@@ -479,9 +481,29 @@ impl RunAdapter for ClaudeAdapter {
         Ok(activity(message))
     }
 
-    /// Nothing can be approved yet.
-    fn present(&self, _: &CodingSession, _: &ApprovalRequest) -> Result<Shown, &'static str> {
-        Err("Devpulse cannot ask about this yet.")
+    fn present(
+        &self,
+        session: &CodingSession,
+        request: &ApprovalRequest,
+        deadline: Duration,
+    ) -> Result<Shown, &'static str> {
+        claude_policy::present(granted_root(session), request, Utc::now(), deadline)
+    }
+
+    fn still_valid(&self, session: &CodingSession, shown: &Shown) -> bool {
+        claude_policy::still_valid(granted_root(session), shown)
+    }
+
+    async fn still_allowed(&self, session: &CodingSession) -> bool {
+        let Ok(projects) = self.config.stored.projects().await else {
+            return false;
+        };
+        self.allowed_root(session, &projects).await.is_ok()
+    }
+
+    /// Claude Code would go on without being able to ask, and report success.
+    fn ends_without_helper(&self) -> bool {
+        true
     }
 
     fn closing(
@@ -548,6 +570,12 @@ impl ClaudeAdapter {
             _ => Err(refusal("the project has no current consent", NOT_ALLOWED)),
         }
     }
+}
+
+/// The folder that the run was started in. [`ClaudeAdapter::allowed_root`] compared it with what
+/// is stored.
+fn granted_root(session: &CodingSession) -> &Path {
+    Path::new(&session.root)
 }
 
 /// Only a UUID as Devpulse creates it, because it becomes an argument.

@@ -584,10 +584,12 @@ fn line_breaks_that_cannot_be_shown_are_refused() {
     project.refuses(&project.write("windows.txt", "one\n"), changed);
     project.refuses(&project.write("windows.txt", "one\r\n"), LINES);
     project.refuses(&project.write("new.txt", "one\r\n"), LINES);
-    for mixed in ["one\r\ntwo\n", "one\ntwo\r", "one\r\r\n", "one\r"] {
-        project.add("mixed.txt", mixed);
+    // Edit is refused too, so nothing may send Claude there.
+    let late = format!("one{}\r\ntwo\r\n", "x".repeat(4096));
+    for no_edit in ["one\r\ntwo\n", "one\ntwo\r", "one\r\r\n", "one\r", &late] {
+        project.add("mixed.txt", no_edit);
         project.refuses(&project.edit("mixed.txt", "one", "1"), LINES);
-        project.refuses(&project.write("mixed.txt", "one"), changed);
+        project.refuses(&project.write("mixed.txt", "one"), LINES);
     }
 }
 

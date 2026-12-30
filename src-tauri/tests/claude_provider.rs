@@ -11,7 +11,6 @@ mod support;
 
 use devpulse_core::*;
 use devpulse_desktop::{
-    approval_ipc::ApprovalRequest,
     claude_provider::{ClaudeAdapter, CliSource, LaunchLimits, StoredProjects, remove_leftovers},
     run_supervisor::{LaunchSpec, Refusal, RunAdapter, RunDraft, RunFacts, SupervisorConfig},
 };
@@ -581,51 +580,6 @@ async fn replayed_messages_are_not_stored_again() {
 // How runs end
 
 #[tokio::test]
-async fn an_edit_is_denied_and_changes_nothing() {
-    let world = World::new().await;
-    let ended = world.run("edit").await;
-    assert_eq!(ending(&ended), DENIED);
-    assert_eq!(world.file(), ORIGINAL);
-    let target = world.projects[0].folder.join("example.txt");
-    let history = world.history(&ended).await;
-    let started = SessionEventPayload::ToolStarted {
-        call_id: "toolu_1".into(),
-        tool: "Edit".into(),
-        target: target.to_str().unwrap().into(),
-    };
-    let failed = SessionEventPayload::ToolFinished {
-        call_id: "toolu_1".into(),
-        outcome: ToolOutcome::Failed,
-    };
-    assert!(history.contains(&started) && history.contains(&failed));
-    let asked = |p: &SessionEventPayload| matches!(p, SessionEventPayload::ApprovalAsked { .. });
-    assert!(!history.iter().any(asked), "Task 7 decides what is shown");
-
-    let request = ApprovalRequest {
-        tool_name: "Edit".into(),
-        input: json!({}),
-        tool_use_id: "toolu_1".into(),
-    };
-    let session = stored_session(&world, false).await;
-    assert!(adapter(&world).present(&session, &request).is_err());
-}
-
-#[tokio::test]
-async fn two_edits_are_denied_one_after_the_other() {
-    let world = World::new().await;
-    let ended = world.run("two_edits").await;
-    assert_eq!(ending(&ended), DENIED);
-    assert_eq!(world.file(), ORIGINAL);
-    let finished = |payload: SessionEventPayload| match payload {
-        SessionEventPayload::ToolFinished { call_id, .. } => Some(call_id),
-        _ => None,
-    };
-    let history = world.history(&ended).await;
-    let finished: Vec<String> = history.into_iter().filter_map(finished).collect();
-    assert_eq!(finished, ["toolu_1", "toolu_2"]);
-}
-
-#[tokio::test]
 async fn a_failed_turn_can_be_continued() {
     let world = World::new().await;
     for (prompt, error) in [
@@ -655,26 +609,6 @@ async fn a_run_that_breaks_off_has_an_unknown_outcome() {
         assert_eq!(ending(&ended), UNKNOWN, "{prompt}");
         assert_eq!(world.errors(&ended).await, [error]);
     }
-}
-
-#[tokio::test]
-async fn a_lost_helper_never_ends_as_success() {
-    let world = World::new().await;
-    for (prompt, output) in [
-        // Devpulse sees the first one itself, and learns of the others only from the output.
-        ("helper_dies asked", vec!["done"]),
-        ("helper_dies between", vec!["done"]),
-        ("helper_dies closed", vec!["done"]),
-    ] {
-        let ended = world.run(prompt).await;
-        assert_eq!(ending(&ended), UNKNOWN, "{prompt}");
-        assert_eq!(world.errors(&ended).await, [HELPER_LOST], "{prompt}");
-        assert_eq!(world.output(&ended).await, output);
-        assert_eq!(world.file(), ORIGINAL);
-    }
-    // The CLI starts a helper that died again. If that works, nothing was lost.
-    let ended = world.run("helper_dies restarted").await;
-    assert_eq!(ending(&ended), DENIED);
 }
 
 #[tokio::test]

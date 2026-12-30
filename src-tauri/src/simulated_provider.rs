@@ -14,16 +14,14 @@ use crate::{
     approval_request::{Shown, present},
     run_stream::{activity, failure_text, outcome},
     run_supervisor::{
-        LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, STALL_LIMIT, START_LIMIT,
-        SupervisedProvider, SupervisorConfig,
+        APPROVAL_DEADLINE, LaunchSpec, Refusal, Reports, RunAdapter, RunFacts, STALL_LIMIT,
+        START_LIMIT, SupervisedProvider, SupervisorConfig,
     },
 };
 
 pub const SIMULATED_FILE: &str = "example.txt";
 pub const SIMULATED_CONTENT: &str = "status: draft\n";
 pub const TALKATIVE_LINES: usize = 200;
-/// Below the 30 minutes after which Claude's documentation says an idle tool call ends.
-const APPROVAL_DEADLINE: Duration = Duration::from_secs(25 * 60);
 const EXIT_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,8 +167,23 @@ impl RunAdapter for SimulatedAdapter {
         Ok(activity(message))
     }
 
-    fn present(&self, _: &CodingSession, request: &ApprovalRequest) -> Result<Shown, &'static str> {
+    fn present(
+        &self,
+        _: &CodingSession,
+        request: &ApprovalRequest,
+        _: Duration,
+    ) -> Result<Shown, &'static str> {
         present(request)
+    }
+
+    /// Its file is in a folder that only the run uses.
+    fn still_valid(&self, _: &CodingSession, _: &Shown) -> bool {
+        true
+    }
+
+    /// It never touches the project. Consent is checked when a decision is recorded.
+    async fn still_allowed(&self, _: &CodingSession) -> bool {
+        true
     }
 
     fn ended(

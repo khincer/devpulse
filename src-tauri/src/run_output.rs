@@ -267,7 +267,7 @@ impl<'a, A: RunAdapter> Follower<'a, A> {
         };
         self.facts.unreadable = true;
         self.doubt = Some(doubt);
-        self.run.job.terminate();
+        self.run.end();
     }
 
     fn line(&mut self, line: &[u8]) -> ControlFlow<()> {

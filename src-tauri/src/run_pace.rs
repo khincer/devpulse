@@ -59,6 +59,12 @@ impl Pace {
         self.now.send_modify(|now| now.started = true);
     }
 
+    /// Returns once the run has started.
+    pub async fn has_started(&self) {
+        // The sender lives in `self`, so this cannot fail.
+        let _ = self.now.subscribe().wait_for(|now| now.started).await;
+    }
+
     pub fn output(&self) {
         self.now.send_modify(|now| now.since = Instant::now());
     }

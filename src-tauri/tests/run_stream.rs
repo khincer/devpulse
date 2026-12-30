@@ -222,7 +222,12 @@ impl RunAdapter for Script {
         Ok(activity(message))
     }
 
-    fn present(&self, _: &CodingSession, _: &ApprovalRequest) -> Result<Shown, &'static str> {
+    fn present(
+        &self,
+        _: &CodingSession,
+        _: &ApprovalRequest,
+        _: Duration,
+    ) -> Result<Shown, &'static str> {
         if self.denies {
             return Err("Never allowed.");
         }
@@ -232,6 +237,14 @@ impl RunAdapter for Script {
             detail: None,
             target: None,
         })
+    }
+
+    fn still_valid(&self, _: &CodingSession, _: &Shown) -> bool {
+        true
+    }
+
+    async fn still_allowed(&self, _: &CodingSession) -> bool {
+        true
     }
 
     fn ended(
