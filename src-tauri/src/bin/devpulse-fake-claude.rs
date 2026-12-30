@@ -1,0 +1,418 @@
+//! Stands in for Claude Code in tests. Its prompt names a scenario. It starts the approval
+//! helper from `--mcp-config` like the real program, and prints what `scripts/claude-conformance`
+//! recorded from version 2.1.350, reduced to the fields that say something about a run.
+use std::{
+    error::Error,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, ExitCode, Stdio},
+    thread::sleep,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+
+type Outcome<T> = Result<T, Box<dyn Error>>;
+
+const VERSION: &str = "2.1.350";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version") => {
+            println!("{VERSION} (Claude Code)");
+            ExitCode::SUCCESS
+        }
+        Some("--child") => wait_forever(),
+        _ => run(&args).unwrap_or_else(|error| {
+            eprintln!("the fake failed: {error}");
+            ExitCode::from(99)
+        }),
+    }
+}
+
+fn run(args: &[String]) -> Outcome<ExitCode> {
+    let mut prompt = String::new();
+    std::io::stdin().read_to_string(&mut prompt)?;
+    let (scenario, detail) = prompt.split_once(' ').unwrap_or((&prompt, ""));
+    let (flag, conversation) = ["--session-id", "--resume"]
+        .into_iter()
+        .find_map(|flag| Some((flag, value(args, flag)?)))
+        .ok_or("no conversation")?;
+    let in_use = format!("Error: Session ID {conversation} is already in use.");
+    match (scenario, detail) {
+        ("crash_early", _) => {
+            eprintln!("fatal: something broke");
+            return Ok(ExitCode::from(3));
+        }
+        ("already_in_use", "other") => {
+            eprintln!("Error: Session ID 00000000-0000-4000-8000-000000000000 is already in use.");
+            return Ok(ExitCode::FAILURE);
+        }
+        ("already_in_use", "said") => {
+            eprintln!("Someone wrote: {in_use}");
+            return Ok(ExitCode::FAILURE);
+        }
+        ("already_in_use", _) => {
+            eprintln!("{in_use}");
+            return Ok(ExitCode::FAILURE);
+        }
+        _ => {}
+    }
+
+    let config = value(args, "--mcp-config").ok_or("no MCP configuration")?;
+    let mut helper = Helper::start(Path::new(config))?;
+    let init = init(conversation)?;
+    match scenario {
+        "no_init" => wait_forever(),
+        "result_without_init" => {
+            say("hidden", "msg_1");
+            return Ok(success(&[]));
+        }
+        "activity_before_init" => {
+            draft("hidden");
+            say("hidden", "msg_0");
+        }
+        "bad_init" => {
+            print(&changed(init, detail)?);
+            say("hidden", "msg_1");
+            wait_forever();
+        }
+        _ => {}
+    }
+    print(&init);
+
+    let mut denied = vec![];
+    match scenario {
+        "hello" => say("Hello.", "msg_1"),
+        "flags" => say(&format!("{flag} {conversation}"), "msg_1"),
+        "activity_before_init" => {
+            draft("shown");
+            say("shown", "msg_1");
+        }
+        "second_init" => {
+            say("before", "msg_1");
+            let mut second = match detail {
+                "same" => init.clone(),
+                _ => changed(init.clone(), "api_key")?,
+            };
+            if detail != "same_id" {
+                second["uuid"] = "init-2".into();
+            }
+            print(&second);
+            say("after", "msg_2");
+        }
+        "replays_old_messages" => {
+            say("old", "msg_1");
+            say("older", "msg_2");
+            print(&init);
+            say("old", "msg_1");
+            say("older", "msg_2");
+            say("new", "msg_3");
+        }
+        "edit" => denied.extend(helper.edit("toolu_1", "reviewed")?),
+        "two_edits" => {
+            denied.extend(helper.edit("toolu_1", "reviewed")?);
+            denied.extend(helper.edit("toolu_2", "published")?);
+        }
+        "helper_dies" => {
+            match detail {
+                "asked" => {
+                    let input = edit_input("reviewed")?;
+                    use_tool("toolu_1", &input);
+                    helper.send_decide("toolu_1", &input)?;
+                    helper.process.kill()?;
+                    failed_call("toolu_1", "Connection closed");
+                }
+                "between" => {
+                    helper.process.kill()?;
+                    use_tool("toolu_1", &edit_input("reviewed")?);
+                    failed_call(
+                        "toolu_1",
+                        "MCP server \"devpulse_approvals\" is not connected",
+                    );
+                }
+                "closed" => {
+                    denied.extend(helper.edit("toolu_1", "reviewed")?);
+                    helper.process.kill()?;
+                    use_tool("toolu_2", &edit_input("published")?);
+                    failed_call("toolu_2", "Connection closed");
+                }
+                "restarted" => {
+                    helper.process.kill()?;
+                    helper = Helper::start(Path::new(config))?;
+                    denied.extend(helper.edit("toolu_1", "reviewed")?);
+                }
+                _ => return Err("unknown detail".into()),
+            }
+            say("done", "msg_9");
+        }
+        "crash" => {
+            eprintln!("fatal: something broke");
+            return Ok(ExitCode::from(3));
+        }
+        "malformed" => println!("{{not json"),
+        "silent" => wait_forever(),
+        "child_process" => {
+            // It keeps the output open and works in the project, like a real descendant.
+            Command::new(std::env::current_exe()?)
+                .arg("--child")
+                .stdin(Stdio::null())
+                .spawn()?;
+            while !Path::new("go").exists() {
+                sleep(Duration::from_millis(20));
+            }
+        }
+        "not_signed_in" => {
+            let text = "Not logged in · Please run /login";
+            let mut said = assistant(json!({"type": "text", "text": text}), "msg_1");
+            said["error"] = "authentication_failed".into();
+            said["is_api_error_message"] = true.into();
+            said["api_error"] = "no_credential".into();
+            print(&said);
+            print(
+                &json!({"type": "result", "subtype": "success", "is_error": true,
+                "api_error": "no_credential", "terminal_reason": "api_error", "result": text,
+                "permission_denials": [], "num_turns": 1, "uuid": "result-1"}),
+            );
+            return Ok(ExitCode::FAILURE);
+        }
+        "budget" => {
+            use_tool("toolu_1", &edit_input("reviewed")?);
+            print(
+                &json!({"type": "result", "subtype": "error_max_budget_usd", "is_error": true,
+                "terminal_reason": "budget_exhausted", "errors": ["Reached maximum budget ($5)"],
+                "permission_denials": [], "num_turns": 1, "uuid": "result-1"}),
+            );
+            return Ok(ExitCode::FAILURE);
+        }
+        "/init" => {
+            let text = "/init isn't available in this environment.";
+            say(text, "msg_1");
+            // Without a `terminal_reason`, as recorded.
+            print(
+                &json!({"type": "result", "subtype": "success", "is_error": false,
+                "result": text, "permission_denials": [], "num_turns": 0, "uuid": "result-1"}),
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => return Err("unknown scenario".into()),
+    }
+    Ok(success(&denied))
+}
+
+fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let position = args.iter().position(|arg| arg == flag)?;
+    args.get(position + 1).map(String::as_str)
+}
+
+fn wait_forever() -> ! {
+    loop {
+        sleep(Duration::from_secs(60));
+    }
+}
+
+/// Flushed, because a test waits for each line.
+fn print(message: &Value) {
+    println!("{message}");
+    let _ = std::io::stdout().flush();
+}
+
+fn init(conversation: &str) -> Outcome<Value> {
+    let folder = std::env::current_dir()?;
+    let folder = folder.to_str().ok_or("a folder that is not Unicode")?;
+    Ok(json!({
+        "type": "system",
+        "subtype": "init",
+        "cwd": folder,
+        "session_id": conversation,
+        "tools": ["Edit", "Glob", "Grep", "Read", "Write"],
+        "mcp_servers": [
+            {"name": "devpulse_approvals", "status": "connected", "source": "dynamic"}
+        ],
+        "model": "claude-opus-5-5",
+        "permissionMode": "default",
+        "slash_commands": [],
+        "apiKeySource": "none",
+        "claude_code_version": VERSION,
+        "skills": [],
+        "plugins": [
+            {"name": "cc-plugin-privacy", "path": "builtin", "source": "cc-plugin-privacy@builtin"}
+        ],
+        "original_cwd": folder,
+        "additional_directories": [],
+        "uuid": "init-1",
+    }))
+}
+
+fn changed(mut init: Value, change: &str) -> Outcome<Value> {
+    let (field, value) = match change {
+        "extra_tool" => (
+            "tools",
+            json!(["Bash", "Edit", "Glob", "Grep", "Read", "Write"]),
+        ),
+        "missing_tool" => ("tools", json!(["Edit", "Glob", "Grep", "Read"])),
+        "no_tools" => ("tools", Value::Null),
+        "extra_server" => (
+            "mcp_servers",
+            json!([{"name": "devpulse_approvals", "status": "connected"},
+                {"name": "other", "status": "connected"}]),
+        ),
+        "failed_server" => (
+            "mcp_servers",
+            json!([{"name": "devpulse_approvals", "status": "failed"}]),
+        ),
+        "no_server" => ("mcp_servers", json!([])),
+        "permission_mode" => ("permissionMode", "acceptEdits".into()),
+        "version" => ("claude_code_version", "2.1.351".into()),
+        "folder" => ("cwd", "C:\\".into()),
+        "additional_folder" => ("additional_directories", json!(["C:\\"])),
+        "conversation" => ("session_id", "00000000-0000-4000-8000-000000000000".into()),
+        "plugin" => (
+            "plugins",
+            json!([{"name": "other", "path": "builtin", "source": "other@market"}]),
+        ),
+        "plugin_path" => (
+            "plugins",
+            json!([{"name": "other", "path": "C:\\other", "source": "other@builtin"}]),
+        ),
+        "no_plugins" => ("plugins", Value::Null),
+        "api_key" => ("apiKeySource", "ANTHROPIC_API_KEY".into()),
+        _ => return Err("unknown change".into()),
+    };
+    init[field] = value;
+    Ok(init)
+}
+
+fn assistant(block: Value, id: &str) -> Value {
+    json!({"type": "assistant", "message": {"id": id, "type": "message", "role": "assistant",
+        "content": [block]}, "parent_tool_use_id": null, "uuid": format!("said-{id}")})
+}
+
+fn say(text: &str, id: &str) {
+    print(&assistant(json!({"type": "text", "text": text}), id));
+}
+
+fn draft(text: &str) {
+    for event in [
+        json!({"type": "message_start", "message": {"id": "msg_1"}}),
+        json!({"type": "content_block_start", "index": 0}),
+        json!({"type": "content_block_delta", "index": 0,
+            "delta": {"type": "text_delta", "text": text}}),
+    ] {
+        print(&json!({"type": "stream_event", "event": event}));
+    }
+}
+
+fn success(denied: &[Value]) -> ExitCode {
+    print(
+        &json!({"type": "result", "subtype": "success", "is_error": false,
+        "terminal_reason": "completed", "result": "done", "permission_denials": denied,
+        "num_turns": 1, "uuid": "result-1"}),
+    );
+    ExitCode::SUCCESS
+}
+
+fn edit_input(new: &str) -> Outcome<Value> {
+    let file = std::env::current_dir()?.join("example.txt");
+    Ok(json!({"replace_all": false, "file_path": file, "old_string": "draft", "new_string": new}))
+}
+
+fn use_tool(id: &str, input: &Value) {
+    let block = json!({"type": "tool_use", "id": id, "name": "Edit", "input": input});
+    print(&assistant(block, id));
+}
+
+fn tool_result(id: &str, content: &str, is_error: bool) {
+    let mut block = json!({"type": "tool_result", "content": content, "tool_use_id": id});
+    if is_error {
+        block["is_error"] = true.into();
+    }
+    print(
+        &json!({"type": "user", "message": {"role": "user", "content": [block]},
+        "uuid": format!("result-of-{id}")}),
+    );
+}
+
+/// What the program prints when it could not ask.
+fn failed_call(id: &str, reason: &str) {
+    let text = format!("<tool_use_error>Error calling tool (Edit): {reason}</tool_use_error>");
+    tool_result(id, &text, true);
+}
+
+struct Helper {
+    process: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Helper {
+    fn start(config: &Path) -> Outcome<Self> {
+        let config: Value = serde_json::from_slice(&fs::read(config)?)?;
+        let server = &config["mcpServers"]["devpulse_approvals"];
+        let mut command = Command::new(server["command"].as_str().ok_or("no helper")?);
+        for (name, value) in server["env"].as_object().ok_or("no environment")? {
+            command.env(name, value.as_str().ok_or("not text")?);
+        }
+        let mut process = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = process.stdin.take().ok_or("no input")?;
+        let output = BufReader::new(process.stdout.take().ok_or("no output")?);
+        let mut helper = Self {
+            process,
+            input,
+            output,
+        };
+        helper.send(json!({"id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "devpulse-fake-claude", "version": "1"}
+        }}))?;
+        helper.receive()?;
+        helper.send(json!({"method": "notifications/initialized"}))?;
+        Ok(helper)
+    }
+
+    fn send(&mut self, mut message: Value) -> Outcome<()> {
+        message["jsonrpc"] = "2.0".into();
+        writeln!(self.input, "{message}")?;
+        Ok(())
+    }
+
+    fn receive(&mut self) -> Outcome<Value> {
+        let mut line = String::new();
+        if self.output.read_line(&mut line)? == 0 {
+            return Err("the helper ended".into());
+        }
+        let mut message: Value = serde_json::from_str(&line)?;
+        Ok(message["result"].take())
+    }
+
+    fn send_decide(&mut self, id: &str, input: &Value) -> Outcome<()> {
+        let arguments = json!({"tool_name": "Edit", "input": input, "tool_use_id": id});
+        self.send(json!({"id": 2, "method": "tools/call",
+            "params": {"name": "decide", "arguments": arguments}}))
+    }
+
+    /// Asks for an edit and makes it if it is allowed. Returns what was denied.
+    fn edit(&mut self, id: &str, new: &str) -> Outcome<Option<Value>> {
+        let input = edit_input(new)?;
+        use_tool(id, &input);
+        self.send_decide(id, &input)?;
+        let result = self.receive()?;
+        let reply = result["content"][0]["text"].as_str().ok_or("no decision")?;
+        let reply: Value = serde_json::from_str(reply)?;
+        if reply["behavior"] == "allow" {
+            let content = fs::read_to_string("example.txt")?;
+            fs::write("example.txt", content.replacen("draft", new, 1))?;
+            tool_result(id, "The file has been updated successfully.", false);
+            return Ok(None);
+        }
+        tool_result(id, reply["message"].as_str().unwrap_or_default(), true);
+        Ok(Some(
+            json!({"tool_name": "Edit", "tool_use_id": id, "tool_input": input}),
+        ))
+    }
+}

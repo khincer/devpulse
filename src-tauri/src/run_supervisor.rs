@@ -111,6 +111,7 @@ pub trait RunAdapter: Send + Sync + 'static {
     /// adapter must not return a state change for each message.
     fn message(
         &self,
+        session: &CodingSession,
         run: &mut RunFacts,
         message: &Value,
     ) -> Result<Vec<SessionEventPayload>, String>;
@@ -122,6 +123,18 @@ pub trait RunAdapter: Send + Sync + 'static {
         session: &CodingSession,
         request: &ApprovalRequest,
     ) -> Result<Shown, &'static str>;
+
+    /// What the end of the run shows besides how it ended. Stored before the end. The arguments
+    /// are those of [`Self::ended`].
+    fn closing(
+        &self,
+        _session: &CodingSession,
+        _facts: &RunFacts,
+        _code: Option<i32>,
+        _stderr: &str,
+    ) -> Vec<SessionEventPayload> {
+        vec![]
+    }
 
     /// How the run ended, with an error to show the user if there is one. An error that the
     /// run already reported is not shown again.
@@ -137,6 +150,7 @@ pub trait RunAdapter: Send + Sync + 'static {
     /// provider's result reports one.
     fn ended(
         &self,
+        session: &CodingSession,
         facts: &RunFacts,
         code: Option<i32>,
         stderr: &str,
@@ -244,7 +258,7 @@ pub(crate) struct Run {
     pub(crate) session_id: Uuid,
     pub(crate) project_id: Uuid,
     /// As it was when the run started.
-    session: CodingSession,
+    pub(crate) session: CodingSession,
     pub(crate) job: ProcessJob,
     pending: Mutex<Option<Pending>>,
     pub(crate) pace: Pace,
@@ -660,16 +674,17 @@ impl<A: RunAdapter> Supervisor<A> {
         }
         let Follower {
             mut facts,
-            activity,
+            mut activity,
             doubt,
             ..
         } = follower;
         let uncertain = run.uncertain.load(Ordering::Acquire);
-        let helper_lost = run.bridge_lost.load(Ordering::Acquire);
+        // The provider can report a loss that Devpulse did not see.
+        facts.bridge_lost |= run.bridge_lost.load(Ordering::Acquire);
         let doubt = overdue
             .or(doubt)
             .or(uncertain.then_some(Doubt::Approval))
-            .or(helper_lost.then_some(Doubt::HelperLost));
+            .or(facts.bridge_lost.then_some(Doubt::HelperLost));
         if let Some(doubt) = &doubt {
             let provider = label(self.adapter.kind());
             tracing::warn!(
@@ -680,8 +695,9 @@ impl<A: RunAdapter> Supervisor<A> {
         let (ended, outcome, error) = if gone {
             let code = status.ok().and_then(|status| status.code());
             facts.denied |= run.denied.load(Ordering::Acquire);
-            facts.bridge_lost |= helper_lost;
-            let ended = self.adapter.ended(&facts, code, &stderr);
+            let session = &run.session;
+            activity.close(self.adapter.closing(session, &facts, code, &stderr));
+            let ended = self.adapter.ended(session, &facts, code, &stderr);
             self.finish(&run);
             let provider_failed = facts.result.as_ref().is_some_and(is_failure);
             settle(ended, doubt, provider_failed)

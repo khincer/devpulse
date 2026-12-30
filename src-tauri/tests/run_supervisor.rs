@@ -104,7 +104,12 @@ impl RunAdapter for TestAdapter {
         })
     }
 
-    fn message(&self, _: &mut RunFacts, _: &Value) -> Result<Vec<SessionEventPayload>, String> {
+    fn message(
+        &self,
+        _: &CodingSession,
+        _: &mut RunFacts,
+        _: &Value,
+    ) -> Result<Vec<SessionEventPayload>, String> {
         self.message.clone().map(|()| vec![])
     }
 
@@ -114,6 +119,7 @@ impl RunAdapter for TestAdapter {
 
     fn ended(
         &self,
+        _: &CodingSession,
         facts: &RunFacts,
         _: Option<i32>,
         _: &str,

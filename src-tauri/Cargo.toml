@@ -28,6 +28,14 @@ name = "devpulse-simulated-provider"
 path = "src/bin/devpulse-simulated-provider.rs"
 test = false
 
+# Stands in for Claude Code in tests. Tauri puts every program into the installer unless a
+# feature that it requires is off.
+[[bin]]
+name = "devpulse-fake-claude"
+path = "src/bin/devpulse-fake-claude.rs"
+test = false
+required-features = ["fake-claude"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -72,9 +80,12 @@ windows-sys = { version = "0.61.2", features = [
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+# Never for a release. The dev-dependency below turns it on for tests.
+fake-claude = []
 
 [dev-dependencies]
 async-trait.workspace = true
+devpulse-desktop = { path = ".", features = ["fake-claude"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 

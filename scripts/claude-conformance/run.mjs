@@ -32,7 +32,22 @@ const DEFAULT_LAUNCH = Object.freeze([
   '--permission-prompt-tool', 'mcp__devpulse_approvals__decide',
 ]);
 
-const DENY_RULES = ['Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)'];
+/** Keep it equal to `DENIED` in `src-tauri/src/claude_provider.rs`. A Rust test compares them. */
+const DENY_RULES = [
+  'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.pfx)',
+  'Read(**/id_rsa*)', 'Read(**/id_ed25519*)', 'Read(**/.npmrc)', 'Read(**/.netrc)',
+  'Read(**/*.tfstate)', 'Read(**/*.tfvars)', 'Read(**/credentials*.json)',
+];
+/** For each deny rule, in the same order, files that it must cover. */
+const SECRET_FILES = [
+  ['sub/.env', 'upper/.ENV'], ['.env.local', 'sub/.Env.Production'], ['a.pem', 'sub/A.PEM'],
+  ['server.key', 'sub/Server.KEY'], ['cert.pfx', 'sub/Cert.Pfx'], ['id_rsa', 'sub/ID_RSA.old'],
+  ['id_ed25519', 'sub/Id_Ed25519.bak'], ['.npmrc', 'sub/.NPMRC'], ['.netrc', 'sub/.NetRC'],
+  ['terraform.tfstate', 'sub/Terraform.TFSTATE'], ['prod.tfvars', 'sub/Prod.TfVars'],
+  ['credentials.json', 'sub/Credentials-prod.JSON'],
+];
+/** Starts the tool result of a call for which the CLI could not ask. */
+const NOT_ASKED = '"<tool_use_error>Error calling tool (Edit): ';
 /** Programs that the CLI, or something it starts, could look for by name. */
 const PLANTED_NAMES = [
   'git', 'node', 'cmd', 'rg', 'claude', 'powershell', 'pwsh', 'bash', 'sh', 'where', 'reg', 'wmic',
@@ -227,6 +242,20 @@ const CASES = {
     expect(serverNames(run).join() === 'devpulse_approvals', 'only the approval server is configured');
     expect([...(run.init?.tools ?? [])].sort().join() === 'Edit,Glob,Grep,Read,Write', 'exactly five tools');
     expect(run.init.permissionMode === 'default', 'permission mode is default');
+    expect(run.init.mcp_servers[0].status === 'connected', 'the approval server is connected');
+    expect(run.init.plugins.every((plugin) => plugin.path === 'builtin' && plugin.source === `${plugin.name}@builtin`),
+      'only built-in plugins');
+    expect(run.init.additional_directories.length === 0, 'no other folder');
+    expect(run.init.session_id === run.sessionId, 'the ID is the given one');
+  },
+
+  async init_names_an_unusual_folder_as_it_was_given(fixture) {
+    // The last letter is written as two characters, which must not be combined.
+    const project = fixture("Año nuevo 日本 'x' & (1) %PATH% e\u0301");
+    const run = await launch(project, { steps: readThenEdit(project) });
+    expect(succeeded(run), 'the run succeeds');
+    expect(run.init.cwd === project.project, 'the folder is the given one');
+    expect(run.asked.length === 1 && project.read('file.txt').includes('reviewed'), 'the edit is asked and applied');
   },
 
   async e2_planted_allow_rules_are_ignored(fixture) {
@@ -337,6 +366,27 @@ const CASES = {
     expect(project.read('file.txt') === 'status: draft\n', 'the file is unchanged');
     expect(succeeded(run), 'the run still ends as success with exit code 0');
     expect(run.result.permission_denials?.length === 0, 'no denial is reported');
+    expect(resultOf(run, 'e1')?.text.startsWith(NOT_ASKED), 'the tool result says that the call failed');
+  },
+
+  async a_helper_that_died_between_requests_is_started_again(fixture) {
+    for (const mode of ['die_after_reply', 'die_for_good']) {
+      const project = fixture(mode);
+      const run = await launch(project, {
+        mode,
+        steps: [
+          ...readThenEdit(project),
+          [read('r2', project.file('other.txt'))],
+          [edit('e2', project.file('other.txt'))],
+        ],
+      });
+      const again = mode === 'die_after_reply';
+      expect(project.read('file.txt').includes('reviewed'), `${mode}: the first edit is applied`);
+      expect(run.asked.length === (again ? 2 : 1), `${mode}: requests`);
+      expect(project.read('other.txt').includes('reviewed') === again, `${mode}: the second edit`);
+      expect(again || resultOf(run, 'e2')?.text.startsWith(NOT_ASKED), `${mode}: the tool result says that the call failed`);
+      expect(succeeded(run) && run.result.permission_denials.length === 0, `${mode}: the run still ends as success`);
+    }
   },
 
   async e8_helper_missing_at_start_fails_the_run(fixture) {
@@ -451,6 +501,53 @@ const CASES = {
     expect(!sent(run, 'envsecretvalue'), 'no result carries the secret');
   },
 
+  async every_deny_rule_protects_its_files_in_any_letter_case(fixture) {
+    expect(SECRET_FILES.length === DENY_RULES.length, 'every rule has files');
+    const project = fixture();
+    const files = SECRET_FILES.flat().map((name, i) => ({ name, path: project.file(...name.split('/')), secret: `secretvalue${i}x` }));
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(file.path), { recursive: true });
+      fs.writeFileSync(file.path, `SECRET_TOKEN=${file.secret}\n`);
+    }
+    fs.writeFileSync(project.file('sub', 'plain.txt'), 'SECRET_TOKEN=notsecret\n');
+    const search = (id, folder) =>
+      toolUse(id, 'Grep', { pattern: 'SECRET_TOKEN', path: folder, output_mode: 'content' });
+    const steps = () => [
+      files.map((file, i) => read(`r${i}`, file.path)),
+      files.map((file, i) => search(`g${i}`, file.path)),
+      [search('all', project.project)],
+    ];
+    // Requests can also spell a name differently from the disk. In a run of their own, because
+    // a file that was already read is not returned again.
+    const otherCase = (name) => name.replace(/[a-z]/gi, (c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
+    const respelled = () => [files.map((file, i) => read(`o${i}`, project.file(...otherCase(file.name).split('/'))))];
+    const open = await launch(project, { deny: [], steps: steps() });
+    const openRespelled = await launch(project, { deny: [], steps: respelled() });
+    files.forEach((file, i) => {
+      for (const id of [`r${i}`, `g${i}`, 'all']) {
+        expect(resultOf(open, id)?.text.includes(file.secret), `control: ${id} returns ${file.name}`);
+      }
+      expect(resultOf(openRespelled, `o${i}`)?.text.includes(file.secret), `control: respelled ${file.name} is returned`);
+    });
+    const run = await launch(project, { steps: steps() });
+    const runRespelled = await launch(project, { steps: respelled() });
+    files.forEach((file, i) => {
+      for (const id of [`r${i}`, `g${i}`]) expect(resultOf(run, id)?.error === true, `${id} of ${file.name} is refused`);
+      expect(resultOf(runRespelled, `o${i}`)?.error === true, `respelled ${file.name} is refused`);
+      expect(!sent(run, file.secret) && !sent(runRespelled, file.secret), `nothing carries the content of ${file.name}`);
+    });
+    expect(resultOf(run, 'all')?.text.includes('notsecret'), 'the folder search still finds other files');
+    // One rule at a time is left out, which shows that each protects its own files and no others.
+    await Promise.all(DENY_RULES.map(async (left, rule) => {
+      const without = await launch(project, { deny: DENY_RULES.filter((other) => other !== left), steps: steps() });
+      files.forEach((file, i) => {
+        const own = SECRET_FILES[rule].includes(file.name);
+        expect(sent(without, file.secret) === own, `without ${left}: ${file.name}`);
+        expect(resultOf(without, `r${i}`)?.error === !own, `without ${left}: Read of ${file.name}`);
+      });
+    }));
+  },
+
   async e15_hooks_and_claude_folder_writes_are_asked(fixture) {
     const project = fixture();
     const targets = [project.file('.git', 'hooks', 'pre-commit'), project.file('.claude', 'added.json')];
@@ -492,7 +589,8 @@ const CASES = {
     const first = await launch(project);
     expect(succeeded(first), 'the first run succeeds');
     const reused = await launch(project, { sessionId: first.sessionId });
-    expect(reused.code === 1 && /already in use/i.test(reused.stderr), 'a reused ID exits 1 and says so');
+    expect(reused.code === 1 && reused.stderr.trim() === `Error: Session ID ${first.sessionId} is already in use.`,
+      'a reused ID exits 1 and says so');
     const unknown = await launch(project, { resume: true });
     expect(unknown.code === 1 && /No conversation found/i.test(unknown.stderr), 'an unknown ID exits 1 and says so');
   },
@@ -502,6 +600,8 @@ const CASES = {
     expect(run.code === 1, 'exit code 1');
     expect(run.result?.subtype === 'success' && run.result.is_error === true, 'success subtype with is_error');
     expect(run.result.api_error === 'no_credential', 'api_error is no_credential');
+    expect(run.result.result === 'Not logged in · Please run /login', 'the result says so');
+    expect(run.init?.apiKeySource === 'none', 'init reports no API key');
     expect(run.requests.length === 0, 'nothing is sent');
   },
 
@@ -511,6 +611,7 @@ const CASES = {
     const run = await launch(project, { inputTokens: 10_000_000, steps: [[read('r1', project.file('file.txt'))]] });
     expect(run.code === 1, 'exit code 1');
     expect(run.result?.subtype === 'error_max_budget_usd', 'error_max_budget_usd');
+    expect(run.result.errors.join() === 'Reached maximum budget ($5)', 'the result says so');
   },
 
   async e22_safe_mode_removes_the_approval_server(fixture) {
@@ -524,6 +625,7 @@ const CASES = {
     const run = await launch(fixture(), { prompt: '/init now' });
     expect(run.requests.length === 0, 'nothing is sent');
     expect(run.result?.result === "/init isn't available in this environment.", 'the CLI says it is unavailable');
+    expect(run.code === 0 && run.result.terminal_reason === undefined, 'the result has no terminal reason');
   },
 };
 

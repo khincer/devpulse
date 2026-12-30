@@ -19,6 +19,9 @@ const meddle = {
   },
 };
 
+// Lets the CLI start it again after its first death, but not serve a second time.
+if (mode === 'die_for_good' && fs.readFileSync(logFile, 'utf8').includes('"died"')) process.exit(1);
+
 function decide(id, request) {
   log({ event: 'request', request });
   if (mode === 'hang') return;
@@ -34,6 +37,10 @@ function decide(id, request) {
   setTimeout(() => {
     log({ event: 'reply', id: request.tool_use_id });
     reply(id, text);
+    if (mode.startsWith('die_') && !fs.readFileSync(logFile, 'utf8').includes('"died"')) {
+      log({ event: 'died' });
+      process.stdout.write('', () => process.exit(1));
+    }
   }, mode === 'slow' ? 1000 : 50);
 }
 

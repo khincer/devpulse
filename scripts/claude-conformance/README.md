@@ -52,6 +52,19 @@ such programs and expects none to run, with and without
 The programs are built with the C# compiler of Windows, or with `rustc`. Without
 either, the case prints `SKIP` to stderr and passes.
 
+## What the adapter copies from here
+
+`src-tauri/src/claude_provider.rs` uses `PROFILE` and `DENY_RULES`, and Rust tests compare
+both. Change them here first and run the suite.
+
+`every_deny_rule_protects_its_files_in_any_letter_case` leaves out one rule at a time, so each
+one is shown to protect its own files. The CLI ignores letter case: `.ENV` is refused as well,
+whether the file or the request is spelled that way.
+
+`a_helper_that_died_between_requests_is_started_again` shows why Devpulse reads failed
+permission calls in the output: if the helper cannot be started again, the edit fails but the
+run still ends as a success.
+
 ## Not covered
 
 `E21` (`claude auth status`) has no case. Nothing here covers a signed-in

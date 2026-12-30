@@ -37,7 +37,7 @@ pub struct RunFacts {
     /// for a denial that only the provider reports; the supervisor then keeps it.
     pub denied: bool,
     /// Whether the connection to the approval helper failed during a request. Set when the
-    /// run ends, and kept like `denied`.
+    /// run ends, and kept like `denied`. The run then never ends as a success.
     pub bridge_lost: bool,
 }
 
@@ -142,6 +142,11 @@ impl Activity {
             let _ = self.unsaved.send(stored);
         }
         added
+    }
+
+    /// Queues what the end of the run shows, after everything that it printed.
+    pub(crate) fn close(&mut self, shown: Vec<SessionEventPayload>) {
+        self.add(shown, false);
     }
 
     /// Queues the end of the run, with an error unless the run already reported the same one.
@@ -273,15 +278,21 @@ impl<'a, A: RunAdapter> Follower<'a, A> {
             self.doubt = Some(Doubt::Unreadable);
             return ControlFlow::Continue(());
         };
-        if let Some(part) = draft(&message).filter(|_| !self.activity.full) {
+        let shows = self.facts.init.is_some() && !self.activity.full;
+        if let Some(part) = draft(&message).filter(|_| shows) {
             self.drafts.add(self.run, part);
         }
         let id = message["uuid"].as_str();
         let id = id.filter(|id| !id.is_empty() && id.len() <= MESSAGE_ID_LIMIT);
-        if id.is_some_and(|id| self.facts.seen.contains(id)) {
+        let is_init = message["type"] == "system" && message["subtype"] == "init";
+        // An `init` message is always checked: it can say something new under an old ID.
+        if !is_init && id.is_some_and(|id| self.facts.seen.contains(id)) {
             return ControlFlow::Continue(());
         }
-        let shown = match self.adapter.message(&mut self.facts, &message) {
+        let shown = match self
+            .adapter
+            .message(&self.run.session, &mut self.facts, &message)
+        {
             Ok(shown) => shown,
             Err(error) => {
                 let provider = label(self.adapter.kind());
@@ -298,7 +309,7 @@ impl<'a, A: RunAdapter> Follower<'a, A> {
         }
         if is_result {
             self.facts.result = Some(message);
-        } else if message["type"] == "system" && message["subtype"] == "init" {
+        } else if is_init {
             self.run.pace.started();
             self.facts.init.get_or_insert(message);
         }

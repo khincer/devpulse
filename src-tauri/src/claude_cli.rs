@@ -521,7 +521,7 @@ fn is_native(program: &Path) -> bool {
 }
 
 /// Without the `\\?\` prefix, which not every program understands, if that names the same file.
-fn user_path(resolved: PathBuf) -> PathBuf {
+pub(crate) fn user_path(resolved: PathBuf) -> PathBuf {
     /// `MAX_PATH`. A longer path needs the prefix.
     const LONGEST: usize = 260;
     let plain = resolved

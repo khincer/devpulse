@@ -891,6 +891,7 @@ dependencies = [
  "chrono",
  "devpulse-adapters",
  "devpulse-core",
+ "devpulse-desktop",
  "rmcp",
  "serde",
  "serde_json",

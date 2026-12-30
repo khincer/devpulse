@@ -212,6 +212,7 @@ impl RunAdapter for Script {
 
     fn message(
         &self,
+        _: &CodingSession,
         _: &mut RunFacts,
         message: &Value,
     ) -> Result<Vec<SessionEventPayload>, String> {
@@ -233,6 +234,7 @@ impl RunAdapter for Script {
 
     fn ended(
         &self,
+        _: &CodingSession,
         facts: &RunFacts,
         code: Option<i32>,
         stderr: &str,

@@ -14,6 +14,8 @@ pub mod approval_mcp;
 pub mod approval_request;
 #[cfg(windows)]
 pub mod claude_cli;
+#[cfg(windows)]
+pub mod claude_provider;
 mod codex_connection;
 mod coding_sessions;
 mod commands;
