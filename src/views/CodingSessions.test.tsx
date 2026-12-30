@@ -146,7 +146,7 @@ it("explains how to begin when there are no sessions", async () => {
   Object.assign(backend, { sessions: [], titles: [] });
   const { onOpenPlan } = mount("");
   expect(await screen.findByText(/No sessions yet/)).toBeTruthy();
-  expect(screen.getByText(/edits only a private temporary file/)).toBeTruthy();
+  expect(screen.getByText(/edits nothing until you approve it/)).toBeTruthy();
   await userEvent.click(button("Open Plan"));
   expect(onOpenPlan).toHaveBeenCalled();
 });
@@ -514,6 +514,22 @@ it("keeps a session that became active before it could be deleted", async () => 
   await confirmDeletion(dialog);
   await within(dialog).findByText("This session is active again. Stop it before you delete it.");
   expect(backend.sessions).toHaveLength(1);
+});
+
+it("keeps saying why a session was not deleted once it is shown as active", async () => {
+  const { changed } = mount();
+  await loaded();
+  const dialog = await askToDelete();
+  backend.actionFailure = coded("This item changed.", "conflict");
+  await confirmDeletion(dialog);
+  const text = "This session is active again. Stop it before you delete it.";
+  await within(dialog).findByText(text);
+  backend.sessions[0].state = "running";
+  await changed();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Session actions" })).toBeNull());
+  expect(within(dialog).getByText(text)).toBeTruthy();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it.each(["starting", "running", "awaiting_approval", "unknown"] as const)("does not offer to delete a session that is %s", async (state) => {

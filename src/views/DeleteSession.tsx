@@ -67,19 +67,22 @@ function Confirmation({ session, title, onDeleted, onCancel }: Deletion & { onCa
   );
 }
 
-/** Only for a session that has ended. Devpulse refuses to delete any other. */
-export function DeleteSession({ disabled, ...deletion }: Deletion & { disabled: boolean }) {
+/**
+ * Offered only for a session that has ended. Devpulse refuses to delete any other, and says so in the question if the
+ * session became active while it was open.
+ */
+export function DeleteSession({ offered, disabled, ...deletion }: Deletion & { offered: boolean; disabled: boolean }) {
   const [asking, setAsking] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const returnFocusTo = useFocusReturn(asking, area);
   return (
     <div ref={area}>
-      <ActionMenu label="Session actions" className="icon-button" disabled={disabled} items={[{
+      {offered ? <ActionMenu label="Session actions" className="icon-button" disabled={disabled} items={[{
         label: "Delete session", danger: true, onSelect: (trigger) => {
           returnFocusTo(trigger);
           setAsking(true);
         },
-      }]}><MoreIcon /></ActionMenu>
+      }]}><MoreIcon /></ActionMenu> : null}
       {asking ? <Confirmation {...deletion} onCancel={() => setAsking(false)} /> : null}
     </div>
   );

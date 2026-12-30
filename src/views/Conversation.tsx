@@ -3,7 +3,7 @@ import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CodingSession, SessionEvent, SessionProviderKind } from "../desktop";
-import { asError } from "../desktopError";
+import { asError, errorCode } from "../desktopError";
 import { displayPath, ErrorNotice, Icon } from "../ui";
 import { ApprovalRequest, type ApprovalReply } from "./ApprovalDetail";
 import { useApprovalReplies } from "./approvalReplies";
@@ -207,7 +207,10 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
   const stops = useSessionStops(projectId, message);
   const replies = useApprovalReplies(message);
   const items = useMemo(() => buildConversation(events, prompts, approvals), [events, prompts, approvals]);
-  const queue = approvals.filter(({ state }) => state === "pending").map(({ id }) => id).join(" ");
+  const problem = error ?? stops.error ?? replies.error ?? consent.error ?? (check.isFetching ? null : check.error);
+  // Whatever appears above the message box moves the requests too.
+  const queue = [activity.error ? "activity" : "", problem?.message ?? "", stopped ? "stopped" : "",
+    ...approvals.filter(({ state }) => state === "pending").map(({ id }) => id)].join(" ");
   const visible = showAll ? items : items.slice(-VISIBLE_ITEMS);
   const working = session?.state === "starting" || session?.state === "running";
   const { follow, onScroll, holdPosition } = useFollowedEnd(transcript, items, working, showAll);
@@ -265,6 +268,16 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
     ? check.isFetching || !check.isFetched ? "Checking Claude Code…"
       : check.isError ? "Devpulse couldn't check Claude Code, so you can't send yet."
       : explainReadiness(check.data!) : null;
+  if (activity.error && errorCode(activity.error) === "not_found") {
+    return (
+      <div className="session-empty">
+        <p role="status">
+          This session is no longer in Devpulse. {usesClaude ? "Claude sessions are removed 30 days after their last activity." : null}
+        </p>
+        <button type="button" className="button secondary compact" onClick={onNewSession}>Start a new session</button>
+      </div>
+    );
+  }
   return (
     <>
       <header className="conversation-heading">
@@ -276,8 +289,8 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
         </div>
         {provider ? <span className="status-pill conversation-kind">{providerName(provider)}</span> : null}
         {shown ? <SessionStatus session={shown} /> : null}
-        {shown && isSettled(shown.state) ? (
-          <DeleteSession session={shown} title={title} disabled={sending} onDeleted={onDeleted} />
+        {shown ? (
+          <DeleteSession session={shown} title={title} offered={isSettled(shown.state)} disabled={sending} onDeleted={onDeleted} />
         ) : null}
       </header>
       <div className="transcript" ref={transcript} onScroll={onScroll} tabIndex={0} role="log" aria-label="Messages"
@@ -314,7 +327,7 @@ export function Conversation({ projectId, sessionId, title, listed, draft, onDra
             <button type="button" className="button secondary compact" onClick={activity.retry}>Retry</button>
           </div>
         ) : null}
-        <ErrorNotice error={error ?? stops.error ?? replies.error ?? consent.error ?? (check.isFetching ? null : check.error)} />
+        <ErrorNotice error={problem} />
         {stopped ? <p role="status">You stopped this run before it finished starting.</p> : null}
         <label className="visually-hidden" htmlFor="session-message">Message</label>
         <div className="composer-row">

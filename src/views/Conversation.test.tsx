@@ -22,6 +22,7 @@ const backend = vi.hoisted(() => ({
   events: [] as SessionEvent[],
   generation: "g" as string | null,
   outdated: false,
+  unreadable: false,
   readiness: {} as ClaudeReadiness,
   checks: 0,
   resumes: [] as string[],
@@ -37,6 +38,7 @@ vi.mock("../desktop", () => ({ desktop: {
   getProjectPlan: async () => ({ milestones: [], tasks: [] }),
   getClaudeReadiness: async () => { backend.checks += 1; return backend.readiness; },
   getSessionGrant: async () => {
+    if (backend.unreadable) throw new Error("The consent could not be read.");
     if (backend.outdated) throw Object.assign(new Error("What you agree to has changed."), { code: "disclosure_outdated" });
     return backend.generation ? { project_id: "p", generation: backend.generation, root: "D:/demo" } : null;
   },
@@ -45,6 +47,7 @@ vi.mock("../desktop", () => ({ desktop: {
     ({ session_id: id, title: `Title of ${id}`, started_at: "2026-12-22T09:14:00Z" })),
   listSessionApprovals: async () => structuredClone(backend.approvals.filter((item) => item.state === "pending")),
   getSessionSnapshot: async (_p: string, id: string) => {
+    if (!find(id)) throw Object.assign(new Error("This session is no longer available."), { code: "not_found" });
     const seq = String(backend.events.length);
     return {
       session: structuredClone(find(id)), approvals: structuredClone(backend.approvals),
@@ -103,7 +106,7 @@ const pending = (given: ApprovalDetail | null, id = "a"): SessionApproval => ({
 beforeEach(() => {
   vi.mocked(buildConversation).mockClear();
   Object.assign(backend, {
-    sessions: [session("s")], approvals: [], events: [], generation: "g", outdated: false,
+    sessions: [session("s")], approvals: [], events: [], generation: "g", outdated: false, unreadable: false,
     readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" }, checks: 0,
     resumes: [], resumed: null, reply: { status: "applied" }, replies: [], replied: [],
   });
@@ -439,6 +442,31 @@ it("offers a new session when this one can never be continued", async () => {
   expect(screen.getByText(/This conversation can't be continued/)).toBeTruthy();
   await userEvent.click(button("Start a new session"));
   expect(await screen.findByRole("group", { name: "New session" })).toBeTruthy();
+});
+
+it("replaces an open conversation that expired by a plain notice", async () => {
+  say("Old answer");
+  const { changed } = mount();
+  await screen.findByText("Old answer");
+  backend.sessions = [];
+  await changed();
+  expect((await screen.findByText(/no longer in Devpulse/)).textContent).toContain("30 days");
+  expect(screen.queryByText("Old answer")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await userEvent.click(button("Start a new session"));
+  expect(await screen.findByRole("group", { name: "New session" })).toBeTruthy();
+});
+
+it("starts the wait of a request again when an error moves it", async () => {
+  states({ state: "awaiting_approval" });
+  backend.approvals = [pending(detail)];
+  const { changed } = mount();
+  const approve = await screen.findByRole("button", { name: "Approve once" });
+  await waitFor(() => expect(approve.getAttribute("aria-disabled")).toBeNull(), { timeout: 3000 });
+  backend.unreadable = true;
+  await changed();
+  await screen.findByRole("alert");
+  expect(approve.getAttribute("aria-disabled")).toBe("true");
 });
 
 it("checks Claude Code again on request and after a run that did not start", async () => {

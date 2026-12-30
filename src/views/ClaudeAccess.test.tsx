@@ -189,7 +189,7 @@ it("says before turning Claude off that its running sessions stop", async () => 
   backend.granted = true;
   mount();
   const button = await screen.findByRole("button", { name: "Turn off Claude for this project" });
-  const warning = screen.getByText("Turning Claude off also stops its running sessions in this project.");
+  const warning = screen.getByText("Turning Claude off also stops its running sessions in this project. Sessions from before can't be continued afterwards, even if you allow Claude again.");
   expect(warning.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(button.getAttribute("aria-describedby")).toBe(warning.id);
 });

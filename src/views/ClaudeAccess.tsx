@@ -95,7 +95,7 @@ export function ClaudeAccess({ check, consent, onAct }: {
       ) : null}
       {consent.enabled ? (
         <>
-          <p id={id}>Turning Claude off also stops its running sessions in this project.</p>
+          <p id={id}>Turning Claude off also stops its running sessions in this project. Sessions from before can't be continued afterwards, even if you allow Claude again.</p>
           <button type="button" className="button secondary compact" aria-describedby={id} disabled={consent.saving}
             onClick={(event) => {
               onAct?.(event.currentTarget);

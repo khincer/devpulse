@@ -210,6 +210,13 @@ export function ApprovalRequest({ approval, provider, project, session, queue, h
   const settled = useSettled([approval.id, approval.revision, queue, canApprove && !busy].join("/"));
   /** A press that began too early does not count, even if it ends in time. */
   const early = useRef(false);
+  useEffect(() => {
+    // The click of a press follows its end at once. One that comes later, as from a screen reader, is another one.
+    const ended = () => setTimeout(() => { early.current = false; });
+    const ends = ["pointerup", "pointercancel", "keyup", "blur"];
+    for (const end of ends) window.addEventListener(end, ended);
+    return () => { for (const end of ends) window.removeEventListener(end, ended); };
+  }, []);
   const press = () => { early.current = !settled; };
   const rightToLeftText = [...approval.resources, detail?.path, detail?.before, detail?.after, detail?.place?.around?.above, detail?.place?.around?.below]
     .some((text) => text && rightToLeft.test(text));

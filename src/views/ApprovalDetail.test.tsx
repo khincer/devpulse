@@ -264,6 +264,18 @@ it.each([
   expect(reply).toHaveBeenCalledOnce();
 });
 
+it.each([
+  ["pointer", () => fireEvent.pointerDown(button("Approve once")), () => fireEvent.pointerUp(document.body)],
+  ["key", () => fireEvent.keyDown(button("Approve once"), { key: "Tab" }), () => fireEvent.keyUp(document.body, { key: "Tab" })],
+])("takes a click without a press after an early %s press that clicked nothing", (_name, press, end) => {
+  show(approval());
+  press();
+  end();
+  wait();
+  button("Approve once").click();
+  expect(reply).toHaveBeenCalledOnce();
+});
+
 it("tells real characters from marks and leaves the explanation out without marks", () => {
   show(approval({ before: "a · b →\n" }));
   expect(region(/^Before/).querySelector(".approval-mark")).toBeNull();

@@ -130,8 +130,7 @@ function SessionBrowser({ projectId, sessionId, onOpenPlan }: CodingSessionsProp
               <div className="session-empty">
                 <p>No sessions yet. Each session starts from a task in Plan.</p>
                 <p>
-                  The simulator edits only a private temporary file, and only after you approve it. Sessions don't change
-                  task status or project health.
+                  An agent edits nothing until you approve it. Sessions don't change task status or project health.
                 </p>
                 <div className="row-actions">
                   <button type="button" className="button primary" data-new-session onClick={open}>New session</button>
