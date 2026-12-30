@@ -2,7 +2,7 @@
 //! job, its private approval pipe, its one-time approvals, stopping it and saving what it
 //! reports. What is specific to a provider comes from its [`RunAdapter`].
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map},
     ffi::OsString,
     fs::File,
     io,
@@ -59,16 +59,26 @@ pub struct LaunchSpec {
     pub held: Vec<File>,
 }
 
-/// Why a run was not launched.
-pub enum Refusal {
-    /// Definite: nothing was launched. The reason is logged, so it must not contain session
-    /// content or private paths.
-    Failed(String),
+/// Why a run was not launched. This is definite: no process was created.
+pub struct Refusal {
+    /// Logged, so it must not contain session content or private paths.
+    pub reason: String,
+    /// Shown to the user instead of the text of [`RunAdapter::not_started`].
+    pub text: Option<String>,
+}
+
+impl Refusal {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            text: None,
+        }
+    }
 }
 
 impl From<io::Error> for Refusal {
     fn from(error: io::Error) -> Self {
-        Self::Failed(error.to_string())
+        Self::new(error.to_string())
     }
 }
 
@@ -77,14 +87,21 @@ impl From<io::Error> for Refusal {
 pub trait RunAdapter: Send + Sync + 'static {
     fn kind(&self) -> SessionProviderKind;
 
-    /// Prepares the run without starting it. It can be dropped at any await, and it removes
-    /// what it created if it refuses.
+    /// Prepares the run without starting it. No other start of the session is prepared at the
+    /// same time. It can be dropped at any await, for example by a stop. It must then remove
+    /// what it created, as it must when it refuses, because [`Self::finished`] is not called.
     async fn launch(
         &self,
         session: &CodingSession,
         prompt: &str,
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal>;
+
+    /// How a session stands after its run could not be launched, and what the user is told if
+    /// the refusal does not say. An idle session can be continued, a failed one cannot.
+    fn not_started(&self) -> (SessionState, Option<&'static str>) {
+        (SessionState::Failed, None)
+    }
 
     /// Reads one message of the output as activity to show. An error ends the run with an
     /// unknown outcome. It is shown to the user as the reason and logged, so it must not
@@ -125,7 +142,11 @@ pub trait RunAdapter: Send + Sync + 'static {
         stderr: &str,
     ) -> (SessionState, RunOutcome, Option<String>);
 
-    /// Called when a prepared run is over and none of its processes are left.
+    /// Called once when a prepared run is over and none of its processes are left. After a
+    /// stop, that can be before [`Self::ended`].
+    ///
+    /// Windows can hold a folder for a moment after the process that used it was killed, so
+    /// removing one can fail at first. This is called on the async runtime and must not block.
     fn finished(&self, _session: &CodingSession) {}
 
     /// Waits after the process exists, before it is told what to do. For test scenarios.
@@ -158,8 +179,64 @@ struct Supervisor<A> {
     adapter: A,
     config: SupervisorConfig,
     reports: mpsc::Sender<RunReport>,
-    /// The runs whose processes are not confirmed gone, by session.
-    runs: Mutex<HashMap<Uuid, Arc<Run>>>,
+    /// What occupies each session. Never locked while a process is created.
+    runs: Runs,
+}
+
+type Runs = Mutex<HashMap<Uuid, Slot>>;
+
+#[derive(Clone)]
+enum Slot {
+    /// A start is being prepared. It has no process yet.
+    Reserved(Arc<Reserved>),
+    /// A run whose processes are not confirmed gone.
+    Live(Arc<Run>),
+}
+
+struct Reserved {
+    run_id: Uuid,
+    /// Set by a stop, which ends the preparation.
+    stopped: watch::Sender<bool>,
+    /// Whether the run was launched or given up.
+    over: watch::Sender<bool>,
+}
+
+/// Keeps a session for one start. Unless the run is live by then, dropping it frees the session.
+struct Reservation<'a> {
+    runs: &'a Runs,
+    session_id: Uuid,
+    reserved: Arc<Reserved>,
+}
+
+impl<'a> Reservation<'a> {
+    fn new(runs: &'a Runs, session: &CodingSession) -> Result<Self, SessionError> {
+        let mut slots = lock(runs);
+        let hash_map::Entry::Vacant(slot) = slots.entry(session.id) else {
+            return Err(SessionError::Conflict);
+        };
+        let reserved = Arc::new(Reserved {
+            run_id: session.run_id,
+            stopped: watch::Sender::new(false),
+            over: watch::Sender::new(false),
+        });
+        slot.insert(Slot::Reserved(reserved.clone()));
+        Ok(Self {
+            runs,
+            session_id: session.id,
+            reserved,
+        })
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        let mut runs = lock(self.runs);
+        if let Some(Slot::Reserved(_)) = runs.get(&self.session_id) {
+            runs.remove(&self.session_id);
+        }
+        drop(runs);
+        self.reserved.over.send_replace(true);
+    }
 }
 
 pub(crate) struct Run {
@@ -177,6 +254,8 @@ pub(crate) struct Run {
     /// the provider reports afterwards cannot be trusted.
     uncertain: AtomicBool,
     over: watch::Sender<bool>,
+    /// Whether the adapter was told that the run is finished.
+    finished: AtomicBool,
 }
 
 /// The one request that waits for the user. Whoever takes it decides how it ends.
@@ -212,6 +291,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+fn cancelled() -> Vec<SessionEventPayload> {
+    vec![state(SessionState::Interrupted, RunOutcome::Cancelled)]
+}
+
 fn state(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
     SessionEventPayload::StateChanged { state, outcome }
 }
@@ -238,10 +321,7 @@ impl<A: RunAdapter> SupervisedProvider<A> {
 
     /// How many processes the unfinished runs have.
     pub fn processes(&self) -> io::Result<u32> {
-        lock(&self.0.runs)
-            .values()
-            .map(|run| run.job.active())
-            .sum()
+        self.0.live().iter().map(|run| run.job.active()).sum()
     }
 
     async fn launch(
@@ -249,37 +329,31 @@ impl<A: RunAdapter> SupervisedProvider<A> {
         session: &CodingSession,
         prompt: String,
     ) -> Result<Vec<SessionEventPayload>, SessionError> {
-        if lock(&self.0.runs).contains_key(&session.id) {
-            return Err(SessionError::Conflict);
-        }
-        let (endpoint, spec) = match self.prepare(session, &prompt).await {
+        // First, so that a start which loses never prepares, writes or removes anything.
+        let reservation = Reservation::new(&self.0.runs, session)?;
+        let mut stopped = reservation.reserved.stopped.subscribe();
+        let prepared = tokio::select! {
+            biased;
+            _ = stopped.wait_for(|stopped| *stopped) => return Ok(cancelled()),
+            prepared = self.prepare(session, &prompt) => prepared,
+        };
+        let (endpoint, spec) = match prepared {
             Ok(prepared) => prepared,
-            Err(Refusal::Failed(reason)) => return Ok(self.not_started(&reason)),
+            Err(refusal) => return Ok(self.not_started(refusal)),
         };
-        let spawned = {
-            let mut runs = lock(&self.0.runs);
-            // Another start may have launched this session while this one was prepared.
-            match runs.get(&session.id) {
-                Some(live) => Err(live.id),
-                None => Ok(self.0.spawn(&mut runs, session, &spec, &endpoint)),
-            }
-        };
+        // Nothing can interrupt a start between here and the supervision of its process.
+        let spawned = self.0.spawn(session, &spec, &endpoint);
         // Before `finished`, which could not remove files that are still open.
         drop(spec.held);
         let (run, mut input) = match spawned {
-            Ok(Ok(spawned)) => spawned,
-            Ok(Err(error)) => {
+            Ok(spawned) => spawned,
+            Err(error) => {
                 self.0.adapter.finished(session);
-                return Ok(self.not_started(&error.to_string()));
-            }
-            Err(live) => {
-                // What the live run uses must stay.
-                if live != session.run_id {
-                    self.0.adapter.finished(session);
-                }
-                return Err(SessionError::Conflict);
+                return Ok(self.not_started(error.into()));
             }
         };
+        // A stop that waited for this now finds the run.
+        drop(reservation);
         let mut unfinished = Unfinished(Some(&run));
         self.0.adapter.before_input().await;
         input.write_all(&spec.stdin).await.map_err(|error| {
@@ -306,10 +380,14 @@ impl<A: RunAdapter> SupervisedProvider<A> {
     }
 
     /// No process is left, so this is a definite failure and not an unknown outcome.
-    fn not_started(&self, error: &str) -> Vec<SessionEventPayload> {
+    fn not_started(&self, refusal: Refusal) -> Vec<SessionEventPayload> {
         let provider = label(self.0.adapter.kind());
-        tracing::warn!(%error, "{provider} session not started");
-        vec![state(SessionState::Failed, RunOutcome::Failed)]
+        tracing::warn!(reason = %refusal.reason, "{provider} session not started");
+        let (stands, text) = self.0.adapter.not_started();
+        let text = refusal.text.or(text.map(Into::into));
+        let error = text.map(|message| SessionEventPayload::ErrorReported { message });
+        let ended = state(stands, RunOutcome::Failed);
+        error.into_iter().chain([ended]).collect()
     }
 
     /// Succeeds only once the helper confirmed that it read the decision.
@@ -319,7 +397,10 @@ impl<A: RunAdapter> SupervisedProvider<A> {
         approval_id: Uuid,
         decision: Decision,
     ) -> Result<Vec<SessionEventPayload>, SessionError> {
-        let run = self.0.run(operation).ok_or(SessionError::Conflict)?;
+        let slot = self.0.slot(operation.session_id, operation.run_id);
+        let Some(Slot::Live(run)) = slot else {
+            return Err(SessionError::Conflict);
+        };
         let pending = run
             .take_pending(approval_id)
             .ok_or(SessionError::Conflict)?;
@@ -344,25 +425,36 @@ impl<A: RunAdapter> SupervisedProvider<A> {
         &self,
         operation: &SessionOperation,
     ) -> Result<Vec<SessionEventPayload>, SessionError> {
-        if let Some(run) = self.0.run(operation) {
+        loop {
+            let run = match self.0.slot(operation.session_id, operation.run_id) {
+                None => return Ok(cancelled()),
+                Some(Slot::Live(run)) => run,
+                Some(Slot::Reserved(reserved)) => {
+                    reserved.stopped.send_replace(true);
+                    let mut over = reserved.over.subscribe();
+                    let over = timeout(self.0.config.exit_limit, over.wait_for(|over| *over));
+                    if over.await.is_err() {
+                        return Err(SessionError::Unavailable);
+                    }
+                    // Its process may have been created just before.
+                    continue;
+                }
+            };
             // Dropping the request denies it before the processes end.
             lock(&run.pending).take();
             run.job.terminate();
             if !run.job.wait_empty(self.0.config.exit_limit).await {
                 return Err(SessionError::Unavailable);
             }
-            self.0.forget(&run);
+            self.0.finish(&run);
+            return Ok(cancelled());
         }
-        Ok(vec![state(
-            SessionState::Interrupted,
-            RunOutcome::Cancelled,
-        )])
     }
 }
 
 impl<A: RunAdapter> Drop for SupervisedProvider<A> {
     fn drop(&mut self) {
-        for run in lock(&self.0.runs).values() {
+        for run in self.0.live() {
             run.job.terminate();
         }
     }
@@ -405,9 +497,8 @@ impl<A: RunAdapter> SessionProvider for SupervisedProvider<A> {
     }
 
     async fn inspect_session(&self, session: CodingSession) -> Result<ProviderTruth, SessionError> {
-        let live = lock(&self.0.runs)
-            .get(&session.id)
-            .is_some_and(|run| run.id == session.run_id);
+        // A start that is being prepared goes on, so its session stands as it is stored.
+        let live = self.0.slot(session.id, session.run_id).is_some();
         Ok(ProviderTruth {
             status: if live {
                 TruthStatus::Applied
@@ -454,25 +545,40 @@ impl Run {
 }
 
 impl<A: RunAdapter> Supervisor<A> {
-    fn run(&self, operation: &SessionOperation) -> Option<Arc<Run>> {
-        lock(&self.runs)
-            .get(&operation.session_id)
-            .filter(|run| run.id == operation.run_id)
-            .cloned()
+    /// What occupies the session, if it belongs to this run.
+    fn slot(&self, session_id: Uuid, run_id: Uuid) -> Option<Slot> {
+        let slot = lock(&self.runs).get(&session_id).cloned()?;
+        let occupant = match &slot {
+            Slot::Reserved(reserved) => reserved.run_id,
+            Slot::Live(run) => run.id,
+        };
+        (occupant == run_id).then_some(slot)
     }
 
-    fn forget(&self, run: &Run) {
+    fn live(&self) -> Vec<Arc<Run>> {
+        let live = |slot: &Slot| match slot {
+            Slot::Live(run) => Some(run.clone()),
+            Slot::Reserved(_) => None,
+        };
+        lock(&self.runs).values().filter_map(live).collect()
+    }
+
+    /// Releases everything of a run without processes. The session comes last, so that its
+    /// next run finds the rest released.
+    fn finish(&self, run: &Run) {
+        if !run.finished.swap(true, Ordering::AcqRel) {
+            self.adapter.finished(&run.session);
+        }
         let mut runs = lock(&self.runs);
-        if runs.get(&run.session_id).is_some_and(|r| r.id == run.id) {
+        if matches!(runs.get(&run.session_id), Some(Slot::Live(live)) if live.id == run.id) {
             runs.remove(&run.session_id);
         }
     }
 
     /// Creates the process and its supervision in one step that cannot be interrupted. The
-    /// caller holds `runs`, so no other start can come between.
+    /// session is reserved, so no other start can come between.
     fn spawn(
         self: &Arc<Self>,
-        runs: &mut HashMap<Uuid, Arc<Run>>,
         session: &CodingSession,
         spec: &LaunchSpec,
         endpoint: &ApprovalEndpoint,
@@ -496,8 +602,10 @@ impl<A: RunAdapter> Supervisor<A> {
             bridge_lost: AtomicBool::new(false),
             uncertain: AtomicBool::new(false),
             over: watch::Sender::new(false),
+            finished: AtomicBool::new(false),
         });
-        runs.insert(session.id, run.clone());
+        // Takes the place of the reservation. Before supervision, which removes it again.
+        lock(&self.runs).insert(session.id, Slot::Live(run.clone()));
         tokio::spawn(
             self.clone()
                 .supervise(run.clone(), child, output, errors, pipe),
@@ -544,9 +652,11 @@ impl<A: RunAdapter> Supervisor<A> {
         let gone = run.job.wait_empty(self.config.exit_limit).await;
         run.over.send_replace(true);
         if timeout(self.config.exit_limit, &mut serving).await.is_err() {
-            // A request may still be open, and nobody will answer it.
-            run.bridge_lost.store(true, Ordering::Release);
             serving.abort();
+            // Otherwise only storage is slow: every request was answered and confirmed.
+            if lock(&run.pending).is_some() {
+                run.bridge_lost.store(true, Ordering::Release);
+            }
         }
         let Follower {
             mut facts,
@@ -568,12 +678,11 @@ impl<A: RunAdapter> Supervisor<A> {
             );
         }
         let (ended, outcome, error) = if gone {
-            self.forget(&run);
             let code = status.ok().and_then(|status| status.code());
             facts.denied |= run.denied.load(Ordering::Acquire);
             facts.bridge_lost |= helper_lost;
             let ended = self.adapter.ended(&facts, code, &stderr);
-            self.adapter.finished(&run.session);
+            self.finish(&run);
             let provider_failed = facts.result.as_ref().is_some_and(is_failure);
             settle(ended, doubt, provider_failed)
         } else {

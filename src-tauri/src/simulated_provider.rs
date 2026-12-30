@@ -131,7 +131,7 @@ impl RunAdapter for SimulatedAdapter {
         for program in [&self.0.simulator, &self.0.helper] {
             if !program.is_file() {
                 let name = program.file_name().unwrap_or_default().to_string_lossy();
-                return Err(Refusal::Failed(format!("{name} is missing")));
+                return Err(Refusal::new(format!("{name} is missing")));
             }
         }
         let folder = self.0.work.join(session.run_id.to_string());
@@ -144,7 +144,7 @@ impl RunAdapter for SimulatedAdapter {
             scenario: self.0.scenario,
             prompt: prompt.into(),
         })
-        .map_err(|_| Refusal::Failed("the launch line could not be written".into()))?;
+        .map_err(|_| Refusal::new("the launch line could not be written"))?;
         launch.push(b'\n');
         let root = std::env::var_os("SystemRoot");
         Ok(LaunchSpec {

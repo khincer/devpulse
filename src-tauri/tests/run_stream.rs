@@ -750,6 +750,46 @@ async fn an_automatic_denial_must_be_confirmed() {
     assert_eq!(stored.last(), Some(&error(HELPER_LOST)));
 }
 
+#[tokio::test]
+async fn slow_storage_after_a_confirmed_expiry_stays_denied() {
+    let config = SupervisorConfig {
+        approval_deadline: Duration::from_millis(300),
+        exit_limit: Duration::from_secs(1),
+        ..limits()
+    };
+    let run = Started::new(config, |script, folder| {
+        script.simulate = Some(Scenario::Normal);
+        std::fs::write(folder.join("example.txt"), "status: draft\n").unwrap();
+    });
+    let mut run = run.await;
+    // The withdrawal is not stored before the run is over.
+    let mut unsaved = None;
+    let (error, outcome) = loop {
+        let report = timeout(LONG, run.reports.recv()).await.unwrap().unwrap();
+        let withdrawn = |event: &ProviderEvent| matches!(event.payload, ApprovalWithdrawn { .. });
+        if report.events.iter().any(withdrawn) {
+            unsaved = Some(report.recorded);
+            continue;
+        }
+        let _ = report.recorded.send(Ok(()));
+        let mut error = None;
+        let mut end = None;
+        for event in report.events {
+            match event.payload {
+                ErrorReported { message } => error = Some(message),
+                StateChanged { state, outcome } => end = Some((state, outcome)),
+                _ => {}
+            }
+        }
+        if let Some(end) = end {
+            break (error, end);
+        }
+    };
+    assert!(unsaved.is_some(), "the request expired");
+    assert_eq!(outcome, (SessionState::Idle, RunOutcome::Denied));
+    assert_eq!(error, None);
+}
+
 /// Waits for a request and approves it once `delay` has passed.
 async fn approve(run: &mut Started, delay: Duration) -> Result<(), SessionError> {
     let stored = run

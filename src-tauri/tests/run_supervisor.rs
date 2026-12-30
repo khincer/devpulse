@@ -23,6 +23,8 @@ const LONG: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct Calls {
+    /// How many starts were prepared.
+    prepared: Mutex<usize>,
     /// How many processes were created.
     created: Mutex<usize>,
     finished: Mutex<Vec<Uuid>>,
@@ -33,9 +35,31 @@ struct TestAdapter {
     folder: PathBuf,
     scenario: Scenario,
     /// Every start waits here while it is prepared.
-    prepared: Barrier,
+    prepared: Arc<Barrier>,
     /// What reading any message returns.
     message: Result<(), String>,
+    /// What a prepared start runs instead of the simulator.
+    program: Option<PathBuf>,
+    /// The text of a start that is refused.
+    refuses: Option<Option<String>>,
+    /// Whether a session whose run was not launched can be continued.
+    resumable: bool,
+}
+
+impl TestAdapter {
+    fn new(calls: &Arc<Calls>, folder: &tempfile::TempDir, prepared: &Arc<Barrier>) -> Self {
+        Self {
+            calls: calls.clone(),
+            folder: folder.path().into(),
+            // It never ends by itself.
+            scenario: Scenario::Stall,
+            prepared: prepared.clone(),
+            message: Ok(()),
+            program: None,
+            refuses: None,
+            resumable: false,
+        }
+    }
 }
 
 #[async_trait]
@@ -50,7 +74,13 @@ impl RunAdapter for TestAdapter {
         prompt: &str,
         pipe: &str,
     ) -> Result<LaunchSpec, Refusal> {
+        *self.calls.prepared.lock().unwrap() += 1;
         self.prepared.wait().await;
+        if let Some(text) = &self.refuses {
+            let mut refusal = Refusal::new("a private reason");
+            refusal.text = text.clone();
+            return Err(refusal);
+        }
         let mut stdin = serde_json::to_vec(&Launch {
             helper: env!("CARGO_BIN_EXE_devpulse-approvals").into(),
             pipe: pipe.into(),
@@ -62,7 +92,10 @@ impl RunAdapter for TestAdapter {
         stdin.push(b'\n');
         let root = std::env::var_os("SystemRoot").unwrap();
         Ok(LaunchSpec {
-            program: env!("CARGO_BIN_EXE_devpulse-simulated-provider").into(),
+            program: self
+                .program
+                .clone()
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_devpulse-simulated-provider").into()),
             args: vec![],
             env: vec![("SystemRoot".into(), root)],
             cwd: self.folder.clone(),
@@ -91,6 +124,14 @@ impl RunAdapter for TestAdapter {
 
     fn finished(&self, session: &CodingSession) {
         self.calls.finished.lock().unwrap().push(session.run_id);
+    }
+
+    fn not_started(&self) -> (SessionState, Option<&'static str>) {
+        if self.resumable {
+            (SessionState::Idle, Some("It could not be started."))
+        } else {
+            (SessionState::Failed, None)
+        }
     }
 
     async fn before_input(&self) {
@@ -143,65 +184,187 @@ fn limits() -> SupervisorConfig {
     }
 }
 
+fn payloads(events: Vec<ProviderEvent>) -> Vec<SessionEventPayload> {
+    events.into_iter().map(|event| event.payload).collect()
+}
+
+fn ended(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
+    SessionEventPayload::StateChanged { state, outcome }
+}
+
+/// Lets a start that waits in `launch` be observed and continued.
+fn halted() -> Arc<Barrier> {
+    Arc::new(Barrier::new(2))
+}
+
+fn unhalted() -> Arc<Barrier> {
+    Arc::new(Barrier::new(1))
+}
+
 #[tokio::test]
 async fn two_starts_prepared_at_once_launch_one_run() {
+    for same_run in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let calls = Arc::new(Calls::default());
+        let gate = halted();
+        let adapter = TestAdapter::new(&calls, &folder, &gate);
+        let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, limits());
+        let winner = session(Uuid::new_v4());
+        let mut loser = session(winner.id);
+        if same_run {
+            loser.run_id = winner.run_id;
+        }
+
+        let first = provider.dispatch(operation(&winner, start()), winner.clone());
+        let second = async {
+            let refused = provider
+                .dispatch(operation(&loser, start()), loser.clone())
+                .await;
+            assert_eq!(refused.unwrap_err(), SessionError::Conflict);
+            assert_eq!(*calls.prepared.lock().unwrap(), 1, "the loser prepared");
+            assert!(calls.finished.lock().unwrap().is_empty());
+            gate.wait().await;
+        };
+        let both = async { tokio::join!(biased; first, second) };
+        timeout(LONG, both).await.unwrap().0.unwrap();
+
+        assert_eq!(*calls.created.lock().unwrap(), 1);
+        let live = provider.inspect_session(winner.clone()).await.unwrap();
+        assert_eq!(live.status, TruthStatus::Applied);
+        let again = provider.dispatch(operation(&loser, start()), loser.clone());
+        assert_eq!(again.await.unwrap_err(), SessionError::Conflict);
+        assert_eq!(*calls.prepared.lock().unwrap(), 1);
+
+        let stop = operation(&winner, CommandKind::Stop);
+        provider.dispatch(stop, winner.clone()).await.unwrap();
+        assert_eq!(provider.processes().unwrap(), 0);
+        // At once, so that the next run finds everything released.
+        assert_eq!(*calls.finished.lock().unwrap(), [winner.run_id]);
+        let report = timeout(LONG, reports.recv()).await.unwrap().unwrap();
+        assert_eq!(report.run_id, winner.run_id);
+        assert_eq!(*calls.finished.lock().unwrap(), [winner.run_id]);
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_preparation_frees_the_session() {
     let folder = tempfile::tempdir().unwrap();
     let calls = Arc::new(Calls::default());
-    let adapter = TestAdapter {
-        calls: calls.clone(),
-        folder: folder.path().into(),
-        scenario: Scenario::Stall,
-        // Neither start goes on until both have found the session free.
-        prepared: Barrier::new(2),
-        message: Ok(()),
-    };
-    let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, limits());
-    let first = session(Uuid::new_v4());
-    let second = session(first.id);
+    let gate = halted();
+    let adapter = TestAdapter::new(&calls, &folder, &gate);
+    let (provider, _reports) = SupervisedProvider::with_adapter(adapter, limits());
+    let session = session(Uuid::new_v4());
 
-    let both = async {
-        tokio::join!(
-            provider.dispatch(operation(&first, start()), first.clone()),
-            provider.dispatch(operation(&second, start()), second.clone()),
-        )
-    };
-    let (a, b) = timeout(LONG, both).await.unwrap();
+    let launch = provider.dispatch(operation(&session, start()), session.clone());
+    let cancelled = timeout(Duration::from_millis(100), launch).await;
 
-    let (winner, loser, refused) = match (a, b) {
-        (Ok(_), refused) => (first, second, refused),
-        (refused, Ok(_)) => (second, first, refused),
-        (a, b) => panic!("neither start won: {a:?} {b:?}"),
-    };
-    assert_eq!(refused.unwrap_err(), SessionError::Conflict);
-    assert_eq!(*calls.created.lock().unwrap(), 1);
-    assert_eq!(*calls.finished.lock().unwrap(), [loser.run_id]);
-    let live = provider.inspect_session(winner.clone()).await.unwrap();
-    assert_eq!(live.status, TruthStatus::Applied);
+    assert!(cancelled.is_err());
+    assert_eq!(*calls.prepared.lock().unwrap(), 1);
+    // What `launch` created is its own to remove.
+    assert!(calls.finished.lock().unwrap().is_empty());
+    let gone = provider.inspect_session(session.clone()).await.unwrap();
+    assert_eq!(gone.status, TruthStatus::PermissionUnavailable);
+    let launch = provider.dispatch(operation(&session, start()), session.clone());
+    // The gate still counts the cancelled start, so this one passes.
+    let launched = timeout(LONG, launch).await.unwrap();
+    let running = ended(SessionState::Running, RunOutcome::None);
+    assert_eq!(payloads(launched.unwrap()), [running]);
+}
 
-    let stop = operation(&winner, CommandKind::Stop);
-    provider.dispatch(stop, winner.clone()).await.unwrap();
+#[tokio::test]
+async fn a_session_that_is_only_prepared_can_be_stopped_but_not_answered() {
+    let folder = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Calls::default());
+    let gate = halted();
+    let adapter = TestAdapter::new(&calls, &folder, &gate);
+    let (provider, _reports) = SupervisedProvider::with_adapter(adapter, limits());
+    let session = session(Uuid::new_v4());
+    let cancelled = [ended(SessionState::Interrupted, RunOutcome::Cancelled)];
+
+    let launch = provider.dispatch(operation(&session, start()), session.clone());
+    let act = async {
+        let prepared = provider.inspect_session(session.clone()).await.unwrap();
+        assert_eq!(prepared.status, TruthStatus::Applied);
+        assert_eq!(provider.processes().unwrap(), 0);
+        let reply = CommandKind::Reply {
+            approval_id: Uuid::new_v4(),
+            expected_revision: 1,
+            decision: Decision::Once,
+        };
+        let answered = provider.dispatch(operation(&session, reply), session.clone());
+        assert_eq!(answered.await.unwrap_err(), SessionError::Conflict);
+        // A stop for an earlier run of the session leaves this one alone.
+        let mut earlier = session.clone();
+        earlier.run_id = Uuid::new_v4();
+        let stop = provider.dispatch(operation(&earlier, CommandKind::Stop), earlier.clone());
+        assert_eq!(payloads(stop.await.unwrap()), cancelled);
+        let prepared = provider.inspect_session(session.clone()).await.unwrap();
+        assert_eq!(prepared.status, TruthStatus::Applied);
+        let stop = provider.dispatch(operation(&session, CommandKind::Stop), session.clone());
+        assert_eq!(payloads(stop.await.unwrap()), cancelled);
+    };
+    let both = async { tokio::join!(biased; launch, act) };
+    let (launched, ()) = timeout(LONG, both).await.unwrap();
+
+    assert_eq!(payloads(launched.unwrap()), cancelled);
+    assert_eq!(*calls.created.lock().unwrap(), 0);
     assert_eq!(provider.processes().unwrap(), 0);
-    // The end is reported once the run is finished.
-    let report = timeout(LONG, reports.recv()).await.unwrap().unwrap();
-    assert_eq!(report.run_id, winner.run_id);
-    assert_eq!(
-        *calls.finished.lock().unwrap(),
-        [loser.run_id, winner.run_id]
-    );
+}
+
+#[tokio::test]
+async fn a_run_that_was_not_launched_ends_as_its_provider_chooses() {
+    let error = |message: &str| SessionEventPayload::ErrorReported {
+        message: message.into(),
+    };
+    let failed = ended(SessionState::Failed, RunOutcome::Failed);
+    let resumable = ended(SessionState::Idle, RunOutcome::Failed);
+    let shown = Some("Too many runs.".to_string());
+    for (refuses, can_resume, expected) in [
+        (Some(None), false, vec![failed.clone()]),
+        (
+            Some(shown.clone()),
+            false,
+            vec![error("Too many runs."), failed.clone()],
+        ),
+        (
+            Some(shown),
+            true,
+            vec![error("Too many runs."), resumable.clone()],
+        ),
+        // The process could not be created.
+        (None, false, vec![failed]),
+        (
+            None,
+            true,
+            vec![error("It could not be started."), resumable],
+        ),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let calls = Arc::new(Calls::default());
+        let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
+        let prepared = refuses.is_none();
+        adapter.refuses = refuses;
+        adapter.resumable = can_resume;
+        adapter.program = Some(folder.path().join("missing.exe"));
+        let (provider, _reports) = SupervisedProvider::with_adapter(adapter, limits());
+        let session = session(Uuid::new_v4());
+        // Twice, because the first must not keep the session.
+        for attempt in 1..=2 {
+            let launch = provider.dispatch(operation(&session, start()), session.clone());
+            assert_eq!(payloads(launch.await.unwrap()), expected);
+            // A refused start has removed its own work.
+            let finished = if prepared { attempt } else { 0 };
+            assert_eq!(calls.finished.lock().unwrap().len(), finished);
+        }
+    }
 }
 
 #[tokio::test]
 async fn a_message_the_adapter_rejects_ends_the_run() {
     let folder = tempfile::tempdir().unwrap();
     let calls = Arc::new(Calls::default());
-    let adapter = TestAdapter {
-        calls: calls.clone(),
-        folder: folder.path().into(),
-        // It never ends by itself.
-        scenario: Scenario::Stall,
-        prepared: Barrier::new(1),
-        message: Err("not supported".into()),
-    };
+    let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
+    adapter.message = Err("not supported".into());
     let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, limits());
     let session = session(Uuid::new_v4());
     provider
