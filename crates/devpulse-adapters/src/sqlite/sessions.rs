@@ -1,4 +1,4 @@
-use super::SqliteProjectRepository;
+use super::{SqliteProjectRepository, erasure::ErasingWrite};
 use async_trait::async_trait;
 use devpulse_core::*;
 use sqlx::{Row, SqliteConnection};
@@ -339,7 +339,8 @@ async fn append(
             close_approval(c, s, *approval_id, ApprovalState::Unavailable).await?;
         }
         SessionEventPayload::ConversationStarted => {
-            // Every run of a conversation confirms it again; only the first is news.
+            // Every run of a conversation confirms it again. Only the first is news, and the
+            // ID of a later one is not stored.
             if s.conversation_started {
                 return Ok(());
             }
@@ -410,7 +411,7 @@ impl SessionRepository for SqliteProjectRepository {
         root: String,
         disclosure_version: i64,
     ) -> Result<Option<SessionGrant>, SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let r = sqlx::query("SELECT trusted,root_path FROM projects WHERE id=?")
             .bind(p.to_string())
             .fetch_optional(&mut *tx)
@@ -682,7 +683,7 @@ impl SessionRepository for SqliteProjectRepository {
         events: Vec<ProviderEvent>,
         now: String,
     ) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let mut o = operation(&mut tx, id).await?;
         if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
             return Err(SessionError::Conflict);
@@ -702,7 +703,7 @@ impl SessionRepository for SqliteProjectRepository {
         events: Vec<ProviderEvent>,
         now: String,
     ) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let row: Option<String> =
             sqlx::query_scalar("SELECT payload FROM coding_sessions WHERE id=?")
                 .bind(id.to_string())
@@ -715,6 +716,11 @@ impl SessionRepository for SqliteProjectRepository {
         }
         for e in events {
             if recorded(&mut tx, &e).await? {
+                continue;
+            }
+            // A repeated start was skipped the first time too, so its ID is not in the log and
+            // it can only be recognized by what it says, even after the run has settled.
+            if s.conversation_started && e.payload == SessionEventPayload::ConversationStarted {
                 continue;
             }
             if s.state.is_settled() {
@@ -744,7 +750,7 @@ impl SessionRepository for SqliteProjectRepository {
         Ok(())
     }
     async fn cancel_prepared(&self, id: Uuid, now: String) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let mut o = operation(&mut tx, id).await?;
         if o.state != CommandState::Prepared {
             return Err(SessionError::Conflict);
@@ -754,7 +760,7 @@ impl SessionRepository for SqliteProjectRepository {
         Ok(())
     }
     async fn mark_not_dispatched(&self, id: Uuid, now: String) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let mut o = operation(&mut tx, id).await?;
         if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
             return Err(SessionError::Conflict);
@@ -766,7 +772,7 @@ impl SessionRepository for SqliteProjectRepository {
         Ok(())
     }
     async fn mark_uncertain(&self, id: Uuid, now: String) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let mut o = operation(&mut tx, id).await?;
         if !matches!(o.state, CommandState::Dispatching | CommandState::Unknown) {
             return Err(SessionError::Conflict);
@@ -817,7 +823,7 @@ impl SessionRepository for SqliteProjectRepository {
         truth: ProviderTruth,
         now: String,
     ) -> Result<(), SessionError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         let mut s: CodingSession = dec(sqlx::query_scalar(
             "SELECT payload FROM coding_sessions WHERE id=?",
         )
@@ -874,6 +880,8 @@ impl SessionRepository for SqliteProjectRepository {
             .into_iter()
             .map(with_detail)
             .collect::<Result<_, _>>()?;
+        // Ended here, because a forgotten reader would keep deleted text in the log.
+        tx.commit().await.map_err(er)?;
         Ok(SessionSnapshot {
             session: s,
             approvals,
@@ -981,6 +989,8 @@ impl SessionRepository for SqliteProjectRepository {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // Ended here, because a forgotten reader would keep deleted text in the log.
+        tx.commit().await.map_err(er)?;
         let has_more = prompts.len() > limit as usize;
         prompts.truncate(limit as usize);
         Ok(SessionPromptPage { prompts, has_more })
@@ -1014,33 +1024,46 @@ impl SessionRepository for SqliteProjectRepository {
     }
     async fn delete_session(&self, p: Uuid, id: Uuid) -> Result<(), SessionError> {
         // The write lock keeps the session from being resumed between the check and the delete.
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
         if !session(&mut tx, p, id).await?.state.is_settled() {
             return Err(SessionError::Conflict);
         }
         delete(&mut tx, &id.to_string()).await?;
+        tx.sessions_removed();
         tx.commit().await.map_err(er)
     }
     async fn delete_expired_claude_sessions(&self, before: String) -> Result<u64, SessionError> {
         let before = chrono::DateTime::parse_from_rfc3339(&before)
             .map_err(|_| SessionError::InvalidInput)?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(er)?;
-        let sessions: Vec<(String, String)> = sqlx::query_as("SELECT s.payload,(SELECT json_extract(e.payload,'$.occurred_at') FROM session_events e WHERE e.session_id=s.id ORDER BY e.seq DESC LIMIT 1) FROM coding_sessions s WHERE json_extract(s.payload,'$.provider')=?")
+        let mut tx = ErasingWrite::begin(&self.pool).await.map_err(er)?;
+        // SQL that reads broken JSON fails as a whole, so each value is checked first.
+        let sessions: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT s.id,s.payload,(SELECT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.occurred_at') END FROM session_events e WHERE e.session_id=s.id ORDER BY e.seq DESC LIMIT 1) FROM coding_sessions s WHERE CASE WHEN json_valid(s.payload) THEN json_extract(s.payload,'$.provider')=? ELSE 1 END")
             .bind(SessionProviderKind::Claude.as_str())
             .fetch_all(&mut *tx)
             .await
             .map_err(er)?;
-        let mut deleted = 0;
-        for (payload, last_event) in sessions {
-            let s: CodingSession = dec(payload)?;
-            let last_event = chrono::DateTime::parse_from_rfc3339(&last_event)
-                .map_err(|_| SessionError::Storage)?;
-            if s.state.is_settled() && last_event < before {
-                delete(&mut tx, &s.id.to_string()).await?;
+        let (mut deleted, mut unreadable) = (0, 0);
+        for (id, payload, last_event) in sessions {
+            let session = dec::<CodingSession>(payload).ok();
+            let last_event =
+                last_event.and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok());
+            let (Some(session), Some(last_event)) = (session, last_event) else {
+                unreadable += 1;
+                continue;
+            };
+            if session.state.is_settled() && last_event < before {
+                delete(&mut tx, &id).await?;
+                tx.sessions_removed();
                 deleted += 1;
             }
         }
         tx.commit().await.map_err(er)?;
+        if unreadable > 0 {
+            tracing::warn!(
+                unreadable,
+                "Some sessions could not be read and were not expired"
+            );
+        }
         Ok(deleted)
     }
 }

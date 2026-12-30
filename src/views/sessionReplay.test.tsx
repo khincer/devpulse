@@ -101,6 +101,16 @@ it.each<SessionEvent["payload"]>([
   expect(closed.detail).toBeNull();
 });
 
+it("closes a Claude request that arrived as an event when the outcome is unknown", () => {
+  const current = snapshot();
+  current.session.provider = "claude";
+  const next = reduceSessionEvents(current, [
+    event("9007199254740993", { type: "approval_asked", approval }),
+    event("9007199254740994", { type: "state_changed", state: "unknown", outcome: "unknown" }),
+  ]);
+  expect(next.approvals.map((item) => item.state)).toEqual(["unavailable"]);
+});
+
 it("remembers that the conversation exists", () => {
   const next = reduceSessionEvents(snapshot([detailed]), [event("9007199254740993", { type: "conversation_started" })]);
   expect(next.session).toMatchObject({ conversation_started: true, state: "running" });

@@ -135,6 +135,17 @@ async fn withdrawing_one_consent_leaves_the_other_and_its_approval() {
 }
 
 #[tokio::test]
+async fn granting_consent_again_closes_what_the_old_consent_asked() {
+    let f = Fixture::new().await;
+    let session = f.start(&f.service(ScriptedProvider::durable())).await;
+    assert_eq!(f.repo.list_approvals().await.unwrap().len(), 1);
+    assert_ne!(allow(&f, Simulation).await.generation, f.grant.generation);
+    let after = f.snapshot(session.id).await;
+    assert_eq!(after.approvals[0].state, ApprovalState::Unavailable);
+    assert!(f.repo.list_approvals().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_session_stays_with_the_provider_that_created_it() {
     let f = Fixture::new().await;
     allow(&f, Claude).await;

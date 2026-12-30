@@ -14,6 +14,8 @@ use sqlx::{
 };
 use uuid::Uuid;
 
+use erasure::{ErasingWrite, empty_log};
+
 const PROJECT_NOTE_LIMIT: usize = 2_000;
 const SHARED_AGENT_PROJECT_FETCH_LIMIT: u32 = 51; // A 50-project page plus a lookahead row.
 
@@ -54,7 +56,10 @@ impl SqliteProjectRepository {
                 .filename(path)
                 .create_if_missing(true)
                 .foreign_keys(true)
-                .journal_mode(SqliteJournalMode::Wal),
+                .journal_mode(SqliteJournalMode::Wal)
+                // Sessions hold prompts and file content that must be gone once deleted. FAST
+                // would leave it in freed pages.
+                .pragma("secure_delete", "ON"),
         )
         .await
         .map_err(storage)?;
@@ -62,6 +67,8 @@ impl SqliteProjectRepository {
             .run(&pool)
             .await
             .map_err(|_| CoreError::Storage)?;
+        // A reader may have kept deleted text in the log when it was removed.
+        empty_log(&pool.connect_options()).await;
         Ok(Self { pool })
     }
 
@@ -295,14 +302,15 @@ impl ProjectRepository for SqliteProjectRepository {
 
     async fn relocate_project(&self, id: Uuid, root: &Path) -> Result<Project, CoreError> {
         let root = root.to_str().ok_or(CoreError::InvalidProjectFolder)?;
-        sqlx::query_as(
+        let mut transaction = ErasingWrite::begin(&self.pool).await.map_err(storage)?;
+        let project = sqlx::query_as(
             "UPDATE projects
              SET trusted = CASE WHEN root_path = ?1 THEN trusted ELSE 0 END, root_path = ?1
              WHERE id = ?2 RETURNING id, name, root_path, trusted",
         )
         .bind(root)
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(|error| {
             if error
@@ -315,16 +323,14 @@ impl ProjectRepository for SqliteProjectRepository {
             }
         })?
         .map(decode_project)
-        .ok_or(CoreError::ProjectNotFound)?
+        .ok_or(CoreError::ProjectNotFound)??;
+        transaction.commit().await.map_err(storage)?;
+        Ok(project)
     }
 
     async fn remove_project(&self, id: Uuid) -> Result<(), CoreError> {
         // The write lock keeps a session from starting between the check and the delete.
-        let mut transaction = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
+        let mut transaction = ErasingWrite::begin(&self.pool).await.map_err(storage)?;
         let sessions: Vec<String> =
             sqlx::query_scalar("SELECT payload FROM coding_sessions WHERE project_id = ?")
                 .bind(id.to_string())
@@ -346,20 +352,24 @@ impl ProjectRepository for SqliteProjectRepository {
         if removed.rows_affected() == 0 {
             return Err(CoreError::ProjectNotFound);
         }
+        transaction.sessions_removed();
         transaction.commit().await.map_err(storage)
     }
 
     async fn set_trust(&self, id: Uuid, trusted: bool) -> Result<Project, CoreError> {
-        sqlx::query_as(
+        let mut transaction = ErasingWrite::begin(&self.pool).await.map_err(storage)?;
+        let project = sqlx::query_as(
             "UPDATE projects SET trusted = ? WHERE id = ? RETURNING id, name, root_path, trusted",
         )
         .bind(trusted)
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await
         .map_err(storage)?
         .map(decode_project)
-        .ok_or(CoreError::ProjectNotFound)?
+        .ok_or(CoreError::ProjectNotFound)??;
+        transaction.commit().await.map_err(storage)?;
+        Ok(project)
     }
 
     async fn insert_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), CoreError> {
@@ -723,6 +733,7 @@ fn storage(_: sqlx::Error) -> CoreError {
     CoreError::Storage
 }
 
+mod erasure;
 mod planning;
 
 mod sessions;

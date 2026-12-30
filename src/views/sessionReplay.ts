@@ -38,9 +38,10 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
         next.approvals = next.approvals.map((item) =>
           item.state === "pending" ? close(item, "unavailable") : item);
       } else if (payload.state === "unknown") {
-        // Nobody can answer now, so storage has already deleted any proposed change.
+        // Nobody can answer now, so storage has already deleted any proposed change. A Claude
+        // request that arrived as an event never had one here, but is closed all the same.
         next.approvals = next.approvals.map((item) =>
-          item.state === "pending" && item.detail ? close(item, "unavailable") : item);
+          item.state === "pending" && (item.detail || session.provider === "claude") ? close(item, "unavailable") : item);
       }
     } else if (payload.type === "approval_asked") {
       const { approval } = payload;

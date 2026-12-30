@@ -274,6 +274,7 @@ async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts(
         "coding_sessions",
         "session_commands",
         "session_events",
+        "session_approval_details",
         "session_approvals",
         "task_session_links",
     ] {

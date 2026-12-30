@@ -50,8 +50,16 @@ impl Live {
 
     /// A Claude session that waits for a request which shows a change.
     async fn waiting(&self) -> (CodingSession, ProviderEvent) {
+        self.waiting_with(SECRET).await
+    }
+
+    /// Like [`Self::waiting`], for a change that contains this text.
+    async fn waiting_with(&self, text: &str) -> (CodingSession, ProviderEvent) {
         let session = self.f.start(&self.service).await;
-        let ask = asked(&session, "change", Some(detail()));
+        let mut change = detail();
+        change.before = Some(format!("old {text}"));
+        change.after = format!("new {text}");
+        let ask = asked(&session, "change", Some(change));
         self.ingest(&session, ask.clone()).await.unwrap();
         (session, ask)
     }
@@ -72,6 +80,54 @@ impl Live {
             .fetch_one(&self.pool)
             .await
             .unwrap()
+    }
+
+    async fn answer(&self, ask: &ProviderEvent) {
+        let answer = reply(request(ask), Decision::Once);
+        self.f
+            .run(&self.service, ask.session_id, answer)
+            .await
+            .unwrap();
+    }
+
+    /// Whether the text is anywhere in the database files, even in space that is free to reuse.
+    fn on_disk(&self, text: &str) -> bool {
+        ["sessions.db", "sessions.db-wal"].iter().any(|file| {
+            let bytes = std::fs::read(self.f.dir.path().join(file)).unwrap();
+            bytes.windows(text.len()).any(|w| w == text.as_bytes())
+        })
+    }
+
+    /// Another trusted project with its own task and consent for Claude.
+    async fn second_project(&self) -> (Uuid, Uuid, Uuid) {
+        let (project, root) = (Uuid::new_v4(), "D:/second");
+        let repo = &self.f.repo;
+        repo.insert_project(&Project {
+            id: project,
+            name: "Second".into(),
+            root_path: root.into(),
+            trusted: true,
+        })
+        .await
+        .unwrap();
+        let input = TaskInput {
+            title: "Task".into(),
+            details: String::new(),
+            status: TaskStatus::Todo,
+            due_date: None,
+            milestone_id: None,
+            reminder: None,
+        };
+        let task = repo
+            .save_project_task(project, None, None, input, now())
+            .await
+            .unwrap();
+        let version = CLAUDE_DISCLOSURE_VERSION;
+        let grant = repo
+            .set_grant(project, Claude, true, root.into(), version)
+            .await
+            .unwrap();
+        (project, task.id, grant.unwrap().generation)
     }
 
     async fn details(&self) -> i64 {
@@ -667,6 +723,262 @@ async fn expiry_deletes_only_settled_claude_sessions() {
         4
     );
     assert_eq!(live.details().await, 1);
+}
+
+#[tokio::test]
+async fn deleted_text_is_erased_from_the_database_files() {
+    let live = Live::new().await;
+    let (_, ask) = live.waiting().await;
+    assert!(live.on_disk(SECRET), "the text must be findable");
+    live.answer(&ask).await;
+    assert!(!live.on_disk(SECRET), "answered");
+
+    // Also when the text has already moved from the write-ahead log to the main file.
+    let (session, ask) = live.waiting().await;
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(&live.pool)
+        .await
+        .unwrap();
+    assert!(live.on_disk(SECRET));
+    let gone = event(&session, withdrawn(&ask, WithdrawnReason::Expired));
+    live.ingest(&session, gone).await.unwrap();
+    assert!(!live.on_disk(SECRET), "withdrawn");
+    live.stop(&session).await;
+
+    live.waiting().await;
+    assert!(live.on_disk(SECRET));
+    live.f.repo.set_trust(live.f.project, false).await.unwrap();
+    assert!(!live.on_disk(SECRET), "untrusted");
+}
+
+#[tokio::test]
+async fn moving_a_project_erases_its_details() {
+    let live = Live::new().await;
+    live.waiting().await;
+    assert!(live.on_disk(SECRET));
+    let moved = tempfile::tempdir().unwrap();
+    live.f
+        .repo
+        .relocate_project(live.f.project, moved.path())
+        .await
+        .unwrap();
+    assert_eq!(live.details().await, 0);
+    assert!(!live.on_disk(SECRET));
+}
+
+#[tokio::test]
+async fn deleting_sessions_or_their_project_erases_prompts_and_details() {
+    const PROMPT: &str = "prompt-51d0e2-private";
+    let live = Live::new().await;
+    let f = &live.f;
+    let prepare = async || {
+        let (session, _) = live.waiting().await;
+        live.stop(&session).await;
+        f.run(&live.service, session.id, resume(PROMPT))
+            .await
+            .unwrap();
+        live.stop(&session).await;
+        assert!(live.on_disk(PROMPT), "the prompt must be findable");
+        session.id
+    };
+    let session = prepare().await;
+    f.repo.delete_session(f.project, session).await.unwrap();
+    assert!(!live.on_disk(PROMPT) && !live.on_disk(SECRET), "deleted");
+
+    prepare().await;
+    let later = "2027-01-01T00:00:00Z".to_owned();
+    assert_eq!(f.repo.delete_expired_claude_sessions(later).await, Ok(1));
+    assert!(!live.on_disk(PROMPT) && !live.on_disk(SECRET), "expired");
+
+    prepare().await;
+    f.repo.remove_project(f.project).await.unwrap();
+    assert_eq!(live.details().await, 0);
+    assert!(!live.on_disk(PROMPT) && !live.on_disk(SECRET), "removed");
+}
+
+#[tokio::test]
+async fn a_reader_delays_erasing_but_never_the_answer() {
+    let live = Live::new().await;
+    let (_, ask) = live.waiting_with("first-text").await;
+    let mut reader = live.pool.begin().await.unwrap();
+    sqlx::query("SELECT COUNT(*) FROM session_approval_details")
+        .fetch_one(&mut *reader)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    live.answer(&ask).await;
+    // Well under the five seconds that a connection normally waits for a lock.
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(live.shown(&ask).await.state, ApprovalState::Resolved);
+    assert!(live.on_disk("first-text"), "the reader still needs it");
+
+    reader.rollback().await.unwrap();
+    let (_, next) = live.waiting_with("second-text").await;
+    live.answer(&next).await;
+    assert!(!live.on_disk("first-text") && !live.on_disk("second-text"));
+}
+
+#[tokio::test]
+async fn opening_the_database_erases_what_a_reader_kept() {
+    let live = Live::new().await;
+    let (_, ask) = live.waiting().await;
+    let mut reader = live.pool.begin().await.unwrap();
+    sqlx::query("SELECT COUNT(*) FROM session_approval_details")
+        .fetch_one(&mut *reader)
+        .await
+        .unwrap();
+    live.answer(&ask).await;
+    reader.rollback().await.unwrap();
+    assert!(live.on_disk(SECRET));
+    let path = live.f.dir.path().join("sessions.db");
+    SqliteProjectRepository::open(&path).await.unwrap();
+    assert!(!live.on_disk(SECRET));
+}
+
+#[tokio::test]
+async fn a_restart_closes_a_waiting_request_and_deletes_its_detail() {
+    let live = Live::new().await;
+    let (session, ask) = live.waiting().await;
+    // A new process knows nothing about the runs of the old one.
+    let provider = ScriptedProvider::default();
+    provider.script(|s| s.claude = true);
+    let service = SessionService::awaiting_recovery(live.f.repo.clone(), provider);
+    service.recover(now()).await.unwrap();
+    let after = live.f.snapshot(session.id).await.session;
+    assert_eq!(after.state, SessionState::Interrupted);
+    assert_eq!(live.shown(&ask).await.state, ApprovalState::Unavailable);
+    assert_eq!(live.details().await, 0);
+    assert!(!live.on_disk(SECRET));
+}
+
+#[tokio::test]
+async fn a_late_conversation_start_is_skipped_only_when_already_marked() {
+    let live = Live::new().await;
+    for marked in [true, false] {
+        let session = live.f.start(&live.service).await;
+        let started = event(&session, SessionEventPayload::ConversationStarted);
+        let repeated = event(&session, SessionEventPayload::ConversationStarted);
+        if marked {
+            for e in [&started, &repeated] {
+                live.ingest(&session, e.clone()).await.unwrap();
+            }
+        }
+        live.stop(&session).await;
+        let before = live.f.snapshot(session.id).await;
+        let expected = if marked {
+            Ok(())
+        } else {
+            Err(SessionError::Conflict)
+        };
+        for e in [started, repeated] {
+            assert_eq!(live.ingest(&session, e).await, expected);
+        }
+        assert_eq!(live.f.snapshot(session.id).await, before);
+    }
+}
+
+#[tokio::test]
+async fn unreadable_rows_do_not_stop_expiry() {
+    let live = Live::new().await;
+    let mut ended = vec![];
+    for _ in 0..5 {
+        let session = live.f.start(&live.service).await;
+        live.stop(&session).await;
+        ended.push(session.id.to_string());
+    }
+    for (sql, id) in [
+        (
+            "UPDATE coding_sessions SET payload='broken' WHERE id=?",
+            &ended[0],
+        ),
+        (
+            "UPDATE coding_sessions SET payload=json_remove(payload,'$.state') WHERE id=?",
+            &ended[1],
+        ),
+        (
+            "UPDATE session_events SET payload='broken' WHERE session_id=?",
+            &ended[2],
+        ),
+        (
+            "UPDATE session_events SET payload=json_set(payload,'$.occurred_at','soon') WHERE session_id=?",
+            &ended[3],
+        ),
+    ] {
+        sqlx::query(sql).bind(id).execute(&live.pool).await.unwrap();
+    }
+    let later = "2027-01-01T00:00:00Z".to_owned();
+    let deleted = live.f.repo.delete_expired_claude_sessions(later).await;
+    assert_eq!(deleted, Ok(1));
+    let mut left: Vec<String> = sqlx::query_scalar("SELECT id FROM coding_sessions")
+        .fetch_all(&live.pool)
+        .await
+        .unwrap();
+    left.sort();
+    ended.pop();
+    ended.sort();
+    assert_eq!(left, ended);
+}
+
+#[tokio::test]
+async fn deletion_and_expiry_leave_another_project_alone() {
+    let live = Live::new().await;
+    let repo = &live.f.repo;
+    let (second, task, generation) = live.second_project().await;
+    let recent = || "2026-12-23T12:00:00Z".to_owned();
+    let kind = start("Explain");
+    let key = Uuid::new_v4();
+    let operation = repo
+        .prepare(
+            second,
+            Claude,
+            None,
+            Some(task),
+            key,
+            generation,
+            kind,
+            recent(),
+        )
+        .await
+        .unwrap();
+    let other = repo.snapshot(second, operation.session_id).await.unwrap();
+    let ended = event(
+        &other.session,
+        state(SessionState::Idle, RunOutcome::Succeeded),
+    );
+    repo.ingest(
+        other.session.id,
+        other.session.run_id,
+        vec![ended],
+        recent(),
+    )
+    .await
+    .unwrap();
+    let read = async || {
+        let snapshot = repo.snapshot(second, other.session.id).await.unwrap();
+        let prompts = repo.prompts(second, other.session.id, None, 10).await;
+        let mut cursor = snapshot.cursor.clone();
+        cursor.after_seq = "0".into();
+        let events = repo.page(second, cursor, 100).await.unwrap().events;
+        (snapshot.session, prompts.unwrap(), events)
+    };
+    let before = read().await;
+
+    let session = live.f.start(&live.service).await;
+    live.stop(&session).await;
+    assert_eq!(
+        repo.delete_session(live.f.project, other.session.id).await,
+        Err(SessionError::NotFound)
+    );
+    repo.delete_session(live.f.project, session.id)
+        .await
+        .unwrap();
+    assert_eq!(read().await, before);
+
+    let session = live.f.start(&live.service).await;
+    live.stop(&session).await;
+    let limit = "2026-12-23T00:00:00Z".to_owned();
+    assert_eq!(repo.delete_expired_claude_sessions(limit).await, Ok(1));
+    assert_eq!(read().await, before);
 }
 
 #[test]
