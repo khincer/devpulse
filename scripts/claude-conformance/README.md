@@ -30,8 +30,8 @@ Run it again for every new CLI version.
 
 - The CLI gets only the variables Devpulse will pass, with every home variable
   pointing into the fake home. `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` are
-  added for the test. Node adds `LOGONSERVER`, `USERDOMAIN` and `USERNAME` on
-  Windows.
+  added for the test. Node would also add `LOGONSERVER`, `USERDOMAIN` and
+  `USERNAME` on Windows, so the runner removes them from its own environment.
 - Fixtures are built in `.conformance-runs/` at the repository root (ignored by
   Git) and removed after the run.
 - A launch that takes over 45 seconds has its process tree killed by ID.

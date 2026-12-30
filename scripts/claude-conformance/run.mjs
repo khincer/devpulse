@@ -55,7 +55,13 @@ function findGit() {
   return path.join(folder, 'git.exe');
 }
 
-/** Only what Devpulse passes to Claude Code, with every home variable faked. */
+// Node adds these to every child on Windows if it has them itself. Devpulse does not pass them.
+for (const name of ['LOGONSERVER', 'USERDOMAIN', 'USERNAME']) delete process.env[name];
+
+/**
+ * Only what Devpulse passes to Claude Code, with every home variable faked. Keep it equal to
+ * `child_environment` in `src-tauri/src/claude_cli.rs`.
+ */
 function environment(home, { withoutGitOverride = false } = {}) {
   const { SystemRoot, SystemDrive, windir, TEMP, TMP } = process.env;
   const system = path.join(SystemRoot, 'System32');

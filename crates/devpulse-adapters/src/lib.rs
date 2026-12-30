@@ -17,6 +17,8 @@ mod toolchain;
 
 pub use deployment::CliDeploymentProvider;
 pub use folders::LocalProjectRoot;
+#[cfg(windows)]
+pub use folders::local_drive;
 pub use git::GitInspector;
 pub use github_activity::{get_actions_run_detail, get_project_activity};
 pub use github_pull_requests::{list_open_pull_requests, pull_request_url};
