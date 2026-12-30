@@ -94,7 +94,7 @@ impl ProcessJob {
     }
 
     /// Descendants started after this belong to the job too.
-    pub(crate) fn assign(&self, process: RawHandle) -> io::Result<()> {
+    fn assign(&self, process: RawHandle) -> io::Result<()> {
         // SAFETY: The caller passes the live handle of a process it owns.
         succeeded(unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) })
     }

@@ -25,6 +25,8 @@ mod pull_requests;
 mod reminder_dispatch;
 #[cfg(windows)]
 pub mod run_stream;
+#[cfg(windows)]
+pub mod run_supervisor;
 mod runtime;
 mod session_runtime;
 #[cfg(windows)]

@@ -1,0 +1,723 @@
+//! Supervises one process per run, for any provider that runs as a command-line program: its
+//! job, its private approval pipe, its one-time approvals, stopping it and saving what it
+//! reports. What is specific to a provider comes from its [`RunAdapter`].
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsString,
+    fs::File,
+    io,
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use devpulse_core::*;
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::windows::named_pipe::NamedPipeServer,
+    process::{Child, ChildStdin, ChildStdout, Command},
+    sync::{mpsc, oneshot, watch},
+    time::{sleep, timeout},
+};
+use uuid::Uuid;
+
+use crate::{
+    approval_ipc::{Answer, ApprovalEndpoint, ApprovalRequest, answer, receive},
+    approval_request::Shown,
+    process_job::ProcessJob,
+};
+
+const OUTPUT_LIMIT: usize = 256 * 1024;
+/// Between attempts to report what a run did or how it ended, while Devpulse cannot save it.
+const REPORT_RETRY: Duration = Duration::from_secs(2);
+
+/// The process to start for a run.
+pub struct LaunchSpec {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    /// The whole environment. Nothing is inherited from Devpulse.
+    pub env: Vec<(OsString, OsString)>,
+    pub cwd: PathBuf,
+    /// Written once the process exists, then closed.
+    pub stdin: Vec<u8>,
+    /// Kept open until the process exists.
+    pub held: Vec<File>,
+}
+
+/// Why a run was not launched.
+pub enum Refusal {
+    /// Definite: nothing was launched. The reason is logged, so it must not contain session
+    /// content or private paths.
+    Failed(String),
+}
+
+impl From<io::Error> for Refusal {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+/// What is known about a run when it ends.
+#[derive(Default)]
+pub struct RunFacts {
+    /// Everything the process printed. Absent while it runs, and when it was too much, could
+    /// not be read or cannot be trusted.
+    pub output: Option<Vec<u8>>,
+    /// Whether any request was denied.
+    pub denied: bool,
+}
+
+/// What is specific to one provider. It never starts, stops or approves anything itself.
+#[async_trait]
+pub trait RunAdapter: Send + Sync + 'static {
+    fn kind(&self) -> SessionProviderKind;
+
+    /// Prepares the run without starting it. It can be dropped at any await, and it removes
+    /// what it created if it refuses.
+    async fn launch(
+        &self,
+        session: &CodingSession,
+        prompt: &str,
+        pipe: &str,
+    ) -> Result<LaunchSpec, Refusal>;
+
+    /// Reads one message of the output as activity to show. An error ends the run; it is
+    /// logged, so it must not contain session content.
+    fn message(
+        &self,
+        run: &mut RunFacts,
+        message: &Value,
+    ) -> Result<Vec<SessionEventPayload>, String>;
+
+    /// Decides whether a request can be shown to the user completely. The error is the reason
+    /// for denying it.
+    fn present(
+        &self,
+        session: &CodingSession,
+        request: &ApprovalRequest,
+    ) -> Result<Shown, &'static str>;
+
+    /// How the run ended, with an error to show the user if there is one.
+    fn ended(
+        &self,
+        facts: &RunFacts,
+        code: Option<i32>,
+        stderr: &str,
+    ) -> (SessionState, RunOutcome, Option<String>);
+
+    /// Called when a prepared run is over and none of its processes are left.
+    fn finished(&self, _session: &CodingSession) {}
+
+    /// Waits after the process exists, before it is told what to do. For test scenarios.
+    async fn before_input(&self) {}
+
+    /// Whether to serve another request after an exchange. For test scenarios.
+    fn keep_serving(&self) -> bool {
+        true
+    }
+}
+
+pub struct SupervisorConfig {
+    pub approval_deadline: Duration,
+    /// How long ended processes may take to be confirmed gone.
+    pub exit_limit: Duration,
+}
+
+/// Something a run did by itself. The run waits until `recorded` says whether it was stored.
+pub type Reports = mpsc::Receiver<RunReport>;
+
+pub struct SupervisedProvider<A: RunAdapter>(Arc<Supervisor<A>>);
+
+struct Supervisor<A> {
+    adapter: A,
+    config: SupervisorConfig,
+    reports: mpsc::Sender<RunReport>,
+    /// The runs whose processes are not confirmed gone, by session.
+    runs: Mutex<HashMap<Uuid, Arc<Run>>>,
+}
+
+struct Run {
+    id: Uuid,
+    session_id: Uuid,
+    project_id: Uuid,
+    /// As it was when the run started.
+    session: CodingSession,
+    job: ProcessJob,
+    pending: Mutex<Option<Pending>>,
+    denied: AtomicBool,
+    /// Set when an approval may have ended differently for Devpulse and the provider. What
+    /// the provider reports afterwards cannot be trusted.
+    uncertain: AtomicBool,
+    over: watch::Sender<bool>,
+}
+
+/// The one request that waits for the user. Whoever takes it decides how it ends.
+struct Pending {
+    approval_id: Uuid,
+    decide: oneshot::Sender<(Decision, oneshot::Sender<bool>)>,
+}
+
+/// Ends the processes unless the start completed, so dropping a start cannot orphan them.
+struct Unfinished<'a>(Option<&'a Run>);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(run) = self.0 {
+            run.job.terminate();
+        }
+    }
+}
+
+/// Ends the run if approvals stop being served while its processes still live.
+struct Serving<'a>(&'a Run);
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        if !*self.0.over.borrow() {
+            self.0.uncertain.store(true, Ordering::Release);
+            self.0.job.terminate();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn state(state: SessionState, outcome: RunOutcome) -> SessionEventPayload {
+    SessionEventPayload::StateChanged { state, outcome }
+}
+
+/// Names the provider in the log.
+fn label(kind: SessionProviderKind) -> &'static str {
+    match kind {
+        SessionProviderKind::Simulation => "Simulated",
+        SessionProviderKind::Claude => "Claude",
+    }
+}
+
+impl<A: RunAdapter> SupervisedProvider<A> {
+    pub fn with_adapter(adapter: A, config: SupervisorConfig) -> (Self, Reports) {
+        let (reports, receiver) = mpsc::channel(16);
+        let supervisor = Supervisor {
+            adapter,
+            config,
+            reports,
+            runs: Mutex::default(),
+        };
+        (Self(Arc::new(supervisor)), receiver)
+    }
+
+    /// How many processes the unfinished runs have.
+    pub fn processes(&self) -> io::Result<u32> {
+        lock(&self.0.runs)
+            .values()
+            .map(|run| run.job.active())
+            .sum()
+    }
+
+    async fn launch(
+        &self,
+        session: &CodingSession,
+        prompt: String,
+    ) -> Result<Vec<SessionEventPayload>, SessionError> {
+        if lock(&self.0.runs).contains_key(&session.id) {
+            return Err(SessionError::Conflict);
+        }
+        let (endpoint, spec) = match self.prepare(session, &prompt).await {
+            Ok(prepared) => prepared,
+            Err(Refusal::Failed(reason)) => return Ok(self.not_started(&reason)),
+        };
+        let spawned = {
+            let mut runs = lock(&self.0.runs);
+            // Another start may have launched this session while this one was prepared.
+            match runs.get(&session.id) {
+                Some(live) => Err(live.id),
+                None => Ok(self.0.spawn(&mut runs, session, &spec, &endpoint)),
+            }
+        };
+        // Before `finished`, which could not remove files that are still open.
+        drop(spec.held);
+        let (run, mut input) = match spawned {
+            Ok(Ok(spawned)) => spawned,
+            Ok(Err(error)) => {
+                self.0.adapter.finished(session);
+                return Ok(self.not_started(&error.to_string()));
+            }
+            Err(live) => {
+                // What the live run uses must stay.
+                if live != session.run_id {
+                    self.0.adapter.finished(session);
+                }
+                return Err(SessionError::Conflict);
+            }
+        };
+        let mut unfinished = Unfinished(Some(&run));
+        self.0.adapter.before_input().await;
+        input.write_all(&spec.stdin).await.map_err(|error| {
+            let provider = label(self.0.adapter.kind());
+            tracing::warn!(%error, "{provider} session not started: its process did not listen");
+            SessionError::Unavailable
+        })?;
+        unfinished.0 = None;
+        Ok(vec![state(SessionState::Running, RunOutcome::None)])
+    }
+
+    /// Everything that can be done before the process exists.
+    async fn prepare(
+        &self,
+        session: &CodingSession,
+        prompt: &str,
+    ) -> Result<(ApprovalEndpoint, LaunchSpec), Refusal> {
+        let endpoint = ApprovalEndpoint::random()?;
+        let adapter = &self.0.adapter;
+        let spec = adapter
+            .launch(session, prompt, endpoint.pipe_name())
+            .await?;
+        Ok((endpoint, spec))
+    }
+
+    /// No process is left, so this is a definite failure and not an unknown outcome.
+    fn not_started(&self, error: &str) -> Vec<SessionEventPayload> {
+        let provider = label(self.0.adapter.kind());
+        tracing::warn!(%error, "{provider} session not started");
+        vec![state(SessionState::Failed, RunOutcome::Failed)]
+    }
+
+    /// Succeeds only once the helper confirmed that it read the decision.
+    async fn deliver(
+        &self,
+        operation: &SessionOperation,
+        approval_id: Uuid,
+        decision: Decision,
+    ) -> Result<Vec<SessionEventPayload>, SessionError> {
+        let run = self.0.run(operation).ok_or(SessionError::Conflict)?;
+        let pending = run
+            .take_pending(approval_id)
+            .ok_or(SessionError::Conflict)?;
+        let (delivered, confirmation) = oneshot::channel();
+        pending
+            .decide
+            .send((decision.clone(), delivered))
+            .map_err(|_| SessionError::Unavailable)?;
+        if confirmation.await != Ok(true) {
+            return Err(SessionError::Unavailable);
+        }
+        Ok(vec![
+            SessionEventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+            },
+            state(SessionState::Running, RunOutcome::None),
+        ])
+    }
+
+    async fn stop(
+        &self,
+        operation: &SessionOperation,
+    ) -> Result<Vec<SessionEventPayload>, SessionError> {
+        if let Some(run) = self.0.run(operation) {
+            // Dropping the request denies it before the processes end.
+            lock(&run.pending).take();
+            run.job.terminate();
+            if !run.job.wait_empty(self.0.config.exit_limit).await {
+                return Err(SessionError::Unavailable);
+            }
+            self.0.forget(&run);
+        }
+        Ok(vec![state(
+            SessionState::Interrupted,
+            RunOutcome::Cancelled,
+        )])
+    }
+}
+
+impl<A: RunAdapter> Drop for SupervisedProvider<A> {
+    fn drop(&mut self) {
+        for run in lock(&self.0.runs).values() {
+            run.job.terminate();
+        }
+    }
+}
+
+#[async_trait]
+impl<A: RunAdapter> SessionProvider for SupervisedProvider<A> {
+    fn kind(&self) -> SessionProviderKind {
+        self.0.adapter.kind()
+    }
+
+    async fn dispatch(
+        &self,
+        operation: SessionOperation,
+        session: CodingSession,
+    ) -> Result<Vec<ProviderEvent>, SessionError> {
+        let payloads = match operation.kind.clone() {
+            CommandKind::Start { prompt } | CommandKind::Resume { prompt } => {
+                self.launch(&session, prompt).await?
+            }
+            CommandKind::Reply {
+                approval_id,
+                decision,
+                ..
+            } => self.deliver(&operation, approval_id, decision).await?,
+            CommandKind::Stop => self.stop(&operation).await?,
+        };
+        Ok(events(session.id, session.run_id, payloads))
+    }
+
+    async fn inspect(
+        &self,
+        _: SessionOperation,
+        _: CodingSession,
+    ) -> Result<ProviderTruth, SessionError> {
+        Ok(ProviderTruth {
+            status: TruthStatus::Unknown,
+            events: vec![],
+        })
+    }
+
+    async fn inspect_session(&self, session: CodingSession) -> Result<ProviderTruth, SessionError> {
+        let live = lock(&self.0.runs)
+            .get(&session.id)
+            .is_some_and(|run| run.id == session.run_id);
+        Ok(ProviderTruth {
+            status: if live {
+                TruthStatus::Applied
+            } else {
+                TruthStatus::PermissionUnavailable
+            },
+            events: vec![],
+        })
+    }
+
+    fn permissions_durable(&self) -> bool {
+        false
+    }
+}
+
+fn events(
+    session_id: Uuid,
+    run_id: Uuid,
+    payloads: Vec<SessionEventPayload>,
+) -> Vec<ProviderEvent> {
+    payloads
+        .into_iter()
+        .map(|payload| ProviderEvent {
+            id: Uuid::new_v4(),
+            session_id,
+            run_id,
+            payload,
+        })
+        .collect()
+}
+
+type Unsaved = mpsc::UnboundedSender<Vec<SessionEventPayload>>;
+type Waiting = mpsc::UnboundedReceiver<Vec<SessionEventPayload>>;
+
+/// Queues activity as it is printed. Never waits for it to be saved, because a process whose
+/// output is not read stops. Returns everything the process printed, or nothing if it was too
+/// much, could not be read or ended the run.
+async fn follow(
+    adapter: &impl RunAdapter,
+    facts: &mut RunFacts,
+    output: ChildStdout,
+    unsaved: &Unsaved,
+) -> Option<Vec<u8>> {
+    let mut output = BufReader::new(output.take(OUTPUT_LIMIT as u64 + 1));
+    let mut bytes = vec![];
+    loop {
+        let line = bytes.len();
+        if output.read_until(b'\n', &mut bytes).await.ok()? == 0 {
+            return Some(bytes);
+        }
+        if bytes.len() > OUTPUT_LIMIT {
+            return None;
+        }
+        // An unreadable line shows nothing here and makes the outcome unknown at the end.
+        let message = serde_json::from_slice::<Value>(&bytes[line..]);
+        let shown = message.map_or(Ok(vec![]), |m| adapter.message(facts, &m));
+        let shown = shown
+            .inspect_err(|error| {
+                let provider = label(adapter.kind());
+                tracing::warn!(%error, "{provider} session ended by Devpulse");
+            })
+            .ok()?;
+        if !shown.is_empty() {
+            let _ = unsaved.send(shown);
+        }
+    }
+}
+
+impl Run {
+    fn take_pending(&self, approval_id: Uuid) -> Option<Pending> {
+        lock(&self.pending).take_if(|pending| pending.approval_id == approval_id)
+    }
+
+    async fn ended(&self) {
+        // The sender lives in this run, so waiting cannot fail.
+        let _ = self.over.subscribe().wait_for(|over| *over).await;
+    }
+}
+
+impl<A: RunAdapter> Supervisor<A> {
+    fn run(&self, operation: &SessionOperation) -> Option<Arc<Run>> {
+        lock(&self.runs)
+            .get(&operation.session_id)
+            .filter(|run| run.id == operation.run_id)
+            .cloned()
+    }
+
+    fn forget(&self, run: &Run) {
+        let mut runs = lock(&self.runs);
+        if runs.get(&run.session_id).is_some_and(|r| r.id == run.id) {
+            runs.remove(&run.session_id);
+        }
+    }
+
+    /// Creates the process and its supervision in one step that cannot be interrupted. The
+    /// caller holds `runs`, so no other start can come between.
+    fn spawn(
+        self: &Arc<Self>,
+        runs: &mut HashMap<Uuid, Arc<Run>>,
+        session: &CodingSession,
+        spec: &LaunchSpec,
+        endpoint: &ApprovalEndpoint,
+    ) -> io::Result<(Arc<Run>, ChildStdin)> {
+        let pipe = endpoint.listen()?;
+        let job = ProcessJob::new()?;
+        // On an error below, the child is killed when it is dropped.
+        let mut child = job.spawn(command(spec))?;
+        let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        let run = Arc::new(Run {
+            id: session.run_id,
+            session_id: session.id,
+            project_id: session.project_id,
+            session: session.clone(),
+            job,
+            pending: Mutex::default(),
+            denied: AtomicBool::new(false),
+            uncertain: AtomicBool::new(false),
+            over: watch::Sender::new(false),
+        });
+        runs.insert(session.id, run.clone());
+        tokio::spawn(self.clone().supervise(run.clone(), child, output, pipe));
+        Ok((run, input))
+    }
+
+    async fn supervise(
+        self: Arc<Self>,
+        run: Arc<Run>,
+        mut child: Child,
+        output: ChildStdout,
+        pipe: NamedPipeServer,
+    ) {
+        let mut serving = tokio::spawn(self.clone().serve(run.clone(), pipe));
+        // Everything the run reports is saved in order. What waits is limited by OUTPUT_LIMIT.
+        let (unsaved, waiting) = mpsc::unbounded_channel();
+        tokio::spawn(self.clone().save(run.clone(), waiting));
+        let mut facts = RunFacts::default();
+        let (output, status) = tokio::join!(
+            async {
+                let output = follow(&self.adapter, &mut facts, output, &unsaved).await;
+                if output.is_none() {
+                    run.job.terminate();
+                }
+                output
+            },
+            async {
+                let status = child.wait().await;
+                // Descendants must not outlive the run, and can hold its output open.
+                run.job.terminate();
+                status
+            }
+        );
+        let gone = run.job.wait_empty(self.config.exit_limit).await;
+        run.over.send_replace(true);
+        if timeout(self.config.exit_limit, &mut serving).await.is_err() {
+            serving.abort();
+        }
+        let ended = if gone {
+            self.forget(&run);
+            let code = status.ok().and_then(|status| status.code());
+            let trusted = !run.uncertain.load(Ordering::Acquire);
+            facts.output = output.filter(|_| trusted);
+            facts.denied = run.denied.load(Ordering::Acquire);
+            let ended = self.adapter.ended(&facts, code, "");
+            self.adapter.finished(&run.session);
+            ended
+        } else {
+            (SessionState::Unknown, RunOutcome::Unknown, None)
+        };
+        let error = ended.2;
+        let error = error.map(|message| SessionEventPayload::ErrorReported { message });
+        // Nothing else reports the end, so an unsaved one would leave the session active. Any
+        // other refusal is final: the user has already stopped the run, whose outcome then
+        // stands, or Devpulse is closing.
+        let _ = unsaved.send(error.into_iter().chain([state(ended.0, ended.1)]).collect());
+    }
+
+    /// Saves what a run reports, in order, until its end is saved or refused.
+    async fn save(self: Arc<Self>, run: Arc<Run>, mut waiting: Waiting) {
+        while let Some(payloads) = waiting.recv().await {
+            let events = events(run.session_id, run.id, payloads);
+            while self.send(&run, events.clone()).await == Err(SessionError::Storage) {
+                sleep(REPORT_RETRY).await;
+            }
+        }
+    }
+
+    async fn report(
+        &self,
+        run: &Run,
+        payloads: Vec<SessionEventPayload>,
+    ) -> Result<(), SessionError> {
+        self.send(run, events(run.session_id, run.id, payloads))
+            .await
+    }
+
+    async fn send(&self, run: &Run, events: Vec<ProviderEvent>) -> Result<(), SessionError> {
+        let (recorded, result) = oneshot::channel();
+        let report = RunReport {
+            project_id: run.project_id,
+            session_id: run.session_id,
+            run_id: run.id,
+            events,
+            recorded,
+        };
+        self.reports
+            .send(report)
+            .await
+            .map_err(|_| SessionError::Unavailable)?;
+        result.await.unwrap_or(Err(SessionError::Unavailable))
+    }
+
+    /// Answers the run's requests one at a time until its processes are gone.
+    async fn serve(self: Arc<Self>, run: Arc<Run>, mut pipe: NamedPipeServer) {
+        let _serving = Serving(&run);
+        let mut seen = HashSet::new();
+        loop {
+            tokio::select! {
+                connected = pipe.connect() => if connected.is_err() { return },
+                () = run.ended() => return,
+            }
+            self.exchange(&run, &mut pipe, &mut seen).await;
+            if !self.adapter.keep_serving() {
+                return;
+            }
+            if pipe.disconnect().is_err() {
+                return;
+            }
+        }
+    }
+
+    async fn exchange(&self, run: &Run, pipe: &mut NamedPipeServer, seen: &mut HashSet<String>) {
+        let Ok(request) = receive(pipe, run.id).await else {
+            run.denied.store(true, Ordering::Release);
+            return;
+        };
+        let id = &request.tool_use_id;
+        let shown = if id.is_empty() || id.len() > 200 || !id.bytes().all(|b| b.is_ascii_graphic())
+        {
+            Err("Devpulse could not read this request.")
+        } else if !seen.insert(id.clone()) {
+            Err("This request was already made.")
+        } else {
+            self.adapter.present(&run.session, &request)
+        };
+        let shown = match shown {
+            Ok(shown) => shown,
+            Err(reason) => return deny(run, pipe, reason).await,
+        };
+        let approval = SessionApproval {
+            id: Uuid::new_v4(),
+            project_id: run.project_id,
+            session_id: run.session_id,
+            run_id: run.id,
+            revision: 1,
+            provider_request_id: request.tool_use_id,
+            action: shown.action,
+            resources: shown.resources,
+            state: ApprovalState::Pending,
+        };
+        let approval_id = approval.id;
+        let (decide, mut decision) = oneshot::channel();
+        // Before the request is visible, because an answer can follow at once.
+        *lock(&run.pending) = Some(Pending {
+            approval_id,
+            decide,
+        });
+        let asked = vec![SessionEventPayload::ApprovalAsked { approval }];
+        if self.report(run, asked).await.is_err() {
+            run.take_pending(approval_id);
+            return deny(run, pipe, "Devpulse could not ask for approval.").await;
+        }
+        let withdrawn = tokio::select! {
+            biased;
+            decided = &mut decision => return finish(run, pipe, decided).await,
+            () = sleep(self.config.approval_deadline) => WithdrawnReason::Expired,
+            _ = pipe.read_u8() => WithdrawnReason::ConnectionLost,
+            () = run.ended() => WithdrawnReason::ConnectionLost,
+        };
+        if run.take_pending(approval_id).is_none() {
+            // A decision or a stop took the request first.
+            return finish(run, pipe, decision.await).await;
+        }
+        deny(run, pipe, "Nobody approved this in time.").await;
+        let withdrawn = SessionEventPayload::ApprovalWithdrawn {
+            approval_id,
+            reason: withdrawn,
+        };
+        let running = state(SessionState::Running, RunOutcome::None);
+        let _ = self.report(run, vec![withdrawn, running]).await;
+    }
+}
+
+async fn deny(run: &Run, pipe: &mut NamedPipeServer, reason: &str) {
+    run.denied.store(true, Ordering::Release);
+    answer(pipe, run.id, Answer::Deny(reason.into())).await;
+}
+
+async fn finish(
+    run: &Run,
+    pipe: &mut NamedPipeServer,
+    decided: Result<(Decision, oneshot::Sender<bool>), oneshot::error::RecvError>,
+) {
+    let (reply, confirm) = match decided {
+        Ok((Decision::Once, confirm)) => (Answer::Allow, confirm),
+        Ok((Decision::Reject, confirm)) => {
+            run.denied.store(true, Ordering::Release);
+            (Answer::Deny("The user denied this.".into()), confirm)
+        }
+        Err(_) => return deny(run, pipe, "The run was stopped.").await,
+    };
+    // Until the helper confirms, it may have denied what the user allowed.
+    run.uncertain.store(true, Ordering::Release);
+    let confirmed = answer(pipe, run.id, reply).await;
+    if confirmed {
+        run.uncertain.store(false, Ordering::Release);
+    } else {
+        run.job.terminate();
+    }
+    let _ = confirm.send(confirmed);
+}
+
+fn command(spec: &LaunchSpec) -> Command {
+    let mut command = Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .current_dir(&spec.cwd)
+        .env_clear()
+        .envs(spec.env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
