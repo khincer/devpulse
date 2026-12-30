@@ -6,10 +6,7 @@ import { asError, errorCode } from "../desktopError";
 
 /** The version of the terms that the user accepts. The simulation has none. */
 const disclosureVersion: Record<SessionProviderKind, number> = { fake: 0, claude: 1 };
-const notEnabled: Record<SessionProviderKind, string> = {
-  fake: "Devpulse couldn't enable simulated sessions for this project. Check that the folder is still trusted, then try again.",
-  claude: "Devpulse couldn't turn on Claude for this project. Check that the folder is still trusted, then try again.",
-};
+const notEnabled = "Devpulse couldn't enable simulated sessions for this project. Check that the folder is still trusted, then try again.";
 
 export const sessionGrantKey = (projectId: string, provider: SessionProviderKind) =>
   ["session-grant", projectId, provider] as const;
@@ -43,7 +40,8 @@ export function useSessionConsent(projectId: string, provider: SessionProviderKi
     setError(null);
     try {
       const current = await desktop.setSessionEnabled(projectId, provider, enabled, disclosureVersion[provider]);
-      if (enabled && !current) throw new Error(notEnabled[provider]);
+      // Claude is confirmed in a dialog of Devpulse itself, where the user can also decline.
+      if (enabled && !current && provider === "fake") throw new Error(notEnabled);
     } catch (reason) {
       setError(asError(reason, "Devpulse couldn't change this setting."));
     }

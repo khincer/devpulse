@@ -411,7 +411,7 @@ fn preview_confirmation(directory: &str, folder: &std::path::Path) -> String {
 }
 
 /// Windows canonical paths start with `\\?\`, which people do not recognize as their folder.
-fn readable_path(path: &std::path::Path) -> String {
+pub(crate) fn readable_path(path: &std::path::Path) -> String {
     let path = path.display().to_string();
     let Some(rest) = path.strip_prefix(r"\\?\") else {
         return path;

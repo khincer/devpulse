@@ -178,31 +178,41 @@ impl<R: SessionRepository> SessionHub<R> {
         }
     }
 
-    /// Gives or withdraws the consent for one provider. Returns the consent that counts now, so
-    /// `None` means not enabled. A disclosure other than the current one is refused and leaves the
-    /// consent as it is. Withdrawing needs no open gate, and stops the provider's sessions.
-    pub async fn set_enabled(
+    /// Gives the consent for one provider in the folder that `confirm` returns, and holds what
+    /// comes with it until that is stored. Without a folder, the user declined and nothing changes.
+    /// Returns the consent that counts now, so `None` means not enabled.
+    ///
+    /// Nobody is asked while the gate is closed, or about a disclosure other than the current one.
+    pub async fn enable<G>(
         &self,
         project_id: Uuid,
         provider: SessionProviderKind,
-        enabled: bool,
-        root: String,
         disclosure_version: i64,
+        confirm: impl Future<Output = Result<Option<(String, G)>, SessionError>>,
     ) -> Result<Option<SessionGrant>, SessionError> {
-        if enabled {
-            self.require_open(provider)?;
-            if disclosure_version != provider.required_disclosure().unwrap_or(0) {
-                return Err(SessionError::DisclosureOutdated);
-            }
+        self.require_open(provider)?;
+        if disclosure_version != provider.required_disclosure().unwrap_or(0) {
+            return Err(SessionError::DisclosureOutdated);
         }
-        let consent = self
-            .repository
-            .set_grant(project_id, provider, enabled, root, disclosure_version)
+        let Some((root, _held)) = confirm.await? else {
+            return self.repository.grant(project_id, provider).await;
+        };
+        // Refused if the project has another folder by now, or is no longer trusted.
+        self.repository
+            .set_grant(project_id, provider, true, root, disclosure_version)
+            .await
+    }
+
+    /// Withdraws the consent for one provider and stops its sessions. Needs no open gate.
+    pub async fn disable(
+        &self,
+        project_id: Uuid,
+        provider: SessionProviderKind,
+    ) -> Result<(), SessionError> {
+        self.repository
+            .set_grant(project_id, provider, false, String::new(), 0)
             .await?;
-        if !enabled {
-            stop_active(self.service(provider)?, project_id).await?;
-        }
-        Ok(consent)
+        stop_active(self.service(provider)?, project_id).await
     }
 
     /// Stops the sessions of every provider in a project. One that cannot be stopped does not

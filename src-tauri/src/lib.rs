@@ -23,6 +23,7 @@ mod codex_connection;
 mod coding_sessions;
 mod commands;
 mod git_history;
+mod hidden_text;
 mod local_health;
 #[cfg(windows)]
 pub mod process_job;

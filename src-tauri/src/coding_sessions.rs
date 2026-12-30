@@ -1,8 +1,12 @@
-use crate::{claude_readiness::ClaudeReadiness, runtime::AppState, session_hub::Target};
+use crate::{
+    claude_readiness::ClaudeReadiness, commands::readable_path, hidden_text::is_hidden,
+    runtime::AppState, session_hub::Target,
+};
 use devpulse_core::*;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_specta::Event;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 #[derive(Clone, serde::Serialize, specta::Type, Event)]
 pub(crate) struct SessionsChanged {
@@ -76,6 +80,44 @@ pub(crate) async fn get_session_grant(
     }
     Ok(consent)
 }
+/// What Devpulse asks before a provider may work in a project, if it needs to be asked. In a
+/// native dialog, because the window could be made to give consent by itself.
+fn consent_question(provider: SessionProviderKind, project: &Project) -> Option<String> {
+    provider.required_disclosure()?;
+    // The name must not be able to look like the text around it.
+    let name = project
+        .name
+        .chars()
+        .filter(|c| !c.is_whitespace() || *c == ' ');
+    let mut name: Vec<char> = name.filter(|c| !is_hidden(*c)).collect();
+    if name.len() > NAME_LIMIT {
+        name.truncate(NAME_LIMIT - 1);
+        name.push('…');
+    }
+    let name: String = name.into_iter().collect();
+    let folder = readable_path(&project.root_path);
+    Some(format!(
+        "Allow Claude to work in this project? It can read the files in this folder and send them to Anthropic.\n\nProject: {name}\nFolder: {folder}"
+    ))
+}
+/// How much of a project's name [`consent_question`] shows.
+const NAME_LIMIT: usize = 100;
+
+async fn confirm(app: &AppHandle, question: String) -> bool {
+    let (respond, confirmation) = oneshot::channel();
+    app.dialog()
+        .message(question)
+        .title("Allow Claude in this project")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Allow Claude".to_owned(),
+            "Cancel".to_owned(),
+        ))
+        .show(move |approved| {
+            let _ = respond.send(approved);
+        });
+    confirmation.await.unwrap_or(false)
+}
 /// Returns the consent that counts now, so `None` means not enabled.
 #[tauri::command]
 #[specta::specta]
@@ -87,22 +129,29 @@ pub(crate) async fn set_session_enabled(
     enabled: bool,
     disclosure_version: u32,
 ) -> Result<Option<SessionGrant>, SessionError> {
-    let _gate = state.lock_activity(project_id).await;
-    let project = state
-        .project(project_id)
-        .await
-        .map_err(|_| SessionError::NotFound)?;
-    let root = project.root_path.to_string_lossy().into_owned();
-    let consent = state
-        .sessions
-        .set_enabled(
-            project_id,
-            provider,
-            enabled,
-            root,
-            disclosure_version.into(),
-        )
-        .await;
+    let consent = if enabled {
+        let confirmed = async {
+            let dialog = state.dialogs.lock().await;
+            let project = state.project(project_id).await;
+            let project = project.map_err(|_| SessionError::NotFound)?;
+            if let Some(question) = consent_question(provider, &project)
+                && !confirm(&app, question).await
+            {
+                return Ok(None);
+            }
+            drop(dialog);
+            let root = project.root_path.to_string_lossy().into_owned();
+            // Only now, so that an open dialog holds up nothing else in the project.
+            Ok(Some((root, state.lock_activity(project_id).await)))
+        };
+        let version = disclosure_version.into();
+        let hub = &state.sessions;
+        hub.enable(project_id, provider, version, confirmed).await
+    } else {
+        let _gate = state.lock_activity(project_id).await;
+        let withdrawn = state.sessions.disable(project_id, provider).await;
+        withdrawn.map(|()| None)
+    };
     // Consent has changed even when a stop could not be confirmed.
     changed(&app, project_id);
     consent
@@ -282,4 +331,48 @@ pub(crate) async fn reply_session_approval(
         .await;
     changed(&app, project_id);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str) -> Project {
+        Project {
+            id: Uuid::nil(),
+            name: name.into(),
+            root_path: r"\\?\D:\work\atlas".into(),
+            trusted: true,
+        }
+    }
+
+    #[test]
+    fn the_consent_question_names_the_project_and_its_folder() {
+        let question = consent_question(SessionProviderKind::Claude, &project("Atlas"));
+        assert!(
+            question
+                .unwrap()
+                .ends_with("\n\nProject: Atlas\nFolder: D:\\work\\atlas")
+        );
+    }
+
+    #[test]
+    fn a_project_name_cannot_imitate_the_rest_of_the_question() {
+        let name = format!(
+            "At\u{202e}las\r\nFolder: C:\\safe\u{2028}{}",
+            "x".repeat(200)
+        );
+        let question = consent_question(SessionProviderKind::Claude, &project(&name)).unwrap();
+        assert_eq!(question.lines().count(), 4);
+        assert!(question.contains("Project: AtlasFolder: C:\\safexx"));
+        assert!(question.contains("x…\nFolder: D:"));
+        assert!(!question.contains(['\u{202e}', '\u{2028}', '\r']));
+        assert!(question.chars().count() < 350);
+    }
+
+    #[test]
+    fn the_simulation_needs_no_question() {
+        let question = consent_question(SessionProviderKind::Simulation, &project("Atlas"));
+        assert_eq!(question, None);
+    }
 }

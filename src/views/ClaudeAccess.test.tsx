@@ -128,17 +128,24 @@ it("says that the terms changed when older ones were accepted", async () => {
   expect(screen.queryByText(/What you agree to has changed/)).toBeNull();
 });
 
-it.each([
-  ["a refusal", { refusal: new Error("Trust this folder first.") }, "Trust this folder first."],
-  ["an answer that it is not enabled", { ignored: true },
-    "Devpulse couldn't turn on Claude for this project. Check that the folder is still trusted, then try again."],
-])("never shows Claude as on after %s", async (_name, failure, message) => {
-  Object.assign(backend, failure);
+it("never shows Claude as on after a refusal", async () => {
+  backend.refusal = new Error("Trust this folder first.");
   mount();
   await userEvent.click(await allow());
-  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect((await screen.findByRole("alert")).textContent).toBe("Trust this folder first.");
   expect(screen.queryByText(/Claude is on for this project/)).toBeNull();
   expect(await allow()).toBeTruthy();
+});
+
+it("stays off without an error when the user declines the confirmation", async () => {
+  backend.ignored = true;
+  mount();
+  const button = await allow() as HTMLButtonElement;
+  await userEvent.click(button);
+  expect(backend.consents).toHaveLength(1);
+  await waitFor(() => expect(button.disabled).toBe(false));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(status()).toBe("Read this before you allow Claude in this project.");
 });
 
 it("reports a check that fails after it was asked for again", async () => {

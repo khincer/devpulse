@@ -162,9 +162,11 @@ impl App {
         let id = self.project(project);
         let stored = self.world.repo.project(id).await.unwrap().unwrap();
         let root = stored.root_path.to_str().unwrap().into();
-        self.hub
-            .set_enabled(id, provider, enabled, root, version)
-            .await
+        if !enabled {
+            return self.hub.disable(id, provider).await.map(|()| None);
+        }
+        let confirmed = async { Ok(Some((root, ()))) };
+        self.hub.enable(id, provider, version, confirmed).await
     }
 
     async fn start_with(
@@ -475,6 +477,33 @@ async fn a_wrong_disclosure_is_refused_and_keeps_the_consent_as_it_is() {
     let refused = app.enable(0, Claude, true, 0).await;
     assert_eq!(refused, Err(SessionError::DisclosureOutdated));
     assert_eq!(app.consent(Claude).await, None);
+}
+
+#[tokio::test]
+async fn consent_that_the_user_does_not_confirm_is_not_given() {
+    let mut app = App::new(1, |_| vec![scripted(false).1, scripted(true).1]).await;
+    app.enable(0, Claude, false, 0).await.unwrap();
+    let project = app.project(0);
+    let version = CLAUDE_DISCLOSURE_VERSION;
+    let declined = async { Ok(None::<(String, ())>) };
+    let enabled = app.hub.enable(project, Claude, version, declined).await;
+    assert_eq!(enabled, Ok(None));
+    assert_eq!(app.consent(Claude).await, None);
+
+    // The question showed a folder that is no longer the one of the project.
+    let moved = async { Ok(Some((r"C:\elsewhere".to_owned(), ()))) };
+    let enabled = app.hub.enable(project, Claude, version, moved).await;
+    assert_eq!(enabled, Err(SessionError::NotTrusted));
+    assert_eq!(app.consent(Claude).await, None);
+
+    let unasked = || async { panic!("the user was asked") };
+    let refused = app
+        .hub
+        .enable::<()>(project, Claude, version + 1, unasked());
+    assert_eq!(refused.await, Err(SessionError::DisclosureOutdated));
+    app.close_gate();
+    let refused = app.hub.enable::<()>(project, Claude, version, unasked());
+    assert_eq!(refused.await, Err(SessionError::GateClosed));
 }
 
 #[tokio::test]

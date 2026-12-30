@@ -28,9 +28,10 @@ use windows_sys::Win32::{
 
 use crate::{
     approval_ipc::ApprovalRequest,
-    approval_request::{Shown, is_hidden, is_plain_relative},
+    approval_request::{Shown, is_plain_relative},
     claude_cli::final_path,
     claude_provider::DENIED,
+    hidden_text::is_hidden,
 };
 
 const TOOL: &str = "Devpulse does not allow this tool.";
