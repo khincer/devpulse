@@ -5,18 +5,20 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        LazyLock,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::{Duration, Instant, SystemTime},
+    sync::LazyLock,
+    time::{Duration, Instant},
 };
 
 use devpulse_desktop::claude_cli::{
     CheckedCli, Checks, ClaudeReadiness, Lookup, ReadinessState, VERIFIED_VERSIONS, Variables,
-    child_environment, find, signer_organization, verify,
+    child_environment, find, revocation_is_unknown, signer_organization, verify,
 };
 use tempfile::TempDir;
+use windows_sys::Win32::Foundation::{
+    CERT_E_CHAINING, CERT_E_EXPIRED, CERT_E_REVOCATION_FAILURE, CERT_E_REVOKED,
+    CERT_E_UNTRUSTEDROOT, CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE, CRYPT_E_REVOKED,
+    TRUST_E_BAD_DIGEST, TRUST_E_NOSIGNATURE,
+};
 
 /// Generous, so a slow machine does not fail a test that is not about time.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -328,9 +330,7 @@ async fn an_untrusted_program_is_never_started() {
 async fn a_program_signed_by_someone_else_is_refused() {
     let machine = Machine::new();
     let program = machine.root.join("programs").join("claude.exe");
-    // Unlike most Windows files, this one carries its signature with it.
-    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-    let mut content = fs::read(system.join("ntdll.dll")).unwrap();
+    let mut content = signed_by_microsoft();
     fs::write(&program, &content).unwrap();
     let signer = |path: &Path| signer_organization(&File::open(path).unwrap(), path);
     assert_eq!(signer(&program).as_deref(), Some("Microsoft Corporation"));
@@ -343,6 +343,50 @@ async fn a_program_signed_by_someone_else_is_refused() {
     content[middle] ^= 1;
     fs::write(&program, &content).unwrap();
     assert_eq!(signer(&program), None, "one changed bit");
+}
+
+/// Unlike most Windows files, this one carries its signature with it.
+fn signed_by_microsoft() -> Vec<u8> {
+    let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    fs::read(windows.join("System32").join("ntdll.dll")).unwrap()
+}
+
+#[test]
+fn the_open_file_is_checked_and_not_its_path() {
+    let folder = tempfile::tempdir().unwrap();
+    let signed = folder.path().join("signed.exe");
+    let unsigned = folder.path().join("unsigned.exe");
+    fs::write(&signed, signed_by_microsoft()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_devpulse-mcp"), &unsigned).unwrap();
+    let signer = |open: &Path, named: &Path| signer_organization(&File::open(open).unwrap(), named);
+    assert_eq!(signer(&unsigned, &signed), None);
+    assert_eq!(
+        signer(&signed, &unsigned).as_deref(),
+        Some("Microsoft Corporation")
+    );
+}
+
+#[test]
+fn revocation_is_ignored_only_when_nothing_is_known_about_it() {
+    for error in [
+        CERT_E_REVOCATION_FAILURE,
+        CRYPT_E_NO_REVOCATION_CHECK,
+        CRYPT_E_REVOCATION_OFFLINE,
+    ] {
+        assert!(revocation_is_unknown(error), "{error:#x}");
+    }
+    for error in [
+        0,
+        CERT_E_REVOKED,
+        CRYPT_E_REVOKED,
+        CERT_E_EXPIRED,
+        CERT_E_CHAINING,
+        CERT_E_UNTRUSTEDROOT,
+        TRUST_E_NOSIGNATURE,
+        TRUST_E_BAD_DIGEST,
+    ] {
+        assert!(!revocation_is_unknown(error), "{error:#x}");
+    }
 }
 
 /// Only reads the file. It is never started here.
@@ -395,40 +439,6 @@ async fn the_program_behind_a_link_is_the_one_that_runs() {
         .verify(&link.join("claude.exe"), &machine.lookup)
         .await;
     assert_eq!(checked.ok().unwrap().path, program);
-}
-
-#[tokio::test]
-async fn a_signature_is_checked_again_only_for_another_file() {
-    static CHECKED: AtomicUsize = AtomicUsize::new(0);
-    let checks = Checks::stand_in(
-        |_, _| {
-            CHECKED.fetch_add(1, Ordering::Relaxed);
-            true
-        },
-        LIMIT,
-    );
-    let (machine, program) = Machine::with_stand_in();
-    for _ in 0..2 {
-        assert!(checks.verify(&program, &machine.lookup).await.is_ok());
-        assert_eq!(CHECKED.load(Ordering::Relaxed), 1);
-    }
-
-    // Another file with the same name, size and time.
-    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let date = |path: &Path| {
-        let file = File::options().write(true).open(path).unwrap();
-        file.set_modified(time).unwrap();
-    };
-    date(&program);
-    assert!(checks.verify(&program, &machine.lookup).await.is_ok());
-    assert_eq!(CHECKED.load(Ordering::Relaxed), 2);
-    let other = program.with_file_name("other.exe");
-    fs::copy(&program, &other).unwrap();
-    date(&other);
-    fs::remove_file(&program).unwrap();
-    fs::rename(&other, &program).unwrap();
-    assert!(checks.verify(&program, &machine.lookup).await.is_ok());
-    assert_eq!(CHECKED.load(Ordering::Relaxed), 3);
 }
 
 // The version
@@ -708,30 +718,67 @@ async fn git_is_never_taken_from_a_project() {
 }
 
 #[tokio::test]
-async fn a_configuration_folder_is_kept_only_outside_projects() {
+async fn an_unusable_configuration_folder_is_refused_before_anything_runs() {
     let (mut machine, program) = Machine::with_stand_in();
     let project = machine.root.join("project");
     let inside = project.join("config");
-    let outside = machine.root.join("my config");
     let link = machine.root.join("link");
+    let file = machine.root.join("file");
     fs::create_dir(&inside).unwrap();
-    fs::create_dir(&outside).unwrap();
+    fs::write(&file, "x").unwrap();
     junction(&link, &inside);
 
     let mut unusable = spellings(&inside);
     unusable.extend([
         project,
         link,
+        file,
         "relative".into(),
-        PathBuf::new(),
+        r"\\localhost\share".into(),
         machine.root.join("missing"),
     ]);
     for folder in unusable {
-        machine.set("CLAUDE_CONFIG_DIR", &folder);
-        let env = environment(&machine, &program).await;
-        assert_eq!(value(&env, "CLAUDE_CONFIG_DIR"), None, "{folder:?}");
+        machine.set("claude_config_dir", &folder);
+        assert_eq!(
+            refused(trusting().verify(&program, &machine.lookup).await),
+            ReadinessState::UnsupportedConfigFolder,
+            "{folder:?}"
+        );
+        let readiness = trusting().readiness(&machine.lookup).await;
+        assert_eq!(readiness.state, ReadinessState::UnsupportedConfigFolder);
     }
-    machine.set("CLAUDE_CONFIG_DIR", &outside);
+    assert_eq!(runs(&program), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_empty_configuration_folder_is_not_set() {
+    let (mut machine, program) = Machine::with_stand_in();
+    machine.set("CLAUDE_CONFIG_DIR", "");
     let env = environment(&machine, &program).await;
-    assert_eq!(value(&env, "CLAUDE_CONFIG_DIR"), Some(outside.into()));
+    assert_eq!(value(&env, "CLAUDE_CONFIG_DIR"), None);
+}
+
+#[tokio::test]
+async fn the_configuration_folder_stays_the_one_that_was_checked() {
+    let (mut machine, program) = Machine::with_stand_in();
+    let folder = machine.root.join("my config");
+    let link = machine.root.join("link");
+    fs::create_dir(&folder).unwrap();
+    junction(&link, &folder);
+    machine.set("CLAUDE_CONFIG_DIR", &link);
+    let checked = trusting().verify(&program, &machine.lookup).await;
+    let checked = checked.ok().unwrap();
+    let passed = || {
+        let env = child_environment(&machine.lookup.env, &checked);
+        value(&env, "CLAUDE_CONFIG_DIR")
+    };
+    assert_eq!(passed(), Some(folder.clone().into()));
+
+    // Leaving it out would select another sign-in.
+    fs::remove_dir(&link).unwrap();
+    fs::remove_dir(&folder).unwrap();
+    assert_eq!(passed(), Some(folder.clone().into()));
+    // A changed variable does not reach a program that was already checked.
+    let env = child_environment(&vec![], &checked);
+    assert_eq!(value(&env, "CLAUDE_CONFIG_DIR"), Some(folder.into()));
 }

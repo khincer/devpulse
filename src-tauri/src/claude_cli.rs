@@ -4,6 +4,9 @@
 //!
 //! Only the program itself touches the sign-in. What it prints about the account is read for
 //! three fields and dropped. It must never reach an error, a log or a `Debug` output.
+//!
+//! Known limit: only the program file is checked. Windows can load a DLL that someone planted
+//! beside it, but that person could already change what the user runs.
 use std::{
     ffi::{CStr, OsStr, OsString},
     fs::File,
@@ -11,13 +14,12 @@ use std::{
     mem::size_of,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
-        fs::{MetadataExt, OpenOptionsExt},
+        fs::OpenOptionsExt,
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
     process::Stdio,
     ptr::null_mut,
-    sync::Mutex,
     time::Duration,
 };
 
@@ -27,13 +29,13 @@ use specta::Type;
 use tokio::{io::AsyncReadExt, process::Command, task::spawn_blocking, time::timeout};
 use windows_sys::Win32::{
     Foundation::{
-        CERT_E_CHAINING, CERT_E_REVOCATION_FAILURE, CERT_E_UNTRUSTEDROOT,
-        CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE, INVALID_HANDLE_VALUE,
+        CERT_E_REVOCATION_FAILURE, CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE,
+        INVALID_HANDLE_VALUE,
     },
     Security::{
         Cryptography::{
-            CERT_CONTEXT, CERT_NAME_INFO, CryptDecodeObject, PKCS_7_ASN_ENCODING,
-            X509_ASN_ENCODING, X509_UNICODE_NAME,
+            CERT_CONTEXT, CERT_NAME_INFO, CERT_RDN_ENCODED_BLOB, CERT_RDN_TYPE_MASK,
+            CryptDecodeObject, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING, X509_UNICODE_NAME,
         },
         WinTrust::{
             WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
@@ -44,10 +46,7 @@ use windows_sys::Win32::{
             WTHelperProvDataFromStateData, WinVerifyTrust,
         },
     },
-    Storage::FileSystem::{
-        FILE_ID_INFO, FILE_SHARE_READ, FileIdInfo, GetFileInformationByHandleEx,
-        GetFinalPathNameByHandleW,
-    },
+    Storage::FileSystem::{FILE_SHARE_READ, GetFinalPathNameByHandleW},
 };
 
 use crate::process_job::ProcessJob;
@@ -103,6 +102,9 @@ pub enum ReadinessState {
     NotSignedIn,
     UnsupportedSignIn,
     HelperMissing,
+    /// `CLAUDE_CONFIG_DIR` names a folder that Devpulse cannot use. Ignoring it would select
+    /// another sign-in than the user configured.
+    UnsupportedConfigFolder,
     CheckFailed,
     Ready,
 }
@@ -127,17 +129,10 @@ pub struct CheckedCli {
     pub path: PathBuf,
     pub version: String,
     pub file: File,
-    identity: Identity,
-    /// Resolved when the program was checked.
+    /// Resolved when the program was checked, like the folder below.
     project_roots: Vec<PathBuf>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct Identity {
-    volume: u64,
-    id: [u8; 16],
-    size: u64,
-    modified: u64,
+    /// `CLAUDE_CONFIG_DIR`, if the user set it.
+    config_folder: Option<PathBuf>,
 }
 
 struct Refused {
@@ -158,14 +153,11 @@ impl From<ReadinessState> for Refused {
 pub struct Checks {
     trusted: fn(&File, &Path) -> bool,
     limit: Duration,
-    /// The last trusted file, so that its signature is not checked again while Devpulse runs.
-    passed: Mutex<Option<(PathBuf, Identity)>>,
 }
 
 static INSTALLED: Checks = Checks {
     trusted: |file, path| signer_organization(file, path).as_deref() == Some(SIGNER),
     limit: TIME_LIMIT,
-    passed: Mutex::new(None),
 };
 
 /// Finds the program that a terminal of the user would most likely run.
@@ -216,9 +208,8 @@ pub fn child_environment(env: &Variables, checked: &CheckedCli) -> Variables {
         .iter()
         .filter_map(|name| Some(((*name).into(), variable(env, name)?.to_owned())))
         .collect();
-    let config = variable(env, "CLAUDE_CONFIG_DIR").and_then(|dir| usable(Path::new(dir), roots));
-    if let Some(folder) = config {
-        child.push(("CLAUDE_CONFIG_DIR".into(), user_path(folder).into()));
+    if let Some(folder) = &checked.config_folder {
+        child.push(("CLAUDE_CONFIG_DIR".into(), folder.into()));
     }
     let mut folders = vec![];
     if let Some(windows) = variable(env, "SystemRoot").map(Path::new) {
@@ -238,11 +229,7 @@ impl Checks {
     /// Lets a test program take the place of Claude Code. Not part of a release build.
     #[cfg(debug_assertions)]
     pub fn stand_in(trusted: fn(&File, &Path) -> bool, limit: Duration) -> Self {
-        Self {
-            trusted,
-            limit,
-            passed: Mutex::new(None),
-        }
+        Self { trusted, limit }
     }
 
     /// See [`verify`].
@@ -274,26 +261,18 @@ impl Checks {
     }
 
     async fn check(&self, path: &Path, lookup: &Lookup) -> Result<CheckedCli, Refused> {
-        let (path, roots) = (path.to_owned(), lookup.project_roots.clone());
-        let failed = |_| ReadinessState::CheckFailed;
-        let mut cli = spawn_blocking(move || hold(&path, &roots))
-            .await
-            .map_err(failed)??;
-        let known = Some((cli.path.clone(), cli.identity.clone()));
-        if *self.passed() != known {
-            let trusted = self.trusted;
-            let passed;
-            (cli, passed) = spawn_blocking(move || {
-                let passed = trusted(&cli.file, &cli.path);
-                (cli, passed)
-            })
-            .await
-            .map_err(failed)?;
-            if !passed {
-                return Err(ReadinessState::UntrustedExecutable.into());
+        let (path, place, trusted) = (path.to_owned(), lookup.clone(), self.trusted);
+        // The signature is checked every time. That takes about half a second, but a result
+        // remembered by size and date would also trust a file that was changed and dated back.
+        let held = spawn_blocking(move || {
+            let mut cli = hold(&path, &place.project_roots)?;
+            if !trusted(&cli.file, &cli.path) {
+                return Err(ReadinessState::UntrustedExecutable);
             }
-            *self.passed() = known;
-        }
+            cli.config_folder = config_folder(&place.env, &cli.project_roots)?;
+            Ok(cli)
+        });
+        let mut cli = held.await.map_err(|_| ReadinessState::CheckFailed)??;
         let output = self.run(&cli, lookup, &["--version"]).await;
         let version = output
             .filter(|(code, _)| *code == 0)
@@ -307,12 +286,6 @@ impl Checks {
         }
         cli.version = version;
         Ok(cli)
-    }
-
-    fn passed(&self) -> std::sync::MutexGuard<'_, Option<(PathBuf, Identity)>> {
-        self.passed
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
     }
 
     async fn sign_in(&self, cli: &CheckedCli, lookup: &Lookup) -> ReadinessState {
@@ -390,11 +363,11 @@ fn hold(path: &Path, project_roots: &[PathBuf]) -> Result<CheckedCli, ReadinessS
         return Err(ReadinessState::UnsupportedInstall);
     }
     Ok(CheckedCli {
-        identity: identity(&file).map_err(failed)?,
         path: user_path(path),
         version: String::new(),
         file,
         project_roots: roots,
+        config_folder: None,
     })
 }
 
@@ -421,27 +394,16 @@ fn final_path(file: &File) -> io::Result<PathBuf> {
     }
 }
 
-fn identity(file: &File) -> io::Result<Identity> {
-    let metadata = file.metadata()?;
-    let mut info = FILE_ID_INFO::default();
-    // SAFETY: The handle is live, and the structure matches the information class.
-    let read = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileIdInfo,
-            (&raw mut info).cast(),
-            size_of::<FILE_ID_INFO>() as u32,
-        )
-    };
-    if read == 0 {
-        return Err(io::Error::last_os_error());
+/// The folder that holds the user's settings and sign-in, if it is not the default one.
+fn config_folder(env: &Variables, roots: &[PathBuf]) -> Result<Option<PathBuf>, ReadinessState> {
+    match variable(env, "CLAUDE_CONFIG_DIR") {
+        None => Ok(None),
+        Some(folder) if folder.is_empty() => Ok(None),
+        Some(folder) => usable(Path::new(folder), roots)
+            .filter(|folder| folder.is_dir())
+            .map(|folder| Some(user_path(folder)))
+            .ok_or(ReadinessState::UnsupportedConfigFolder),
     }
-    Ok(Identity {
-        volume: info.VolumeSerialNumber,
-        id: info.FileId.Identifier,
-        size: metadata.file_size(),
-        modified: metadata.last_write_time(),
-    })
 }
 
 /// The version in `2.1.350 (Claude Code)`. Anything else is not repeated anywhere.
@@ -575,22 +537,27 @@ fn user_path(resolved: PathBuf) -> PathBuf {
 /// The organization that signed an open program, if Windows trusts the signature inside it.
 /// `path` must name the same file.
 ///
-/// A certificate that this computer knows to be revoked is refused. Revocation is never
-/// looked up online, so an offline computer works and no check waits for a server. If nothing
-/// is known, or a part of the chain is missing, a second attempt ignores revocation and lets
-/// Windows fetch that part.
+/// Nothing is looked up online, so an offline computer works and no check waits for a server.
+/// A certificate that this computer knows to be revoked is refused. One that was revoked
+/// without this computer knowing is not noticed. A chain with a part that this computer does
+/// not have is refused.
 pub fn signer_organization(file: &File, path: &Path) -> Option<String> {
     match verified_signer(file, path, Revocation::Known) {
         Ok(organization) => organization,
-        Err(
-            CERT_E_REVOCATION_FAILURE
-            | CRYPT_E_NO_REVOCATION_CHECK
-            | CRYPT_E_REVOCATION_OFFLINE
-            | CERT_E_CHAINING
-            | CERT_E_UNTRUSTEDROOT,
-        ) => verified_signer(file, path, Revocation::Ignored).ok()?,
+        Err(error) if revocation_is_unknown(error) => {
+            verified_signer(file, path, Revocation::Ignored).ok()?
+        }
         Err(_) => None,
     }
+}
+
+/// Whether a verification failed only because this computer knows nothing about revocation.
+/// Only then may revocation be ignored.
+pub fn revocation_is_unknown(error: i32) -> bool {
+    matches!(
+        error,
+        CERT_E_REVOCATION_FAILURE | CRYPT_E_NO_REVOCATION_CHECK | CRYPT_E_REVOCATION_OFFLINE
+    )
 }
 
 enum Revocation {
@@ -633,7 +600,7 @@ fn verified_signer(
     let (checks, flags) = match revocation {
         Revocation::Known => (
             WTD_REVOKE_WHOLECHAIN,
-            WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | WTD_CACHE_ONLY_URL_RETRIEVAL,
+            WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
         ),
         Revocation::Ignored => (WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE),
     };
@@ -646,7 +613,7 @@ fn verified_signer(
             pFile: &mut subject,
         },
         dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: flags,
+        dwProvFlags: flags | WTD_CACHE_ONLY_URL_RETRIEVAL,
         ..Default::default()
     });
     match verification.act() {
@@ -712,6 +679,14 @@ fn organization(certificate: &CERT_CONTEXT) -> Option<String> {
                 let attribute = &*group.rgRDNAttr.add(attribute);
                 if CStr::from_ptr(attribute.pszObjId.cast()) == ORGANIZATION {
                     let length = attribute.Value.cbData as usize / size_of::<u16>();
+                    let kind = attribute.dwValueType & CERT_RDN_TYPE_MASK;
+                    // An encoded blob is not text.
+                    if kind == CERT_RDN_ENCODED_BLOB as u32
+                        || attribute.Value.pbData.is_null()
+                        || length == 0
+                    {
+                        return None;
+                    }
                     let value =
                         std::slice::from_raw_parts(attribute.Value.pbData.cast::<u16>(), length);
                     found.push(String::from_utf16(value).ok()?);
