@@ -32,7 +32,7 @@ export const commands = {
 	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
 	getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit: number, options?: InvokeOptions) => typedError<SessionPromptPage, SessionError>(__TAURI_INVOKE("get_session_prompts", { projectId, sessionId, after, limit }, options)),
 	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
-	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
+	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval_Serialize[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
 	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
 	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
 	saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput_Deserialize, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("save_project_task", { projectId, id, expectedRevision, input }, options)),
@@ -138,6 +138,53 @@ export type ActivityStatus_Deserialize = { kind: "idle" } | { kind: "pr_ci"; run
 
 export type ActivityStatus_Serialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Serialize } | { kind: "deployment_ci"; run: ActionsRunRef_Serialize } | { kind: "deploying"; run: ActionsRunRef_Serialize; target: string | null; step: string | null } | { kind: "unavailable" };
 
+/**
+ *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
+ *  while the request waits and never enter the event log.
+ */
+export type ApprovalDetail = ApprovalDetail_Serialize | ApprovalDetail_Deserialize;
+
+/**
+ *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
+ *  while the request waits and never enter the event log.
+ */
+export type ApprovalDetail_Deserialize = {
+	/**  `Edit` or `Write`. */
+	tool: string,
+	/**  Relative to the project. */
+	path: string,
+	/**  The text to replace, or the current text of a file that would be rewritten. */
+	before?: string | null,
+	after: string,
+	replace_all: boolean,
+	creates_file: boolean,
+	risks: ApprovalRisk[],
+	/**  RFC 3339, in UTC. */
+	expires_at: string,
+};
+
+/**
+ *  The change a request proposes. `before` and `after` can hold secrets: they are shown only
+ *  while the request waits and never enter the event log.
+ */
+export type ApprovalDetail_Serialize = {
+	/**  `Edit` or `Write`. */
+	tool: string,
+	/**  Relative to the project. */
+	path: string,
+	/**  The text to replace, or the current text of a file that would be rewritten. */
+	before: string | null,
+	after: string,
+	replace_all: boolean,
+	creates_file: boolean,
+	risks: ApprovalRisk[],
+	/**  RFC 3339, in UTC. */
+	expires_at: string,
+};
+
+/**  Something about a proposed change that the user should notice. */
+export type ApprovalRisk = "runs_code" | "replaces_whole_file" | "replaces_all_matches";
+
 export type ApprovalState = "pending" | "resolved" | "unavailable";
 
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";
@@ -185,6 +232,8 @@ export type CodingSession_Deserialize = {
 	revision: number,
 	state: SessionState,
 	outcome: RunOutcome,
+	/**  False until the provider confirms that the conversation exists.  */
+	conversation_started?: boolean,
 };
 
 export type CodingSession_Serialize = {
@@ -199,6 +248,8 @@ export type CodingSession_Serialize = {
 	revision: number,
 	state: SessionState,
 	outcome: RunOutcome,
+	/**  False until the provider confirms that the conversation exists.  */
+	conversation_started: boolean,
 };
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
@@ -587,7 +638,9 @@ export type ReminderOccurrence_Serialize = {
 
 export type RunOutcome = "none" | "succeeded" | "denied" | "cancelled" | "failed" | "unknown";
 
-export type SessionApproval = {
+export type SessionApproval = SessionApproval_Serialize | SessionApproval_Deserialize;
+
+export type SessionApproval_Deserialize = {
 	id: string,
 	project_id: string,
 	session_id: string,
@@ -597,6 +650,22 @@ export type SessionApproval = {
 	action: string,
 	resources: string[],
 	state: ApprovalState,
+	/**  The proposed change. Present only while the request waits, and never in an event read from the log.  */
+	detail?: ApprovalDetail_Deserialize | null,
+};
+
+export type SessionApproval_Serialize = {
+	id: string,
+	project_id: string,
+	session_id: string,
+	run_id: string,
+	revision: number,
+	provider_request_id: string,
+	action: string,
+	resources: string[],
+	state: ApprovalState,
+	/**  The proposed change. Present only while the request waits, and never in an event read from the log.  */
+	detail: ApprovalDetail_Serialize | null,
 };
 
 export type SessionCursor = {
@@ -613,9 +682,9 @@ export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
 export type SessionEventPayload = SessionEventPayload_Serialize | SessionEventPayload_Deserialize;
 
-export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string };
+export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Deserialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
 
-export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string };
+export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Serialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | { type: "conversation_started" };
 
 export type SessionEvent_Deserialize = {
 	id: string,
@@ -684,13 +753,13 @@ export type SessionSnapshot = SessionSnapshot_Serialize | SessionSnapshot_Deseri
 
 export type SessionSnapshot_Deserialize = {
 	session: CodingSession_Deserialize,
-	approvals: SessionApproval[],
+	approvals: SessionApproval_Deserialize[],
 	cursor: SessionCursor,
 };
 
 export type SessionSnapshot_Serialize = {
 	session: CodingSession_Serialize,
-	approvals: SessionApproval[],
+	approvals: SessionApproval_Serialize[],
 	cursor: SessionCursor,
 };
 
@@ -881,7 +950,7 @@ export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" |
 export type ToolOutcome = "succeeded" | "failed";
 
 /**  Why a request ended without a user's decision. */
-export type WithdrawnReason = "expired" | "connection_lost";
+export type WithdrawnReason = "expired" | "connection_lost" | "target_changed";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

@@ -83,6 +83,7 @@ impl Fixture {
                 SessionProviderKind::Simulation,
                 true,
                 dir.path().to_string_lossy().into(),
+                0,
             )
             .await
             .unwrap()
@@ -277,6 +278,7 @@ pub fn approval(session: &CodingSession) -> SessionApproval {
         action: "Scripted inspection".into(),
         resources: vec!["example.txt".into()],
         state: ApprovalState::Pending,
+        detail: None,
     }
 }
 

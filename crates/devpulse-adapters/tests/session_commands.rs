@@ -166,6 +166,7 @@ async fn revoking_consent_voids_pending_but_keeps_resolved_history() {
             SessionProviderKind::Simulation,
             false,
             f.grant.root.clone(),
+            0,
         )
         .await
         .unwrap();
@@ -249,6 +250,7 @@ async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts(
         SessionProviderKind::Simulation,
         true,
         "D:/old".into(),
+        0,
     )
     .await
     .unwrap();

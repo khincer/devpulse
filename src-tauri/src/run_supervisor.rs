@@ -669,6 +669,7 @@ impl<A: RunAdapter> Supervisor<A> {
             action: shown.action,
             resources: shown.resources,
             state: ApprovalState::Pending,
+            detail: None,
         };
         let approval_id = approval.id;
         let (decide, mut decision) = oneshot::channel();

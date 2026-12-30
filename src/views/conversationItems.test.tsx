@@ -5,12 +5,12 @@ import { buildConversation } from "./conversationItems";
 let seq = 0;
 type Fields = Partial<SessionEvent>;
 const event = (payload: SessionEvent["payload"], fields: Fields = {}): SessionEvent => ({
-  id: `e${++seq}`, project_id: "p", session_id: "s", run_id: "r", seq: String(seq), schema_version: 2,
+  id: `e${++seq}`, project_id: "p", session_id: "s", run_id: "r", seq: String(seq), schema_version: 3,
   operation_id: null, causation_id: null, occurred_at: "2026-12-22T12:00:00Z", payload, ...fields,
 });
 const approval = (id: string, state: SessionApproval["state"] = "pending"): SessionApproval => ({
   id, project_id: "p", session_id: "s", run_id: "r", revision: 1, provider_request_id: id,
-  action: "Edit a file", resources: ["a  b.txt"], state,
+  action: "Edit a file", resources: ["a  b.txt"], state, detail: null,
 });
 const started = (call_id: string, tool: string, target = "") => event({ type: "tool_started", call_id, tool, target });
 const finished = (call_id: string, outcome: "succeeded" | "failed") => event({ type: "tool_finished", call_id, outcome });
@@ -76,10 +76,11 @@ it("offers a pending approval in place and replaces it with the decision", () =>
 
 it("explains why an unanswered approval is gone", () => {
   const asked = event({ type: "approval_asked", approval: approval("a") });
-  const withdrawn = (reason: "expired" | "connection_lost") =>
+  const withdrawn = (reason: "expired" | "connection_lost" | "target_changed") =>
     notes([asked, event({ type: "approval_withdrawn", approval_id: "a", reason })]);
   expect(withdrawn("expired")).toEqual(["Approval request expired without a decision: Edit a file (a  b.txt)"]);
   expect(withdrawn("connection_lost")).toEqual(["Approval request withdrawn, connection lost: Edit a file (a  b.txt)"]);
+  expect(withdrawn("target_changed")).toEqual(["Approval request withdrawn, the file changed: Edit a file (a  b.txt)"]);
   expect(build([asked, ended("interrupted", "cancelled")], [approval("a", "unavailable")]))
     .toMatchObject([{ text: "Approval request closed without a decision: Edit a file (a  b.txt)" }, { text: "Run stopped" }]);
 });
@@ -94,6 +95,7 @@ it("turns usage, errors and recovery into notes and hides routine progress", () 
   expect(notes([
     usage(12346), usage(null), event({ type: "error_reported", message: "Rate limited" }),
     event({ type: "recovery_blocked", code: "provider_unavailable" }),
+    event({ type: "conversation_started" }),
     event({ type: "state_changed", state: "running", outcome: "none" }), ended("idle", "succeeded"),
   ])).toEqual([
     "1,200 input and 45 output tokens, estimated cost $0.0123", "1,200 input and 45 output tokens",

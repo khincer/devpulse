@@ -110,6 +110,7 @@ fn session(id: Uuid) -> CodingSession {
         revision: 1,
         state: SessionState::Starting,
         outcome: RunOutcome::None,
+        conversation_started: false,
     }
 }
 

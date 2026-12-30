@@ -16,9 +16,22 @@ fn claude() -> ScriptedProvider {
     provider
 }
 
+fn disclosure(provider: SessionProviderKind) -> i64 {
+    match provider {
+        Simulation => 0,
+        Claude => CLAUDE_DISCLOSURE_VERSION,
+    }
+}
+
 async fn allow(f: &Fixture, provider: SessionProviderKind) -> SessionGrant {
     f.repo
-        .set_grant(f.project, provider, true, f.grant.root.clone())
+        .set_grant(
+            f.project,
+            provider,
+            true,
+            f.grant.root.clone(),
+            disclosure(provider),
+        )
         .await
         .unwrap()
         .unwrap()
@@ -27,7 +40,7 @@ async fn allow(f: &Fixture, provider: SessionProviderKind) -> SessionGrant {
 async fn withdraw(f: &Fixture, provider: SessionProviderKind) {
     let grant = f
         .repo
-        .set_grant(f.project, provider, false, f.grant.root.clone())
+        .set_grant(f.project, provider, false, f.grant.root.clone(), 0)
         .await
         .unwrap();
     assert_eq!(grant, None);
@@ -246,6 +259,110 @@ async fn upgrading_keeps_existing_consent_for_the_simulation_only() {
     repo.set_trust(project, false).await.unwrap();
     assert_eq!(repo.grant(project, Simulation).await.unwrap(), None);
     assert!(repo.list_approvals().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_older_disclosure_no_longer_counts_as_consent() {
+    let f = Fixture::new().await;
+    let provider = claude();
+    let service = f.service(provider.clone());
+    let root = || f.grant.root.clone();
+    for outdated in [CLAUDE_DISCLOSURE_VERSION - 1, CLAUDE_DISCLOSURE_VERSION + 1] {
+        let grant = f
+            .repo
+            .set_grant(f.project, Claude, true, root(), outdated)
+            .await
+            .unwrap();
+        assert_eq!(grant, None);
+        assert_eq!(f.repo.grant(f.project, Claude).await.unwrap(), None);
+        assert_eq!(
+            launch(&f, &service).await,
+            Err(SessionError::ConsentRequired)
+        );
+    }
+
+    let generation = allow(&f, Claude).await.generation;
+    let session = f.start(&service).await;
+    let asked = |id: &str| {
+        let mut approval = approval(&session);
+        approval.provider_request_id = id.into();
+        approval.detail = Some(ApprovalDetail {
+            tool: "Write".into(),
+            path: "a.txt".into(),
+            before: None,
+            after: "content".into(),
+            replace_all: false,
+            creates_file: true,
+            risks: vec![],
+            expires_at: "2026-12-22T12:10:00Z".into(),
+        });
+        let payload = SessionEventPayload::ApprovalAsked { approval };
+        vec![event(&session, payload)]
+    };
+    let ingest = |events| f.repo.ingest(session.id, session.run_id, events, now());
+    ingest(asked("change")).await.unwrap();
+    let waiting = f.snapshot(session.id).await.approvals;
+    let request = waiting.iter().find(|a| a.detail.is_some()).unwrap();
+    let prepare = |session: Option<Uuid>, kind| {
+        let task = session.is_none().then_some(f.task);
+        let key = Uuid::new_v4();
+        f.repo.prepare(
+            f.project,
+            Claude,
+            session,
+            task,
+            key,
+            generation,
+            kind,
+            now(),
+        )
+    };
+    let prepared = prepare(Some(session.id), reply(request, Decision::Once))
+        .await
+        .unwrap();
+
+    // What an update that raises the constant does to a stored grant.
+    let options = SqliteConnectOptions::new().filename(f.dir.path().join("sessions.db"));
+    let pool = SqlitePool::connect_with(options).await.unwrap();
+    sqlx::query(
+        "UPDATE session_grants SET disclosure_version=disclosure_version-1 WHERE provider='claude'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(f.repo.grant(f.project, Claude).await.unwrap(), None);
+    assert!(f.repo.list_approvals().await.unwrap().is_empty());
+    let shown = f.snapshot(session.id).await.approvals;
+    assert!(shown.iter().all(|a| a.detail.is_none()));
+    // Not even the grant's own generation is enough: neither to claim, answer, ask or start.
+    assert_eq!(
+        f.repo.mark_dispatching(prepared.id).await,
+        Err(SessionError::ConsentRequired)
+    );
+    for (session, kind) in [
+        (Some(session.id), reply(request, Decision::Once)),
+        (None, start("Explain")),
+    ] {
+        assert_eq!(
+            prepare(session, kind).await,
+            Err(SessionError::ConsentRequired)
+        );
+    }
+    assert_eq!(
+        ingest(asked("late")).await,
+        Err(SessionError::ConsentRequired)
+    );
+
+    // Stopping needs no consent; continuing does.
+    f.run(&service, session.id, CommandKind::Stop)
+        .await
+        .unwrap();
+    assert_eq!(
+        prepare(Some(session.id), resume("Again")).await,
+        Err(SessionError::ConsentRequired)
+    );
+    assert!(f.repo.grant(f.project, Simulation).await.unwrap().is_some());
 }
 
 #[tokio::test]

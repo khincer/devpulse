@@ -42,7 +42,7 @@ vi.mock("../desktop", () => ({ desktop: {
     return {
       session: structuredClone(find(id)),
       approvals: structuredClone(backend.approvals),
-      cursor: { log_id: backend.logId, session_id: id, schema_version: 2, after_seq: seq, as_of_seq: seq },
+      cursor: { log_id: backend.logId, session_id: id, schema_version: 3, after_seq: seq, as_of_seq: seq },
     };
   },
   getSessionEvents: async (_p: string, cursor: SessionCursor, limit: number) => {
@@ -89,18 +89,18 @@ vi.mock("../desktop", () => ({ desktop: {
 function record(payload: SessionEvent["payload"], operation_id: string | null = null) {
   const seq = String(backend.events.length + 1);
   backend.events.push({
-    id: `event-${seq}`, project_id: "p", session_id: "s", run_id: "r", seq, schema_version: 2,
+    id: `event-${seq}`, project_id: "p", session_id: "s", run_id: "r", seq, schema_version: 3,
     operation_id, causation_id: null, occurred_at: "2026-12-22T12:00:00Z", payload,
   });
 }
 const say = (text: string) => record({ type: "output_added", text });
 const session = (id: string, state: CodingSession["state"] = "idle"): CodingSession => ({
   id, project_id: "p", run_id: "r", provider: "fake", external_id: null, root: "D:/fixture",
-  grant_generation: "g", revision: 1, state, outcome: "none",
+  grant_generation: "g", revision: 1, state, outcome: "none", conversation_started: false,
 });
 const pending: SessionApproval = {
   id: "a", project_id: "p", session_id: "s", run_id: "r", revision: 3, provider_request_id: "q",
-  action: "Edit a file", resources: ["a  b.txt"], state: "pending",
+  action: "Edit a file", resources: ["a  b.txt"], state: "pending", detail: null,
 };
 beforeEach(() => {
   Object.assign(backend, {

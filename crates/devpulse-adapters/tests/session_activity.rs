@@ -166,13 +166,13 @@ async fn oversized_activity_is_refused_whole() {
 }
 
 #[tokio::test]
-async fn new_events_use_version_two_and_older_ones_stay_readable() {
+async fn new_events_use_version_three_and_older_ones_stay_readable() {
     let f = Fixture::new().await;
     let service = f.service(ScriptedProvider::durable());
     let session = f.start(&service).await;
     let options = SqliteConnectOptions::new().filename(f.dir.path().join("sessions.db"));
     let pool = SqlitePool::connect_with(options).await.unwrap();
-    sqlx::query("UPDATE session_events SET payload=json_set(payload,'$.schema_version',1)")
+    sqlx::query("UPDATE session_events SET payload=json_set(payload,'$.schema_version',CASE seq WHEN 1 THEN 1 ELSE 2 END)")
         .execute(&pool)
         .await
         .unwrap();
@@ -192,11 +192,11 @@ async fn new_events_use_version_two_and_older_ones_stay_readable() {
         .iter()
         .map(|e| e.schema_version)
         .collect();
-    assert_eq!(versions.first(), Some(&1));
-    assert_eq!(versions.last(), Some(&2));
+    assert_eq!(versions[..2], [1, 2]);
+    assert_eq!(versions.last(), Some(&3));
     let mut cursor = f.snapshot(session.id).await.cursor;
-    assert_eq!(cursor.schema_version, 2);
-    cursor.schema_version = 1;
+    assert_eq!(cursor.schema_version, 3);
+    cursor.schema_version = 2;
     assert_eq!(
         f.repo.page(f.project, cursor, 10).await,
         Err(SessionError::CursorReset)

@@ -44,6 +44,7 @@ async fn fixture() -> (
             SessionProviderKind::Simulation,
             true,
             d.path().to_string_lossy().into(),
+            0,
         )
         .await
         .unwrap()
@@ -156,7 +157,7 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
         )
         .await
         .unwrap();
-    r.set_grant(p, SessionProviderKind::Simulation, false, g.root.clone())
+    r.set_grant(p, SessionProviderKind::Simulation, false, g.root.clone(), 0)
         .await
         .unwrap();
     assert_eq!(
@@ -165,7 +166,7 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
     );
     assert!(r.link_task(Uuid::new_v4(), t, o.session_id).await.is_err());
     let next = r
-        .set_grant(p, SessionProviderKind::Simulation, true, g.root)
+        .set_grant(p, SessionProviderKind::Simulation, true, g.root, 0)
         .await
         .unwrap()
         .unwrap();

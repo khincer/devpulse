@@ -47,6 +47,8 @@ pub(crate) async fn set_session_enabled(
             SessionProviderKind::Simulation,
             enabled,
             project.root_path.to_string_lossy().into_owned(),
+            // The simulation has no disclosure.
+            0,
         )
         .await?;
     let stopped = if enabled {

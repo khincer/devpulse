@@ -101,7 +101,8 @@ export function buildConversation(
         note((payload.type === "approval_resolved"
           ? payload.decision === "once" ? "You approved this once" : "You denied this"
           : payload.reason === "expired" ? "Approval request expired without a decision"
-            : "Approval request withdrawn, connection lost") + subject);
+            : payload.reason === "target_changed" ? "Approval request withdrawn, the file changed"
+              : "Approval request withdrawn, connection lost") + subject);
         break;
       }
       case "command_changed":
