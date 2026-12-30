@@ -449,6 +449,7 @@ async fn a_new_version_is_refused() {
     let version = program.with_file_name("version.txt");
     for (output, reported) in [
         ("2.1.351 (Claude Code)\n", "2.1.351"),
+        ("2.1.359 (Claude Code)\n", "2.1.359"),
         ("2.1.3500 (Claude Code)\n", "2.1.3500"),
         ("2.1.350-beta.1 (Claude Code)\n", "2.1.350-beta.1"),
     ] {
@@ -460,7 +461,7 @@ async fn a_new_version_is_refused() {
         let readiness = trusting().readiness(&machine.lookup).await;
         assert_eq!(readiness.state, ReadinessState::VersionNotVerified);
         assert_eq!(readiness.version.as_deref(), Some(reported));
-        assert_eq!(readiness.verified_version, "2.1.350");
+        assert_eq!(readiness.verified_version, "2.1.350, 2.1.358");
     }
     assert!(
         runs(&program)
@@ -524,7 +525,7 @@ async fn a_subscription_is_ready() {
     let expected = ClaudeReadiness {
         state: ReadinessState::Ready,
         version: Some("2.1.350".into()),
-        verified_version: "2.1.350".into(),
+        verified_version: "2.1.350, 2.1.358".into(),
     };
     assert_eq!(checks.readiness(&machine.lookup).await, expected);
     // The sign-in is asked every time.

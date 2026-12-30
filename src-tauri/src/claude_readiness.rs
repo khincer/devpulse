@@ -2,8 +2,8 @@
 use serde::Serialize;
 use specta::Type;
 
-/// The versions that `scripts/claude-conformance` has passed with.
-pub const VERIFIED_VERSIONS: &[&str] = &["2.1.350"];
+/// The versions that `scripts/claude-conformance` and `tests/claude_conformance.rs` have passed with.
+pub const VERIFIED_VERSIONS: &[&str] = &["2.1.350", "2.1.358"];
 
 /// Never contains the email, organization, plan or path of the program.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
