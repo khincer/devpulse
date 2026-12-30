@@ -1,4 +1,8 @@
-use std::{collections::VecDeque, sync::Weak, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Weak,
+    time::Duration,
+};
 
 use devpulse_core::{
     CommandKind, RunReport, SessionError, SessionProvider, SessionRepository, SessionService,
@@ -7,12 +11,15 @@ use devpulse_core::{
 use tokio::{
     select,
     sync::mpsc,
-    time::{MissedTickBehavior, interval},
+    time::{Instant, MissedTickBehavior, interval, sleep_until},
 };
 use uuid::Uuid;
 
 /// Between two drafts, so that a window gets at most ten each second.
 const DRAFT_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Between two notices about one project, so that a window gets at most four each second.
+const CHANGE_INTERVAL: Duration = Duration::from_millis(250);
 
 pub(crate) fn can_quit(states: impl IntoIterator<Item = SessionState>) -> bool {
     states.into_iter().all(|state| state.is_settled())
@@ -80,6 +87,39 @@ pub(crate) async fn record_reports<R, P>(
             changed(report.project_id);
             let _ = report.recorded.send(result);
         });
+    }
+}
+
+/// Tells a window which projects have changed sessions, until nothing can change any more. The
+/// first change of a quiet project is told at once. The ones that follow too soon share one
+/// notice, which always comes after the last of them.
+pub(crate) async fn forward_changes(
+    mut changes: mpsc::UnboundedReceiver<Uuid>,
+    show: impl Fn(Uuid),
+) {
+    let mut shown: HashMap<Uuid, Instant> = HashMap::new();
+    let mut due: HashMap<Uuid, Instant> = HashMap::new();
+    let mut open = true;
+    while open || !due.is_empty() {
+        let next = due.iter().min_by_key(|(_, at)| **at);
+        let next = next.map(|(project, at)| (*project, *at));
+        select! {
+            _ = sleep_until(next.map_or_else(Instant::now, |(_, at)| at)), if next.is_some() => {
+                if let Some((project, _)) = next {
+                    due.remove(&project);
+                    shown.insert(project, Instant::now());
+                    show(project);
+                }
+            }
+            change = changes.recv(), if open => match change {
+                Some(project) => {
+                    let now = Instant::now();
+                    let earliest = shown.get(&project).map_or(now, |at| *at + CHANGE_INTERVAL);
+                    due.entry(project).or_insert(earliest.max(now));
+                }
+                None => open = false,
+            },
+        }
     }
 }
 

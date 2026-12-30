@@ -2,16 +2,33 @@ use crate::{claude_readiness::ClaudeReadiness, runtime::AppState, session_hub::T
 use devpulse_core::*;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
+use tokio::sync::mpsc;
 use uuid::Uuid;
 #[derive(Clone, serde::Serialize, specta::Type, Event)]
 pub(crate) struct SessionsChanged {
     pub project_id: Option<Uuid>,
 }
+/// Takes the changes that [`crate::session_runtime::forward_changes`] passes on.
+struct ChangeFeed(mpsc::UnboundedSender<Uuid>);
+
+/// Tells the window, soon but not each time, that sessions of a project changed.
 pub(crate) fn changed(app: &AppHandle, p: Uuid) {
-    let _ = (SessionsChanged {
-        project_id: Some(p),
-    })
-    .emit(app);
+    if let Some(feed) = app.try_state::<ChangeFeed>() {
+        let _ = feed.0.send(p);
+    }
+}
+/// Before the first command, because nothing hears of a change without it.
+pub(crate) fn start_change_feed(app: &AppHandle) {
+    let (sender, changes) = mpsc::unbounded_channel();
+    app.manage(ChangeFeed(sender));
+    let app = app.clone();
+    tauri::async_runtime::spawn(crate::session_runtime::forward_changes(
+        changes,
+        move |project| {
+            let project_id = Some(project);
+            let _ = SessionsChanged { project_id }.emit(&app);
+        },
+    ));
 }
 /// Text that a run is still writing. It replaces the draft before it and is never stored.
 #[derive(Clone, serde::Serialize, specta::Type, Event)]
