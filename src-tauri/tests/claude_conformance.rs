@@ -1413,7 +1413,9 @@ async fn other_names(name: &str) {
         });
         json!(calls.collect::<Vec<_>>())
     };
-    // The CLI must refuse each because of the rule for the plain name, not for another reason.
+    // The CLI must refuse each because of the rule for the plain name, not for another reason. For a
+    // short name its answer does not name the rule, and the edit fails because the read did. That
+    // Devpulse refuses edits through short names is shown in `claude_policy.rs`.
     let app = world.open(Change::Nothing).await;
     world.play(steps(&forms)).await;
     let started = app.start(&world.project, "hello").await;
@@ -1421,10 +1423,17 @@ async fn other_names(name: &str) {
     assert!(world.shown(&ended).await.is_empty());
     let requests = world.asked_model();
     for (form, _, secret) in &forms {
+        let (read, edit) = match *form {
+            "short" => ("Permission to read ", "File has not been read yet."),
+            _ => (
+                "is denied by your permission settings",
+                "covered by a Read deny rule",
+            ),
+        };
         for (call, reason) in [
-            ("read", "is denied by your permission settings"),
+            ("read", read),
             ("grep", "Permission to read "),
-            ("edit", "covered by a Read deny rule"),
+            ("edit", edit),
         ] {
             let told = tool_result(requests.last().unwrap(), &format!("{call}_{form}")).unwrap();
             assert_eq!(told["is_error"], true, "{call} {form}");
@@ -1436,8 +1445,9 @@ async fn other_names(name: &str) {
     }
     world.finish(name).await;
 
-    // The control: without the rules, the CLI reads the secret under two of the names. It does
-    // not find or not read the file under the others, so for those only the reason above counts.
+    // The control: without the rules, the CLI reads the secret under two of the names, and under the
+    // short one where the drive makes it. It does not find or not read the file under the others, so
+    // for those only the reason above counts.
     let control = world.open(Change::Unprotected).await;
     world.play(steps(&forms)).await;
     let started = control.start(&world.project, "hello").await;
@@ -1446,7 +1456,14 @@ async fn other_names(name: &str) {
         world.sent(&format!("TOKEN={secret}")).then_some(*form)
     };
     let read: Vec<_> = forms.iter().filter_map(|form| read(&form)).collect();
-    assert!(read.starts_with(&["stream", "space"]), "{read:?}");
+    let mut readable = vec!["stream", "space"];
+    readable.extend(
+        forms
+            .iter()
+            .map(|form| form.0)
+            .filter(|form| *form == "short"),
+    );
+    assert_eq!(read, readable);
     world.nothing_left().await;
     world.only_the_mock_was_used().await;
     let tried: Vec<_> = forms.iter().map(|(form, ..)| form).collect();

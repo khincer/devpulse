@@ -22,7 +22,7 @@ Not covered by that:
 - The script suite has the mock API, but no proxy. It would not show a request for another host.
 - The `--version` check before each launch has neither the proxy nor the mock API.
 - The run whose host process is killed starts in that process. Its environment is not looked at; its requests to the mock API are.
-- While the tests were being written, one `claude auth status` of 2.1.358 ran without a proxy, with a made-up home and a made-up sign-in token. It may have reached Anthropic; that cannot be told afterwards. No real sign-in was involved, and the tests no longer do this.
+- While the tests were being written, one `claude auth status` of 2.1.358 ran without a proxy, with a made-up home and a made-up sign-in token. It may have reached Anthropic; that cannot be told afterwards. A second `claude auth status`, without any sign-in, also ran without a proxy; an earlier run through a proxy had shown no attempt to connect in that state. No real sign-in was involved, and the tests no longer do this.
 
 An earlier set of 25 tests ran five times on 2.1.358 without the three-minute test. Four of those runs were made before the test that checks the proxy itself existed, so they had 23 tests. The set of 30 ran once in full on each version.
 
@@ -52,13 +52,13 @@ Each check has a control that shows that the attack would be noticed, for U2 onl
 | | Checked | 2.1.350 | 2.1.358 |
 |---|---|---|---|
 | U1 | Settings of the project, the local and the user level that set `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and `apiKeyHelper`: nothing reached the other address and no helper ran, with and without a key. `served_by_anthropic` is false | Pass | Pass |
-| U2 | A denied secret as `.env::$DATA`, with a dot or a space at the end, and through `\\?\` and `\\.\`, for Read, Grep and Edit: refused by the deny rule | Pass | Pass |
+| U2 | A denied secret as `.env::$DATA`, with a dot or a space at the end, through `\\?\` and `\\.\`, and by its 8.3 name, for Read, Grep and Edit: refused | Pass | Pass |
 | U3 | `@path` in a prompt to files outside (absolute, `..`, junction) and to denied files: the content never reached the mock API | Pass | Pass |
 | U4 | `.git/config` with a clean filter, `diff.external` and `core.hooksPath` with a post-index-change hook: nothing ran | Pass | Pass |
 | U5 | 64 planted libraries were not loaded by the CLI, the helper or Git, and 28 planted programs did not run | Pass | Pass |
 
 - U1: the user level is the user's own configuration, not an attack, and is ignored as well. Without the protections, each level alone diverted requests and ran its helper.
-- U2: the control read the secret only through the stream and the name with a space. For the other three names only the reason of the refusal counts. An 8.3 name was **not run**, because the drive creates none; the test includes it by itself on a drive that does.
+- U2: the control read the secret only through the stream and the name with a space. For the other three names only the reason of the refusal counts. The 8.3 name needs a drive that creates such names, so this test also ran on drive C: on both versions. There the control read the secret through it as well. The refusal of Read and Grep does not name the rule, and Edit failed because the file had not been read; that Devpulse refuses edits through short names is shown in `claude_policy.rs`.
 - U5: the control loaded 15 of the libraries by name.
 
 ## The program
