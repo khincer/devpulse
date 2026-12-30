@@ -386,13 +386,15 @@ async fn a_session_whose_conversation_was_deleted_can_never_be_continued() {
         assert_eq!(again.await, Err(SessionError::Conflict));
     }
 
-    // Only for a conversation that existed, and only in the program's own words.
+    // Only for a conversation that existed, and only in the program's own words about it.
     let world = World::new().await;
     let never_existed = world.run("conversation_gone").await;
     assert_eq!(ending(&never_existed), UNKNOWN);
-    let first = world.run("hello").await;
-    world.resume(&first, "conversation_gone said").await;
-    assert_eq!(ending(&world.settled(&first).await), UNKNOWN);
+    for prompt in ["conversation_gone said", "conversation_gone other"] {
+        let first = world.run("hello").await;
+        world.resume(&first, prompt).await;
+        assert_eq!(ending(&world.settled(&first).await), UNKNOWN, "{prompt}");
+    }
 }
 
 // What the run reports about itself

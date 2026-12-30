@@ -692,13 +692,15 @@ fn conversation_is_gone(
     code: Option<i32>,
     stderr: &str,
 ) -> bool {
+    let Some(id) = &session.external_id else {
+        return false;
+    };
+    let text = format!("No conversation found with session ID: {id}");
     session.conversation_started
         && code == Some(1)
         && facts.init.is_none()
         && facts.result.as_ref().is_none_or(is_failure)
-        && stderr
-            .lines()
-            .any(|line| line.starts_with("No conversation found"))
+        && stderr.lines().any(|line| line.trim_end() == text)
 }
 
 fn not_asked(block: &Value) -> bool {

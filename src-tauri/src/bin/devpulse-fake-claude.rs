@@ -59,6 +59,7 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
         .find_map(|flag| Some((flag, value(args, flag)?)))
         .ok_or("no conversation")?;
     let in_use = format!("Error: Session ID {conversation} is already in use.");
+    let gone = format!("No conversation found with session ID: {conversation}");
     match (scenario, detail) {
         ("crash_early", _) => {
             eprintln!("fatal: something broke");
@@ -73,17 +74,23 @@ fn run(args: &[String]) -> Outcome<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
         ("conversation_gone", "said") => {
-            eprintln!("Someone wrote: No conversation found with session ID: {conversation}");
+            eprintln!("Someone wrote: {gone}");
+            return Ok(ExitCode::FAILURE);
+        }
+        ("conversation_gone", "other") => {
+            eprintln!(
+                "No conversation found with session ID: 00000000-0000-4000-8000-000000000000"
+            );
             return Ok(ExitCode::FAILURE);
         }
         ("conversation_gone", detail) => {
             if detail == "with_result" {
                 print(
                     &json!({"type": "result", "subtype": "error_during_execution",
-                    "is_error": true, "errors": ["No conversation found"], "uuid": "result-1"}),
+                    "is_error": true, "errors": [gone], "uuid": "result-1"}),
                 );
             }
-            eprintln!("No conversation found with session ID: {conversation}");
+            eprintln!("{gone}");
             return Ok(ExitCode::FAILURE);
         }
         ("already_in_use", _) => {
