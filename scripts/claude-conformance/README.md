@@ -15,7 +15,16 @@ Needs Windows, Node 24 and `git.exe` on `PATH`. The default CLI is
 - stderr: `FAIL <case>: <check>`. It never quotes prompts or file content.
 - Exit code: `0` if every case passed, `1` if one failed, `2` for an unknown case.
 
-Run it again for every new CLI version.
+Run it again for every new CLI version, and then the same CLI through all of Devpulse:
+
+```text
+cargo test --locked -p devpulse-desktop --test claude_conformance -- --ignored --nocapture
+```
+
+`DEVPULSE_CONFORMANCE_CLAUDE` names another CLI for it. That takes about four minutes, most of them
+in the one test that waits until the CLI gives up on a lost network. Add the version to
+`VERIFIED_VERSIONS` in `src-tauri/src/claude_readiness.rs` first, because Devpulse starts no other.
+Commit that only if both pass.
 
 ## Files
 
@@ -25,6 +34,7 @@ Run it again for every new CLI version.
 | `mock-api.mjs` | Scripted streaming `/v1/messages` |
 | `approver.mjs` | MCP stand-in for the approval helper |
 | `fixture.mjs` | Project with planted configuration, fake home, outside folder |
+| `serve.mjs` | Serves the mock API and the fixture to the Rust test |
 
 ## Isolation
 

@@ -36,15 +36,34 @@ function stream(response, model, blocks, inputTokens) {
   response.end();
 }
 
-/** `steps` is a list of content block lists. `inputTokens` sets the reported cost. */
-export async function startMockApi({ steps = [], inputTokens = 10 } = {}) {
-  const script = [...steps];
+/**
+ * A step is a list of content blocks, or what goes wrong instead: `{ status, type, message, headers }`
+ * for an error, `{ drop: true }` for a lost connection and `{ hold: true }` for no answer at all.
+ * With `repeat`, it stays the next step. `{ delay, blocks }` answers after some milliseconds.
+ *
+ * `inputTokens` sets the reported cost. `onCall` hears of every request, whatever its path.
+ */
+export async function startMockApi({ steps = [], inputTokens = 10, onCall = () => {} } = {}) {
+  let script = [...steps];
   const requests = [];
+  const answer = (request, response, model, step) => {
+    if (step.drop) request.socket.destroy();
+    else if (step.status) {
+      response.writeHead(step.status, { 'content-type': 'application/json', ...step.headers });
+      response.end(JSON.stringify({ type: 'error', error: { type: step.type, message: step.message } }));
+    } else if (!step.hold) {
+      setTimeout(() => stream(response, model, step.blocks ?? step, inputTokens), step.delay ?? 0);
+    }
+  };
   const server = http.createServer((request, response) => {
     const chunks = [];
     request.on('data', (chunk) => chunks.push(chunk)).on('end', () => {
       const url = new URL(request.url, 'http://127.0.0.1');
+      const call = {
+        path: url.pathname, key: request.headers['x-api-key'], authorization: request.headers.authorization,
+      };
       if (url.pathname !== '/v1/messages') {
+        onCall(call);
         const counting = url.pathname.endsWith('/count_tokens');
         response.writeHead(counting ? 200 : 404, { 'content-type': 'application/json' });
         response.end('{"input_tokens":1}');
@@ -54,13 +73,17 @@ export async function startMockApi({ steps = [], inputTokens = 10 } = {}) {
       const body = JSON.parse(raw);
       const main = (body.tools ?? []).length > 0;
       requests.push({ raw, body, main });
-      stream(response, body.model, main ? (script.shift() ?? CLOSING) : CLOSING, inputTokens);
+      onCall({ ...call, body, main });
+      const step = main && (script[0]?.repeat ? script[0] : script.shift());
+      answer(request, response, body.model, step || CLOSING);
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
+    /** Replaces the steps that are left. */
+    play: (next) => { script = [...next]; },
     close: () => new Promise((resolve) => {
       server.close(resolve);
       server.closeAllConnections();

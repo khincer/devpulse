@@ -282,6 +282,11 @@ pub fn connect(
 pub async fn add_project(repo: &SqliteProjectRepository, folder: &Path) -> Project {
     fs::create_dir(folder).unwrap();
     fs::write(folder.join("example.txt"), ORIGINAL).unwrap();
+    register_project(repo, folder).await
+}
+
+/// Adds an existing folder, with consent to use Claude in it.
+pub async fn register_project(repo: &SqliteProjectRepository, folder: &Path) -> Project {
     let id = Uuid::new_v4();
     // As the app stores it: resolved, with the `\\?\` prefix.
     let root = folder.canonicalize().unwrap();
