@@ -12,6 +12,9 @@ pub struct ClaudeReadiness {
     /// The installed version, once a trusted program reported it.
     pub version: Option<String>,
     pub verified_version: String,
+    /// The names of set variables for the network that Claude Code is not given. Never a value,
+    /// which can contain a password.
+    pub not_passed_on: Vec<String>,
 }
 
 impl From<ReadinessState> for ClaudeReadiness {
@@ -21,6 +24,7 @@ impl From<ReadinessState> for ClaudeReadiness {
             state,
             version: None,
             verified_version: VERIFIED_VERSIONS.join(", "),
+            not_passed_on: vec![],
         }
     }
 }

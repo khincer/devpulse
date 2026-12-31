@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { ClaudeReadiness } from "../desktop";
@@ -45,6 +45,21 @@ export function explainReadiness({ state, version, verified_version: verified }:
   }
 }
 
+/** Says which settings for the network Claude Code isn't given. Only their names are known here. */
+function NetworkNote({ names }: { names: string[] }) {
+  const [is, it] = names.length === 1 ? ["is", "it"] : ["are", "them"];
+  return (
+    <p>
+      {names.map((name, index) => (
+        <Fragment key={name}>
+          {index === 0 ? "" : index === names.length - 1 ? " and " : ", "}<code>{name}</code>
+        </Fragment>
+      ))}
+      {` ${is} set on this computer, but Devpulse doesn't pass ${it} to Claude Code. If your network needs ${it}, Claude may not be able to connect.`}
+    </p>
+  );
+}
+
 /** Whether the latest check finished and found that Claude can be used. A failed one keeps its older answer. */
 export function isClaudeReady(check: ReturnType<typeof useClaudeReadiness>) {
   return check.isSuccess && !check.isFetching && check.data.state === "ready";
@@ -71,6 +86,8 @@ export function ClaudeAccess({ check, consent, onAct }: {
   return (
     <>
       <p role="status">{status}</p>
+      {check.isSuccess && !check.isFetching && check.data.not_passed_on.length > 0
+        ? <NetworkNote names={check.data.not_passed_on} /> : null}
       <ErrorNotice error={check.isFetching ? null : check.error} />
       {problem || check.isError ? (
         <button type="button" className="button secondary compact" disabled={check.isFetching} onClick={(event) => {

@@ -205,6 +205,11 @@ export type ClaudeReadiness_Deserialize = {
 	/**  The installed version, once a trusted program reported it. */
 	version?: string | null,
 	verified_version: string,
+	/**
+	 *  The names of set variables for the network that Claude Code is not given. Never a value,
+	 *  which can contain a password.
+	 */
+	not_passed_on: string[],
 };
 
 /**  Never contains the email, organization, plan or path of the program. */
@@ -213,6 +218,11 @@ export type ClaudeReadiness_Serialize = {
 	/**  The installed version, once a trusted program reported it. */
 	version: string | null,
 	verified_version: string,
+	/**
+	 *  The names of set variables for the network that Claude Code is not given. Never a value,
+	 *  which can contain a password.
+	 */
+	not_passed_on: string[],
 };
 
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";

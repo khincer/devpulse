@@ -70,6 +70,14 @@ const COPIED: [&str; 10] = [
     "APPDATA",
     "LOCALAPPDATA",
 ];
+/// What a network can need and Claude Code is not given. They would decide where it sends the
+/// user's sign-in and code, and whom it trusts there, so the user is told instead.
+const NOT_PASSED_ON: [&str; 4] = [
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+];
 const FIXED: [(&str, &str); 7] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
@@ -223,8 +231,15 @@ impl Checks {
             Ok(cli) => (self.sign_in(&cli, lookup).await, Some(cli.version)),
             Err(refused) => (refused.state, refused.version),
         };
+        let is_set =
+            |name: &&str| variable(&lookup.env, name).is_some_and(|value| !value.is_empty());
         ClaudeReadiness {
             version,
+            not_passed_on: NOT_PASSED_ON
+                .into_iter()
+                .filter(is_set)
+                .map(Into::into)
+                .collect(),
             ..state.into()
         }
     }

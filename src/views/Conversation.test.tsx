@@ -107,7 +107,7 @@ beforeEach(() => {
   vi.mocked(buildConversation).mockClear();
   Object.assign(backend, {
     sessions: [session("s")], approvals: [], events: [], generation: "g", outdated: false, unreadable: false,
-    readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" }, checks: 0,
+    readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] }, checks: 0,
     resumes: [], resumed: null, reply: { status: "applied" }, replies: [], replied: [],
   });
   backend.listeners.clear();

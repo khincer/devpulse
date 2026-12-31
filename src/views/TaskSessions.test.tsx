@@ -7,7 +7,7 @@ import { TaskSessions } from "./TaskSessions";
 const project = vi.hoisted(() => ({ trusted: false }));
 vi.mock("../desktop", () => ({ desktop: {
   getSessionGrant: async () => null,
-  getClaudeReadiness: async () => ({ state: "gate_closed", version: null, verified_version: "2.1.350" }),
+  getClaudeReadiness: async () => ({ state: "gate_closed", version: null, verified_version: "2.1.350", not_passed_on: [] }),
   getProjectPlan: async () => ({ milestones: [], tasks: [{ id: "t", input: { title: "Task" } }] }),
   listCodingSessions: async () => [],
   listProjects: async () => [{ id: "p", name: "Demo", root_path: "D:/demo", trusted: project.trusted }],
