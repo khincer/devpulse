@@ -76,7 +76,7 @@ const SETTINGS_FILE: &str = "settings.json";
 const TOOLS: [&str; 5] = ["Edit", "Glob", "Grep", "Read", "Write"];
 /// Files that often hold secrets. Claude Code ignores case here, and applies the rules to
 /// `Grep` too.
-pub(crate) const DENIED: [&str; 18] = [
+pub(crate) const DENIED: [&str; 19] = [
     "**/.env",
     "**/.env.*",
     "**/*.pem",
@@ -86,8 +86,9 @@ pub(crate) const DENIED: [&str; 18] = [
     "**/id_ed25519*",
     "**/.npmrc",
     "**/.netrc",
-    "**/*.tfstate",
+    "**/*.tfstate*",
     "**/*.tfvars",
+    "**/*.tfvars.json",
     "**/credentials*.json",
     "**/*.p12",
     "**/id_ecdsa*",
