@@ -102,7 +102,8 @@ export function buildConversation(
           ? payload.decision === "once" ? "You approved this once" : "You denied this"
           : payload.reason === "expired" ? "Approval request expired without a decision"
             : payload.reason === "target_changed" ? "Approval request withdrawn, the file changed"
-              : "Approval request withdrawn, connection lost") + subject);
+              : payload.reason === "check_failed" ? "Approval request withdrawn, Devpulse couldn't confirm that Claude is still allowed"
+                : "Approval request withdrawn, connection lost") + subject);
         break;
       }
       case "request_refused":

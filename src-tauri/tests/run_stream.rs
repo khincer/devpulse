@@ -244,8 +244,8 @@ impl RunAdapter for Script {
         true
     }
 
-    async fn still_allowed(&self, _: &CodingSession) -> bool {
-        true
+    async fn still_allowed(&self, _: &CodingSession) -> Result<bool, Refusal> {
+        Ok(true)
     }
 
     fn ended(

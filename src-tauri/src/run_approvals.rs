@@ -37,6 +37,7 @@ const INIT_LIMIT: Duration = Duration::from_secs(2);
 
 const STOPPED: &str = "The run was stopped.";
 const EXPIRED: &str = "Nobody approved this in time.";
+const UNCHECKED: &str = "Devpulse could not check whether this is still allowed. Ask again.";
 const CHANGED: &str = "The file changed after this was shown to the user. Read it again.";
 
 type Verdict = (Answer, oneshot::Sender<Delivery>);
@@ -75,6 +76,8 @@ enum Refused {
     /// The run is being ended, so nothing can be answered.
     Ending,
     NotAllowed,
+    /// Whether the user still allows the run could not be checked. The run goes on.
+    Unchecked,
     Expired,
     Changed,
 }
@@ -149,11 +152,21 @@ impl<A: RunAdapter> Supervisor<A> {
             CONSENT_CHECK_LIMIT,
             self.adapter.still_allowed(&run.session),
         );
-        if allowed.await != Ok(true) {
-            return Err(match run.is_ending() {
-                true => Refused::Ending,
-                false => Refused::NotAllowed,
-            });
+        match allowed.await {
+            Ok(Ok(true)) => {}
+            _ if run.is_ending() => return Err(Refused::Ending),
+            Ok(Ok(false)) => return Err(Refused::NotAllowed),
+            Ok(Err(refusal)) => {
+                let reason = refusal.reason;
+                tracing::warn!(%reason, "An approval was not passed on, because checking the consent failed");
+                return Err(Refused::Unchecked);
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "An approval was not passed on, because checking the consent took too long"
+                );
+                return Err(Refused::Unchecked);
+            }
         }
         // After the consent, because a program can change the file at any time. Claude Code reads
         // it again when it applies the change, so a moment always remains.
@@ -352,6 +365,7 @@ async fn withdraw(run: &Run, pending: Pending, refused: Refused) -> Vec<SessionE
             return withdrawn(approval_id, WithdrawnReason::ConnectionLost);
         }
         Refused::NotAllowed => (WithdrawnReason::ConnectionLost, STOPPED),
+        Refused::Unchecked => (WithdrawnReason::CheckFailed, UNCHECKED),
         Refused::Expired => (WithdrawnReason::Expired, EXPIRED),
         Refused::Changed => (WithdrawnReason::TargetChanged, CHANGED),
     };

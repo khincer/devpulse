@@ -9,6 +9,7 @@ import { useRetainedKeys } from "./retainedKeys";
 const notApplied: Record<WithdrawnReason, string> = {
   expired: "the request had expired",
   connection_lost: "the run was ending",
+  check_failed: "Devpulse couldn't confirm that Claude is still allowed in this project",
   target_changed: "the file changed after it was shown",
 };
 

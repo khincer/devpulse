@@ -1063,7 +1063,9 @@ export type UnchangedText = {
 };
 
 /**  Why a request ended without a user's decision. */
-export type WithdrawnReason = "expired" | "connection_lost" | "target_changed";
+export type WithdrawnReason = "expired" | "connection_lost" | "target_changed" | 
+/**  It could not be checked whether the user still allows the session to work.  */
+"check_failed";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

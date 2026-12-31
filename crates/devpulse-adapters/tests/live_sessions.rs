@@ -416,6 +416,7 @@ async fn answering_withdrawing_or_stopping_deletes_the_detail() {
         WithdrawnReason::Expired,
         WithdrawnReason::ConnectionLost,
         WithdrawnReason::TargetChanged,
+        WithdrawnReason::CheckFailed,
     ] {
         let (session, ask) = live.waiting().await;
         assert_eq!(live.details().await, 1);

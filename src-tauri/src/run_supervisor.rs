@@ -141,8 +141,9 @@ pub trait RunAdapter: Send + Sync + 'static {
     fn still_valid(&self, session: &CodingSession, shown: &Shown) -> bool;
 
     /// Whether the user still lets this session work in its project. Asked before
-    /// [`Self::still_valid`]. If not, the run is ended.
-    async fn still_allowed(&self, session: &CodingSession) -> bool;
+    /// [`Self::still_valid`]. If not, the run is ended. An error means that this could not be
+    /// checked, which denies only the request.
+    async fn still_allowed(&self, session: &CodingSession) -> Result<bool, Refusal>;
 
     /// Whether a run ends as soon as its connection to the approval helper is lost. Otherwise
     /// the provider is left to report its own failure.

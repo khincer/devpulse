@@ -474,7 +474,7 @@ impl RunAdapter for Offline {
         self.claude.still_valid(session, shown)
     }
 
-    async fn still_allowed(&self, session: &CodingSession) -> bool {
+    async fn still_allowed(&self, session: &CodingSession) -> Result<bool, Refusal> {
         self.claude.still_allowed(session).await
     }
 
