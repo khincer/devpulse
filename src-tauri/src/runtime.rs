@@ -11,7 +11,7 @@ use devpulse_adapters::{
 };
 use devpulse_core::{
     CoreError, Project, ProjectRepository, ProjectService, ProjectSnapshot, RunReport, Scheduler,
-    SessionService, TerraformCheckSummary,
+    SessionProvider, SessionService, TerraformCheckSummary,
 };
 use serde::Serialize;
 use specta::Type;
@@ -24,21 +24,34 @@ use tokio::{
 use tracing_appender::non_blocking::WorkerGuard;
 use uuid::Uuid;
 
-use crate::{activity_gate::ActivityGates, terraform_check::TerraformChecks};
+use crate::{
+    activity_gate::ActivityGates,
+    run_slots::RunSlots,
+    session_hub::{ReadinessCheck, SessionHub, claude_is_open},
+    terraform_check::TerraformChecks,
+};
 #[cfg(windows)]
 use crate::{
     agent_ipc::{AgentEndpoint, AgentPipeServer, AgentReply, AgentRequest},
     agent_status,
+    claude_provider::{
+        ClaudeAdapter, ClaudeConfig, CliSource, EXIT_LIMIT, LaunchLimits, installed_readiness,
+    },
+    run_supervisor::{
+        APPROVAL_DEADLINE, RunDraft, STALL_LIMIT, START_LIMIT, SupervisedProvider, SupervisorConfig,
+    },
+    simulated_provider::{SimulatedProvider, SimulationConfig},
 };
 
-#[cfg(windows)]
-use crate::simulated_provider::{SimulatedProvider as DesktopSessionProvider, SimulationConfig};
-#[cfg(not(windows))]
-use devpulse_adapters::FakeSessionProvider as DesktopSessionProvider;
+pub(crate) type DesktopSessions = SessionHub<SqliteProjectRepository>;
 
-pub(crate) type DesktopSessions = SessionService<SqliteProjectRepository, DesktopSessionProvider>;
-/// Closed at once on systems without the simulator.
-pub(crate) type SessionReports = mpsc::Receiver<RunReport>;
+/// What sessions do by themselves, until [`start_session_streams`] follows it.
+pub(crate) struct SessionStreams {
+    /// In the order of the services in the hub.
+    reports: Vec<mpsc::Receiver<RunReport>>,
+    #[cfg(windows)]
+    drafts: mpsc::Receiver<RunDraft>,
+}
 
 pub(crate) type DesktopProjectService =
     ProjectService<SqliteProjectRepository, GitInspector, LocalProjectRoot>;
@@ -82,10 +95,11 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(2);
 const CAPTURE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const MONITOR_INTERVAL: Duration = Duration::from_secs(60);
 const TERRAFORM_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const SESSION_EXPIRY_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) struct AppState {
     pub projects: DesktopProjectService,
-    pub(crate) sessions: Arc<DesktopSessions>,
+    pub(crate) sessions: DesktopSessions,
     pub(crate) repository: SqliteProjectRepository,
     pub dialogs: Mutex<()>,
     pub terraform_preview: Mutex<()>,
@@ -98,7 +112,7 @@ pub(crate) struct AppState {
 impl AppState {
     pub(crate) async fn new(
         data_dir: &Path,
-    ) -> Result<(Self, SessionReports), Box<dyn std::error::Error>> {
+    ) -> Result<(Self, SessionStreams), Box<dyn std::error::Error>> {
         let appender = tracing_appender::rolling::Builder::new()
             .rotation(tracing_appender::rolling::Rotation::DAILY)
             .filename_prefix("devpulse")
@@ -118,20 +132,10 @@ impl AppState {
             GitInspector::discover(),
             LocalProjectRoot,
         );
-        let (provider, reports) = session_provider(data_dir)?;
-        let sessions = Arc::new(SessionService::awaiting_recovery(
-            repository.clone(),
-            provider,
-        ));
-        // Sessions are optional: a failed pass keeps their controls blocked and is retried
-        // on the next session request, but must not stop the rest of the app opening.
-        if sessions
-            .recover(chrono::Utc::now().to_rfc3339())
-            .await
-            .is_err()
-        {
-            tracing::warn!("Simulated session recovery failed; session controls stay blocked");
-        }
+        let (sessions, streams) = session_hub(data_dir, &repository)?;
+        // Sessions are optional: a failure is logged and tried again, recovery on the next
+        // session request and removal with the daily one, but must not stop the app opening.
+        let _ = sessions.start(chrono::Utc::now()).await;
         let state = Self {
             sessions,
             projects,
@@ -143,16 +147,13 @@ impl AppState {
             refresh: Mutex::new(()),
             _logs: guard,
         };
-        Ok((state, reports))
+        Ok((state, streams))
     }
 
     /// Stops a project's sessions after its folder consent was withdrawn. Call with the
     /// project activity gate held, once the grant is already gone.
     pub(crate) async fn end_session_consent(&self, app: &AppHandle, project_id: Uuid) {
-        if crate::session_runtime::stop_active(&self.sessions, project_id)
-            .await
-            .is_err()
-        {
+        if self.sessions.stop_project(project_id).await.is_err() {
             tracing::warn!("Session stop could not be confirmed after folder consent changed");
         }
         crate::coding_sessions::changed(app, project_id);
@@ -292,31 +293,98 @@ impl AppState {
     }
 }
 
-/// Private run folders are only useful while their run lives, so none outlive a restart.
+fn connect(
+    repository: &SqliteProjectRepository,
+    providers: Vec<Box<dyn SessionProvider>>,
+    check_claude: ReadinessCheck,
+    runs: Vec<RunSlots>,
+) -> DesktopSessions {
+    let service = |provider| SessionService::awaiting_recovery(repository.clone(), provider);
+    let services = providers.into_iter().map(service).map(Arc::new).collect();
+    let open = claude_is_open();
+    SessionHub::new(repository.clone(), services, open, check_claude, runs)
+}
+
 #[cfg(windows)]
-fn session_provider(data_dir: &Path) -> io::Result<(DesktopSessionProvider, SessionReports)> {
+fn session_hub(
+    data_dir: &Path,
+    repository: &SqliteProjectRepository,
+) -> io::Result<(DesktopSessions, SessionStreams)> {
+    // Private run folders are only useful while their run lives, so none outlive a restart.
     let work = data_dir.join("simulated-runs");
     if work.exists() && std::fs::remove_dir_all(&work).is_err() {
         tracing::warn!("Old simulated run folders could not be removed");
     }
-    Ok(DesktopSessionProvider::new(SimulationConfig::installed(
-        work,
-    )?))
+    let (simulated_runs, claude_runs) = (RunSlots::unlimited(), RunSlots::limited());
+    let (simulation, simulation_reports) =
+        SimulatedProvider::counting(SimulationConfig::installed(work)?, simulated_runs.clone());
+
+    let helper = std::env::current_exe()?.with_file_name("devpulse-approvals.exe");
+    let stored = Arc::new(repository.clone());
+    let (sender, drafts) = mpsc::channel(16);
+    let adapter = ClaudeAdapter::new(ClaudeConfig {
+        cli: CliSource::Installed,
+        helper: helper.clone(),
+        work: data_dir.join("claude-runs"),
+        stored: stored.clone(),
+        limits: LaunchLimits::default(),
+    });
+    let limits = SupervisorConfig {
+        approval_deadline: APPROVAL_DEADLINE,
+        exit_limit: EXIT_LIMIT,
+        start_limit: START_LIMIT,
+        stall_limit: STALL_LIMIT,
+        drafts: Some(sender),
+        slots: claude_runs.clone(),
+    };
+    let (claude, claude_reports) = SupervisedProvider::with_adapter(adapter, limits);
+
+    let folder = data_dir.to_owned();
+    let check_claude = move || -> std::pin::Pin<Box<dyn Future<Output = _> + Send>> {
+        let (stored, helper, folder) = (stored.clone(), helper.clone(), folder.clone());
+        Box::pin(async move { installed_readiness(&*stored, &helper, &folder).await })
+    };
+    let providers: Vec<Box<dyn SessionProvider>> = vec![Box::new(simulation), Box::new(claude)];
+    let runs = vec![simulated_runs, claude_runs];
+    let hub = connect(repository, providers, Box::new(check_claude), runs);
+    let reports = vec![simulation_reports, claude_reports];
+    Ok((hub, SessionStreams { reports, drafts }))
 }
 
+/// Without processes to supervise, only the simulation exists, and it reports nothing by itself.
 #[cfg(not(windows))]
-fn session_provider(_: &Path) -> io::Result<(DesktopSessionProvider, SessionReports)> {
-    Ok((DesktopSessionProvider::default(), mpsc::channel(1).1))
+fn session_hub(
+    _: &Path,
+    repository: &SqliteProjectRepository,
+) -> io::Result<(DesktopSessions, SessionStreams)> {
+    use crate::claude_readiness::ReadinessState::NotInstalled;
+    let simulation = Box::new(devpulse_adapters::FakeSessionProvider::default());
+    let check_claude = Box::new(|| -> std::pin::Pin<Box<dyn Future<Output = _> + Send>> {
+        Box::pin(async { NotInstalled.into() })
+    });
+    let hub = connect(repository, vec![simulation], check_claude, vec![]);
+    Ok((hub, SessionStreams { reports: vec![] }))
 }
 
-pub(crate) fn start_session_reports(app: &AppHandle, reports: SessionReports) {
-    let sessions = Arc::downgrade(&app.state::<AppState>().sessions);
-    let app = app.clone();
-    tauri::async_runtime::spawn(crate::session_runtime::record_reports(
-        sessions,
-        reports,
-        move |project_id| crate::coding_sessions::changed(&app, project_id),
-    ));
+pub(crate) fn start_session_streams(app: &AppHandle, streams: SessionStreams) {
+    let state = app.state::<AppState>();
+    for (service, reports) in state.sessions.services().iter().zip(streams.reports) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(crate::session_runtime::record_reports(
+            Arc::downgrade(service),
+            reports,
+            move |project_id| crate::coding_sessions::changed(&app, project_id),
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let session = |draft: &RunDraft| draft.session_id;
+            let show = |draft| crate::coding_sessions::show_draft(&app, draft);
+            crate::session_runtime::forward_drafts(streams.drafts, session, show).await;
+        });
+    }
 }
 
 #[derive(Clone, Serialize, Type, Event)]
@@ -361,7 +429,19 @@ pub(crate) fn start_scheduler(app: AppHandle) {
     start_reminders(app.clone());
     start_periodic(app.clone(), ScheduledCheck::Snapshot, CAPTURE_INTERVAL);
     start_periodic(app.clone(), ScheduledCheck::Monitoring, MONITOR_INTERVAL);
-    start_terraform_checks(app);
+    start_terraform_checks(app.clone());
+    start_session_expiry(app);
+}
+
+fn start_session_expiry(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let removed = || crate::coding_sessions::any_changed(&app);
+        state
+            .sessions
+            .keep_removing_expired(SESSION_EXPIRY_INTERVAL, chrono::Utc::now, removed)
+            .await;
+    });
 }
 
 fn start_terraform_checks(app: AppHandle) {

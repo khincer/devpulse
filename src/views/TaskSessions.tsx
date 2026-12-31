@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { desktop } from "../desktop";
 import type { CodingSession } from "../desktop";
 import { asError } from "../desktopError";
-import { ErrorNotice, displayPath } from "../ui";
+import { ErrorNotice } from "../ui";
 import { useFocusReturn } from "./focusReturn";
-import { useRetainedKeys } from "./retainedKeys";
+import { NewSession, trustFirst } from "./NewSession";
 import { isSettled } from "./sessionReplay";
 import { useSessionStops } from "./sessionStops";
-import { promptLimitMessage, promptTooLong, sessionLabel } from "./sessionText";
+import { providerName, sessionLabel, sessionLook } from "./sessionText";
 import "./CodingSessions.css";
 
 type TaskSessionsProps = {
@@ -27,10 +27,6 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   const client = useQueryClient();
   const projects = useQuery({ queryKey: ["projects"], queryFn: desktop.listProjects });
   const project = projects.data?.find((item) => item.id === projectId);
-  const grant = useQuery({
-    queryKey: ["session-grant", projectId],
-    queryFn: () => desktop.getSessionGrant(projectId),
-  });
   const sessions = useQuery({
     queryKey: ["coding-sessions", projectId, taskId],
     queryFn: () => desktop.listCodingSessions(projectId, taskId),
@@ -39,7 +35,7 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
     queryKey: ["coding-sessions", projectId],
     queryFn: () => desktop.listCodingSessions(projectId, null),
   });
-  const [prompt, setPrompt] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -47,15 +43,11 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
   const trigger = useRef<HTMLButtonElement>(null);
   const activeArea = useRef<HTMLDivElement>(null);
   const returnFocusTo = useFocusReturn(busy, trigger);
-  const keys = useRetainedKeys();
+  const returnFocusOnClose = useFocusReturn(open, trigger);
   const stops = useSessionStops(projectId, activeArea);
-  const tooLong = prompt !== null && promptTooLong(prompt);
-  const hasDraft = Boolean(prompt?.trim());
-  useEffect(() => onDraftChange?.(hasDraft), [hasDraft, onDraftChange]);
 
   async function refresh() {
     await client.invalidateQueries({ queryKey: ["coding-sessions", projectId] });
-    await client.invalidateQueries({ queryKey: ["session-grant", projectId] });
     await client.invalidateQueries({ queryKey: ["session-approvals"] });
   }
 
@@ -63,7 +55,6 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
     returnFocusTo(control);
     setBusy(true);
     setError(null);
-    setStopped(false);
     try {
       await action();
       await refresh();
@@ -74,32 +65,19 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
     }
   }
 
-  async function start(text: string) {
-    const known = new Set([...sessions.data ?? [], ...available.data ?? []].map((session) => session.run_id));
-    stops.beginStart();
-    try {
-      await desktop.startSimulatedSession(projectId, taskId, keys.keyFor(text), text);
-    } catch (reason) {
-      if (await stops.stoppedSince(known)) {
-        keys.clear();
-        setStopped(true);
-        // Focus belongs to the stop the user just made, not to the form.
-        returnFocusTo(null);
-        return;
-      }
-      keys.failed(text, reason);
-      throw reason;
-    }
-    keys.clear();
-    setPrompt(null);
-    returnFocusTo(trigger.current);
+  function close() {
+    returnFocusOnClose(trigger.current);
+    setOpen(false);
+    setStopped(false);
   }
 
   const active = sessions.data?.filter((session) => !isSettled(session.state)) ?? [];
   const settled = sessions.data?.filter((session) => isSettled(session.state)) ?? [];
+  const progress = (session: CodingSession) => isSettled(session.state) || session.state === "unknown"
+    ? sessionLook(session).label : sessionLabel(session.state);
   const describe = (session: CodingSession) => (
     <>
-      {`${sessionLabel(session.state)} · ${sessionLabel(session.outcome)} · ${session.id}`}
+      {`${providerName(session.provider)} · ${progress(session)} · ${session.id}`}
       {onOpenSession ? (
         <button type="button" className="button secondary compact" aria-label={`Open activity for ${session.id}`}
           onClick={() => onOpenSession(session.id)}>Open activity</button>
@@ -109,23 +87,13 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
 
   return (
     <section className="task-sessions" aria-label="Task coding sessions">
-      <h3>Coding sessions · simulation</h3>
-      <p className="plan-muted">
-        A local simulator edits only a private temporary file, and only after you approve it. It changes no project
-        files, uses no network, and consumes no AI credits.
-      </p>
-      {!project?.trusted ? <p>Trust this folder before enabling simulated sessions.</p> : null}
-      <ErrorNotice error={error ?? grant.error ?? sessions.error} />
-      {grant.isPending || sessions.isPending ? <p role="status">Loading sessions…</p> : null}
+      <h3>Coding sessions</h3>
+      {project && !project.trusted && !open ? <p>{trustFirst}</p> : null}
+      <ErrorNotice error={error ?? sessions.error} />
+      {sessions.isPending ? <p role="status">Loading sessions…</p> : null}
       <div className="row-actions">
-        <button type="button" className="button secondary compact" disabled={busy || !project?.trusted || grant.isPending || grant.isError}
-          onClick={(event) => void act(() => desktop.setSessionEnabled(projectId, !grant.data), event.currentTarget)}>
-          {grant.data ? "Disable simulated sessions" : "Enable simulated sessions"}
-        </button>
-        <button type="button" className="button secondary compact" ref={trigger} disabled={busy || !grant.data || !project?.trusted} onClick={() => {
-          keys.clear();
-          setPrompt("");
-        }}>Start simulated session</button>
+        <button type="button" className="button secondary compact" ref={trigger} disabled={open || !project?.trusted}
+          onClick={() => setOpen(true)}>New session</button>
       </div>
       <div ref={activeArea} tabIndex={-1}>
         <ErrorNotice error={stops.error} />
@@ -145,38 +113,21 @@ function TaskSessionEditor({ projectId, taskId, onOpenSession, onDraftChange }: 
           </>
         ) : null}
       </div>
-      {prompt !== null ? (
-        <form className="form-fields" onSubmit={(event) => {
-          event.preventDefault();
-          if (!prompt.trim() || tooLong) return;
-          const { submitter } = event.nativeEvent as SubmitEvent;
-          void act(() => start(prompt), submitter ?? trigger.current);
-        }}>
-          <fieldset disabled={busy}>
-            <legend>Review simulated session</legend>
-            <p>Folder: {project && displayPath(project.root_path)}</p>
-            <label>Initial prompt
-              <textarea rows={4} autoFocus required value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-            </label>
-            {tooLong ? <p role="alert">{promptLimitMessage}</p> : null}
-            <p>Simulation only. Task status will not change.</p>
-            <div className="form-actions">
-              <button type="submit" className="button primary" disabled={!prompt.trim() || tooLong}>Confirm simulated start</button>
-              <button type="button" className="button secondary" onClick={() => {
-                keys.clear();
-                setPrompt(null);
-                trigger.current?.focus();
-              }}>Cancel</button>
-            </div>
-          </fieldset>
-        </form>
+      {open ? (
+        <NewSession projectId={projectId} taskId={taskId} stops={stops} onStopped={setStopped}
+          onStarted={(session) => {
+            close();
+            // It ran and failed before its answer arrived, so its activity says more than this list.
+            if (session.outcome === "failed") onOpenSession?.(session.id);
+          }}
+          onCancel={close} onDraftChange={onDraftChange} />
       ) : null}
       <div className="form-fields session-link">
         <label>Link local session
           <select value={link} onChange={(event) => setLink(event.target.value)}>
             <option value="">Choose saved session</option>
             {available.data?.map((session) => (
-              <option key={session.id} value={session.id}>{session.id} · {sessionLabel(session.state)}</option>
+              <option key={session.id} value={session.id}>{`${session.id} · ${providerName(session.provider)} · ${progress(session)}`}</option>
             ))}
           </select>
         </label>

@@ -16,7 +16,8 @@ use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 use crate::agent_ipc::{UserSid, invalid_frame, read_frame, write_frame};
 
 const PROTOCOL_VERSION: u8 = 1;
-const MAX_REQUEST: usize = 64 * 1024;
+/// Far more than can be shown, so that a large request is denied with a reason.
+const MAX_REQUEST: usize = 1024 * 1024;
 const MAX_ANSWER: usize = 4 * 1024;
 const EXCHANGE: Duration = Duration::from_secs(3);
 const READ: u8 = 1;

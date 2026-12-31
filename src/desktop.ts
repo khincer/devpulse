@@ -1,7 +1,8 @@
 import { commands, events } from "./bindings";
 import type {
   Decision, DeployProvider, GitHistoryCursor, MilestoneInput_Serialize as MilestoneInput, PullRequestCursor,
-  ReminderInput, SessionCursor, TaskInput_Serialize as TaskInput,
+  ReminderInput, SessionCursor, SessionDraft, SessionProviderKind,
+  TaskInput_Serialize as TaskInput,
 } from "./bindings";
 import { DesktopRequestError, type DesktopErrorCode } from "./desktopError";
 
@@ -15,8 +16,14 @@ export type {
   MilestoneState,
   ReminderInput,
   ReminderOccurrence_Serialize as ReminderOccurrence,
+  ApprovalDetail_Serialize as ApprovalDetail,
+  ApprovalRisk,
   Decision,
   SessionCursor,
+  SessionDraft,
+  SessionProviderKind,
+  WithdrawnReason,
+  ClaudeReadiness_Serialize as ClaudeReadiness,
   CliToolStatus_Serialize as CliToolStatus,
   CodexConnection,
   DeployProvider,
@@ -30,10 +37,12 @@ export type {
 } from "./bindings";
 
 const messages: Partial<Record<DesktopErrorCode, string>> = {
-  consent_required: "Enable simulated sessions for this trusted project first.",
+  consent_required: "Sessions with this agent aren't turned on for this project. Turn them on in New session, then try again.",
   not_found: "This session or request is no longer available.",
   unavailable: "Session information is unavailable. Reload before acting.",
   cursor_reset: "Activity history changed. Reload the session.",
+  gate_closed: "Claude sessions are not available in this version of Devpulse.",
+  disclosure_outdated: "What you agree to has changed. Read it again before enabling sessions.",
   recovering: "Session recovery is in progress. Try again shortly.",
   conflict: "This item changed. Reload and try again.",
   invalid_input: "Check the text, dates, and times you entered.",
@@ -41,7 +50,9 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
   invalid_project_folder: "Select an existing project folder.",
   already_registered: "This folder is already registered.",
   project_not_found: "This project is no longer registered.",
-  project_sessions_active: "Stop this project's active sessions in Sessions before removing it.",
+  project_sessions_active: "The project wasn't removed, because Devpulse couldn't confirm that its sessions have stopped. Sessions are now turned off for this project. Stop any active ones in Sessions, then try again.",
+  project_removal_failed: "The project wasn't removed. Sessions are now turned off for this project. Try again, or turn them on again in New session.",
+  project_removal_unconfirmed: "The project wasn't removed, and Devpulse couldn't confirm that sessions were turned off for it. Stop any active ones in Sessions, then try again.",
   project_folder_changed: "The project folder changed. Retry the action for the new folder.",
   not_trusted: "Trust this folder before running project commands.",
   cli_not_found: "Git was not found on PATH.",
@@ -67,13 +78,16 @@ const messages: Partial<Record<DesktopErrorCode, string>> = {
 
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: DesktopErrorCode };
 
-async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
-  let result: Result<T>;
+async function answered<T>(request: Promise<T>): Promise<T> {
   try {
-    result = await request;
+    return await request;
   } catch {
     throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
   }
+}
+
+async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
+  const result = await answered(request);
   if (result.status === "error") {
     throw new DesktopRequestError(
       result.error, messages[result.error] ?? "Devpulse could not complete this operation.",
@@ -83,18 +97,27 @@ async function unwrap<T>(request: Promise<Result<T>>): Promise<T> {
 }
 
 export const desktop = {
-  getSessionGrant: (projectId: string) => unwrap(commands.getSessionGrant(projectId)),
-  setSessionEnabled: (projectId: string, enabled: boolean) => unwrap(commands.setSessionEnabled(projectId, enabled)),
+  /** Slow: it runs the installed Claude Code. */
+  getClaudeReadiness: () => answered(commands.getClaudeReadiness()),
+  getSessionGrant: (projectId: string, provider: SessionProviderKind) =>
+    unwrap(commands.getSessionGrant(projectId, provider)),
+  /** Returns the consent that counts now, so `null` means not enabled. */
+  setSessionEnabled: (projectId: string, provider: SessionProviderKind, enabled: boolean, disclosureVersion: number) =>
+    unwrap(commands.setSessionEnabled(projectId, provider, enabled, disclosureVersion)),
   listCodingSessions: (projectId: string, taskId: string | null = null) =>
     unwrap(commands.listCodingSessions(projectId, taskId)),
   linkTaskSession: (projectId: string, taskId: string, sessionId: string) =>
     unwrap(commands.linkTaskSession(projectId, taskId, sessionId)),
-  startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string) =>
-    unwrap(commands.startSimulatedSession(projectId, taskId, key, prompt)),
-  resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
-    unwrap(commands.resumeSimulatedSession(projectId, sessionId, key, prompt)),
+  startCodingSession: (
+    projectId: string, taskId: string, provider: SessionProviderKind, key: string, prompt: string,
+  ) => unwrap(commands.startCodingSession(projectId, taskId, provider, key, prompt)),
+  resumeCodingSession: (projectId: string, sessionId: string, key: string, prompt: string) =>
+    unwrap(commands.resumeCodingSession(projectId, sessionId, key, prompt)),
   stopCodingSession: (projectId: string, sessionId: string, key: string) =>
     unwrap(commands.stopCodingSession(projectId, sessionId, key)),
+  /** Fails with `not_found` if it is already deleted. */
+  deleteCodingSession: (projectId: string, sessionId: string) =>
+    unwrap(commands.deleteCodingSession(projectId, sessionId)),
   getSessionSnapshot: (projectId: string, sessionId: string) =>
     unwrap(commands.getSessionSnapshot(projectId, sessionId)),
   getSessionEvents: (projectId: string, cursor: SessionCursor, limit = 100) =>
@@ -108,6 +131,8 @@ export const desktop = {
   ) => unwrap(commands.replySessionApproval(projectId, sessionId, approvalId, expectedRevision, key, decision)),
   onSessionsChanged: (notify: (projectId: string | null) => void) =>
     events.sessionsChanged.listen(({ payload }) => notify(payload.project_id)),
+  onSessionDraft: (notify: (draft: SessionDraft) => void) =>
+    events.sessionDraft.listen(({ payload }) => notify(payload)),
   getProjectPlan: (projectId: string) => unwrap(commands.getProjectPlan(projectId)),
   saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput) =>
     unwrap(commands.saveProjectTask(projectId, id, expectedRevision, input)),
@@ -155,13 +180,7 @@ export const desktop = {
   getProjectActivity: (projectId: string) => unwrap(commands.getProjectActivity(projectId)),
   getActionsRunDetail: (projectId: string, runId: string, attempt: number) =>
     unwrap(commands.getActionsRunDetail(projectId, runId, attempt)),
-  getCodexConnection: async () => {
-    try {
-      return await commands.getCodexConnection();
-    } catch {
-      throw new Error("The desktop backend is unavailable. Open Devpulse from the Windows app.");
-    }
-  },
+  getCodexConnection: () => answered(commands.getCodexConnection()),
   connectCodex: () => unwrap(commands.connectCodex()),
   disconnectCodex: () => unwrap(commands.disconnectCodex()),
   getStartupState: () => unwrap(commands.getStartupState()),
@@ -195,7 +214,7 @@ export type ProviderOutcome = Awaited<ReturnType<typeof desktop.refreshDeploymen
 export type MonitorRecord = Awaited<ReturnType<typeof desktop.listMonitorHistory>>[number];
 export type TerraformRun = Awaited<ReturnType<typeof desktop.listTerraformRuns>>[number];
 export type TerraformCheckSummary = NonNullable<Awaited<ReturnType<typeof desktop.getTerraformCheck>>>;
-export type CodingSession = Awaited<ReturnType<typeof desktop.startSimulatedSession>>;
+export type CodingSession = Awaited<ReturnType<typeof desktop.startCodingSession>>;
 export type SessionSnapshot = Awaited<ReturnType<typeof desktop.getSessionSnapshot>>;
 export type SessionPage = Awaited<ReturnType<typeof desktop.getSessionEvents>>;
 export type SessionEvent = SessionPage["events"][number];

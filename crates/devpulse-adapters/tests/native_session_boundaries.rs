@@ -47,7 +47,7 @@ async fn consent(repo: &SqliteProjectRepository, project: Uuid) {
         .root_path
         .to_string_lossy()
         .into_owned();
-    repo.set_grant(project, SessionProviderKind::Simulation, true, root)
+    repo.set_grant(project, SessionProviderKind::Simulation, true, root, 0)
         .await
         .unwrap();
 }
@@ -237,10 +237,11 @@ async fn renewed_consent_does_not_authorize_resume_of_the_old_root_generation() 
         SessionProviderKind::Simulation,
         false,
         root.clone(),
+        0,
     )
     .await
     .unwrap();
-    repo.set_grant(project, SessionProviderKind::Simulation, true, root)
+    repo.set_grant(project, SessionProviderKind::Simulation, true, root, 0)
         .await
         .unwrap();
     assert!(

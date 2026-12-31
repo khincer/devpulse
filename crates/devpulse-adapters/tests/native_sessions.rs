@@ -44,6 +44,7 @@ async fn fixture() -> (
             SessionProviderKind::Simulation,
             true,
             d.path().to_string_lossy().into(),
+            0,
         )
         .await
         .unwrap()
@@ -127,7 +128,12 @@ async fn restart_loses_nondurable_permissions_without_dispatching() {
         )
         .await
         .unwrap();
-    assert!(r.pending_operations().await.unwrap().is_empty());
+    assert!(
+        r.pending_operations(SessionProviderKind::Simulation)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let before = r.snapshot(p, s.id).await.unwrap();
     let restarted = SessionService::new(r.clone(), FakeSessionProvider::default());
     restarted.recover(now()).await.unwrap();
@@ -156,7 +162,7 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
         )
         .await
         .unwrap();
-    r.set_grant(p, SessionProviderKind::Simulation, false, g.root.clone())
+    r.set_grant(p, SessionProviderKind::Simulation, false, g.root.clone(), 0)
         .await
         .unwrap();
     assert_eq!(
@@ -165,7 +171,7 @@ async fn consent_revoke_and_cross_project_link_fail_closed() {
     );
     assert!(r.link_task(Uuid::new_v4(), t, o.session_id).await.is_err());
     let next = r
-        .set_grant(p, SessionProviderKind::Simulation, true, g.root)
+        .set_grant(p, SessionProviderKind::Simulation, true, g.root, 0)
         .await
         .unwrap()
         .unwrap();
@@ -189,7 +195,12 @@ async fn recovery_cancels_prepared_commands_without_launch() {
         .unwrap();
     let svc = SessionService::new(r.clone(), FakeSessionProvider::default());
     svc.recover(now()).await.unwrap();
-    assert!(r.pending_operations().await.unwrap().is_empty());
+    assert!(
+        r.pending_operations(SessionProviderKind::Simulation)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         r.snapshot(p, o.session_id).await.unwrap().session.state,
         SessionState::Interrupted

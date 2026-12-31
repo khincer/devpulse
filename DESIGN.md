@@ -69,15 +69,18 @@ Segoe UI with system fallback: 14 px body text, 28–32 px page titles, and tabu
 - Task rows show short dates such as "Due Jan 4". "Overdue" is a word as well as a color, and a finished task is never overdue. The year appears in task details and on dates more than six months away.
 - A status change is confirmed beside the section buttons, so rows never move under the pointer.
 - Task details open in an inset side panel, at most 440 px wide, divided by lines. Forms use one column with each label above its control and no nested box.
-- An approval always shows the exact resources, with spaces kept, next to **Approve once** and **Deny**.
+- An approval always shows the exact resources or the whole change, with spaces kept, above **Deny** and **Approve once**.
 
 ## Sessions
 
 - A session reads as a conversation. The list and the messages scroll; the page does not, and the message box stays at the bottom. Below 820 px of canvas width a labeled select replaces the list.
 - The user's prompts sit on the right in a neutral bubble. Replies are plain text on the left. Consecutive tool calls share one expandable line, which says when a call failed. Usage, errors, and how a run ended are short notes.
-- "Simulation" is visible at every size.
-- An approval appears where it was asked, with its exact resources, **Deny**, and **Approve once**. A note replaces it once it is answered or withdrawn.
+- The agent of a session, **Claude** or **Simulation**, is visible at every size, in the list, and on every approval. It comes from the stored session.
+- "Devpulse can't tell whether this finished" stands for every unknown outcome. It never looks like success.
+- An approval appears where it was asked, with **Deny** and **Approve once**. An edit by Claude shows the tool, project, file, time left, what happens to the file, each risk in words, and the whole text before and after. The texts are labeled, wrap, and scroll inside their boxes, and a sentence says when there is more to read. Outlined marks show spaces at the end of a line and tabs. Right-to-left letters are drawn in file order, and a sentence says so. **Approve once** waits for the whole change, stays off for one second after the requests on screen change, and turns off when the time is up. A note replaces the request once it is answered or withdrawn.
+- Text that is still being written appears in the muted color and is not announced. The finished message replaces it.
 - New messages scroll into view only when the reader is already at the end, and never move focus.
+- A session that has ended can be deleted from its menu. The confirmation names the session and what stays, focuses **Cancel**, and never promises that every copy is erased. Focus then moves to the next conversation, or to **New session** if none is left.
 - **Send** becomes **Stop** while a run is active. A draft can be written at any time and stays with its session until the user leaves Sessions.
 
 ## Settings and onboarding

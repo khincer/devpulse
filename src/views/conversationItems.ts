@@ -1,6 +1,6 @@
 import type { SessionApproval, SessionEvent, SessionPrompt } from "../desktop";
 import { isSettled } from "./sessionReplay";
-import { sessionLabel } from "./sessionText";
+import { cannotTell, sessionLabel } from "./sessionText";
 
 export type ToolCall = { label: string; state: "running" | "succeeded" | "failed" | "unfinished" };
 
@@ -60,12 +60,12 @@ export function buildConversation(
         }
         if (payload.state === "starting") {
           if (!prompt) note("Session continued");
+        } else if (payload.state === "unknown" || (isSettled(payload.state) && payload.outcome === "unknown")) {
+          note(cannotTell, "bad");
         } else if (payload.state === "failed" || (payload.state === "idle" && payload.outcome === "failed")) {
           note("Run failed", "bad");
         } else if (payload.state === "interrupted") {
           note(payload.outcome === "cancelled" ? "Run stopped" : "Run interrupted");
-        } else if (payload.state === "unknown") {
-          note("The state of this run is unknown", "bad");
         }
         break;
       case "output_added":
@@ -101,9 +101,15 @@ export function buildConversation(
         note((payload.type === "approval_resolved"
           ? payload.decision === "once" ? "You approved this once" : "You denied this"
           : payload.reason === "expired" ? "Approval request expired without a decision"
-            : "Approval request withdrawn, connection lost") + subject);
+            : payload.reason === "target_changed" ? "Approval request withdrawn, the file changed"
+              : payload.reason === "check_failed" ? "Approval request withdrawn, Devpulse couldn't confirm that Claude is still allowed"
+                : "Approval request withdrawn, connection lost") + subject);
         break;
       }
+      case "request_refused":
+        // Written for the agent, which was told to do something else.
+        note(`Devpulse refused a request without asking you. It told the agent: ${payload.reason}`);
+        break;
       case "command_changed":
         if (payload.state === "failed") note("A request failed", "bad");
         else if (payload.state === "unknown") note("Devpulse could not confirm a request", "bad");
@@ -115,6 +121,12 @@ export function buildConversation(
       case "error_reported":
         note(`Error: ${payload.message}`, "bad");
         break;
+      case "retry_reported": {
+        const text = "A request to the model failed. The agent is trying again.";
+        const last = items.at(-1);
+        if (last?.kind !== "note" || last.text !== text) note(text);
+        break;
+      }
       case "recovery_blocked":
         note(`Recovery blocked: ${sessionLabel(payload.code)}`, "bad");
         break;

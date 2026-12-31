@@ -103,6 +103,7 @@ async fn workspace_migrations_reserve_schema_without_storing_secret_values() {
         "projects",
         "reminder_occurrences",
         "secret_keys",
+        "session_approval_details",
         "session_approvals",
         "session_commands",
         "session_events",

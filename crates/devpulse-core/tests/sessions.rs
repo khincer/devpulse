@@ -18,6 +18,7 @@ fn asked(action: String, resources: Vec<String>) -> ProviderEvent {
                 action,
                 resources,
                 state: ApprovalState::Pending,
+                detail: None,
             },
         },
     }
@@ -40,6 +41,65 @@ fn prompts_are_non_blank_and_bounded_in_unicode_scalars() {
         ] {
             assert_eq!(kind.validate().is_ok(), valid);
         }
+    }
+}
+
+#[test]
+fn a_proposed_change_is_bounded_in_bytes_apart_from_its_event() {
+    let detail = |before: Option<String>, after: String| ApprovalDetail {
+        tool: "Edit".into(),
+        path: "a.txt".into(),
+        before,
+        after,
+        place: None,
+        replace_all: false,
+        creates_file: false,
+        risks: vec![],
+        expires_at: "2026-12-22T12:10:00Z".into(),
+    };
+    let valid = |detail: ApprovalDetail| {
+        let mut event = asked("Edit".into(), vec!["a.txt".into()]);
+        if let SessionEventPayload::ApprovalAsked { approval } = &mut event.payload {
+            approval.detail = Some(detail);
+        }
+        event.validate().is_ok()
+    };
+    assert!(valid(detail(None, "a".repeat(48_000))));
+    assert!(!valid(detail(None, "a".repeat(48_001))));
+    assert!(!valid(detail(Some("é".repeat(24_000)), "a".into())));
+    // The text around it counts too.
+    let around = |bytes: usize| {
+        let mut detail = detail(Some("a".into()), "a".into());
+        let below = "a".repeat(bytes);
+        detail.place = Some(EditPlace {
+            line: 1,
+            matches: 1,
+            around: Some(UnchangedText {
+                above: "a".into(),
+                below,
+            }),
+        });
+        detail
+    };
+    assert!(valid(around(47_997)));
+    assert!(!valid(around(47_998)));
+    let mut nowhere = around(1);
+    nowhere.place.as_mut().unwrap().line = 0;
+    assert!(!valid(nowhere));
+    // Escaping makes this twice as long in JSON, but not in the file.
+    assert!(valid(detail(
+        Some("\n".repeat(24_000)),
+        "\"".repeat(24_000)
+    )));
+    for spoil in [
+        |d: &mut ApprovalDetail| d.tool.clear(),
+        |d: &mut ApprovalDetail| d.path = "p".repeat(1_025),
+        |d: &mut ApprovalDetail| d.expires_at = "soon".into(),
+    ] {
+        let mut detail = detail(None, String::new());
+        assert!(valid(detail.clone()));
+        spoil(&mut detail);
+        assert!(!valid(detail));
     }
 }
 

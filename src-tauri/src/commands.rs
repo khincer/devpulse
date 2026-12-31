@@ -11,7 +11,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::runtime::AppState;
+use crate::{project_removal, runtime::AppState};
 
 #[tauri::command]
 #[specta::specta]
@@ -71,10 +71,10 @@ pub(crate) async fn remove_project(
         let project = state.project(project_id).await?;
         let (respond, confirmation) = oneshot::channel();
         app.dialog()
-            .message(format!(
-                "Remove {} from Devpulse? This permanently deletes its saved history, notes, tasks, reminders and sessions from Devpulse. The folder and its files are not changed.\n\n{}",
-                project.name,
-                readable_path(&project.root_path)
+            .message(project_removal::question(
+                &project.name,
+                &readable_path(&project.root_path),
+                state.sessions.has_active(project_id).await,
             ))
             .title("Remove project")
             .kind(MessageDialogKind::Warning)
@@ -91,8 +91,19 @@ pub(crate) async fn remove_project(
         return Ok(false);
     }
     let _activity = state.lock_activity(project_id).await;
-    state.projects.remove_project(project_id).await?;
-    Ok(true)
+    // Removal is refused below as long as a session is not known to have stopped.
+    let ended = state.sessions.end_project(project_id).await;
+    if ended.consent.is_err() {
+        tracing::warn!("Session consent could not be withdrawn before the project's removal");
+    }
+    if ended.stopped.is_err() {
+        tracing::warn!("Session stop could not be confirmed before the project's removal");
+    }
+    crate::coding_sessions::changed(&app, project_id);
+    let removed = state.projects.remove_project(project_id).await;
+    removed
+        .map(|()| true)
+        .map_err(|error| project_removal::refused(error, ended.consent.is_ok()))
 }
 
 async fn pick_project_folder(app: &AppHandle, title: &str) -> Result<Option<PathBuf>, CoreError> {
@@ -400,7 +411,7 @@ fn preview_confirmation(directory: &str, folder: &std::path::Path) -> String {
 }
 
 /// Windows canonical paths start with `\\?\`, which people do not recognize as their folder.
-fn readable_path(path: &std::path::Path) -> String {
+pub(crate) fn readable_path(path: &std::path::Path) -> String {
     let path = path.display().to_string();
     let Some(rest) = path.strip_prefix(r"\\?\") else {
         return path;

@@ -5,16 +5,16 @@ import { buildConversation } from "./conversationItems";
 let seq = 0;
 type Fields = Partial<SessionEvent>;
 const event = (payload: SessionEvent["payload"], fields: Fields = {}): SessionEvent => ({
-  id: `e${++seq}`, project_id: "p", session_id: "s", run_id: "r", seq: String(seq), schema_version: 2,
+  id: `e${++seq}`, project_id: "p", session_id: "s", run_id: "r", seq: String(seq), schema_version: 3,
   operation_id: null, causation_id: null, occurred_at: "2026-12-22T12:00:00Z", payload, ...fields,
 });
 const approval = (id: string, state: SessionApproval["state"] = "pending"): SessionApproval => ({
   id, project_id: "p", session_id: "s", run_id: "r", revision: 1, provider_request_id: id,
-  action: "Edit a file", resources: ["a  b.txt"], state,
+  action: "Edit a file", resources: ["a  b.txt"], state, detail: null,
 });
 const started = (call_id: string, tool: string, target = "") => event({ type: "tool_started", call_id, tool, target });
 const finished = (call_id: string, outcome: "succeeded" | "failed") => event({ type: "tool_finished", call_id, outcome });
-const ended = (state: "idle" | "interrupted" | "failed", outcome: "succeeded" | "cancelled" | "failed" | "none") =>
+const ended = (state: "idle" | "interrupted" | "failed", outcome: "succeeded" | "cancelled" | "failed" | "none" | "refused") =>
   event({ type: "state_changed", state, outcome });
 const build = (events: SessionEvent[], approvals: SessionApproval[] = [], prompts: [string, string][] = []) =>
   buildConversation(events, prompts.map(([operation_id, text]) => ({ operation_id, run_id: "r", text })), approvals);
@@ -76,10 +76,12 @@ it("offers a pending approval in place and replaces it with the decision", () =>
 
 it("explains why an unanswered approval is gone", () => {
   const asked = event({ type: "approval_asked", approval: approval("a") });
-  const withdrawn = (reason: "expired" | "connection_lost") =>
+  const withdrawn = (reason: "expired" | "connection_lost" | "target_changed" | "check_failed") =>
     notes([asked, event({ type: "approval_withdrawn", approval_id: "a", reason })]);
   expect(withdrawn("expired")).toEqual(["Approval request expired without a decision: Edit a file (a  b.txt)"]);
   expect(withdrawn("connection_lost")).toEqual(["Approval request withdrawn, connection lost: Edit a file (a  b.txt)"]);
+  expect(withdrawn("check_failed")).toEqual(["Approval request withdrawn, Devpulse couldn't confirm that Claude is still allowed: Edit a file (a  b.txt)"]);
+  expect(withdrawn("target_changed")).toEqual(["Approval request withdrawn, the file changed: Edit a file (a  b.txt)"]);
   expect(build([asked, ended("interrupted", "cancelled")], [approval("a", "unavailable")]))
     .toMatchObject([{ text: "Approval request closed without a decision: Edit a file (a  b.txt)" }, { text: "Run stopped" }]);
 });
@@ -94,11 +96,31 @@ it("turns usage, errors and recovery into notes and hides routine progress", () 
   expect(notes([
     usage(12346), usage(null), event({ type: "error_reported", message: "Rate limited" }),
     event({ type: "recovery_blocked", code: "provider_unavailable" }),
+    event({ type: "conversation_started" }),
     event({ type: "state_changed", state: "running", outcome: "none" }), ended("idle", "succeeded"),
   ])).toEqual([
     "1,200 input and 45 output tokens, estimated cost $0.0123", "1,200 input and 45 output tokens",
     "Error: Rate limited", "Recovery blocked: provider unavailable",
   ]);
+});
+
+it("says that Devpulse and not the user refused a request", () => {
+  expect(notes([event({ type: "request_refused", reason: "This file does not exist." }), ended("idle", "refused")]))
+    .toEqual(["Devpulse refused a request without asking you. It told the agent: This file does not exist."]);
+});
+
+it("shows once that the agent keeps trying to reach its model", () => {
+  const retry = () => event({ type: "retry_reported" });
+  const text = "A request to the model failed. The agent is trying again.";
+  expect(notes([retry(), retry(), event({ type: "error_reported", message: "Rate limited" }), retry()]))
+    .toEqual([text, "Error: Rate limited", text]);
+});
+
+it("never takes an unknown outcome for an interruption or a success", () => {
+  const unknown = (state: "idle" | "interrupted" | "unknown") => event({ type: "state_changed", state, outcome: "unknown" });
+  for (const state of ["idle", "interrupted", "unknown"] as const) {
+    expect(notes([unknown(state)])).toEqual(["Devpulse can't tell whether this finished"]);
+  }
 });
 
 it("reports runs and requests that did not end normally", () => {
@@ -108,7 +130,7 @@ it("reports runs and requests that did not end normally", () => {
     event({ type: "state_changed", state: "unknown", outcome: "unknown" }),
     command("failed"), command("unknown"), command("cancelled"),
   ])).toEqual([
-    "Run interrupted", "Run failed", "Run failed", "The state of this run is unknown",
+    "Run interrupted", "Run failed", "Run failed", "Devpulse can't tell whether this finished",
     "A request failed", "Devpulse could not confirm a request", "A request was cancelled before it was sent",
   ]);
 });

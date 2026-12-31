@@ -12,20 +12,39 @@ pub mod approval_ipc;
 pub mod approval_mcp;
 #[cfg(windows)]
 pub mod approval_request;
+#[cfg(windows)]
+pub mod claude_cli;
+#[cfg(windows)]
+pub mod claude_policy;
+#[cfg(windows)]
+pub mod claude_provider;
+pub mod claude_readiness;
 mod codex_connection;
 mod coding_sessions;
 mod commands;
 mod git_history;
+mod hidden_text;
 mod local_health;
 #[cfg(windows)]
-mod process_job;
+pub mod process_job;
 mod project_notes;
 mod project_planning;
+mod project_removal;
 mod pull_requests;
 mod reminder_dispatch;
 #[cfg(windows)]
+mod run_approvals;
+#[cfg(windows)]
+pub mod run_output;
+#[cfg(windows)]
+pub mod run_pace;
+pub mod run_slots;
+#[cfg(windows)]
 pub mod run_stream;
+#[cfg(windows)]
+pub mod run_supervisor;
 mod runtime;
+pub mod session_hub;
 mod session_runtime;
 #[cfg(windows)]
 pub mod simulated_provider;
@@ -64,13 +83,15 @@ fn api() -> Builder<Wry> {
             git_history::get_git_changes,
             pull_requests::list_open_pull_requests,
             pull_requests::open_pull_request,
+            coding_sessions::get_claude_readiness,
             coding_sessions::get_session_grant,
             coding_sessions::set_session_enabled,
             coding_sessions::list_coding_sessions,
             coding_sessions::link_task_session,
-            coding_sessions::start_simulated_session,
-            coding_sessions::resume_simulated_session,
+            coding_sessions::start_coding_session,
+            coding_sessions::resume_coding_session,
             coding_sessions::stop_coding_session,
+            coding_sessions::delete_coding_session,
             coding_sessions::get_session_snapshot,
             coding_sessions::get_session_events,
             coding_sessions::get_session_prompts,
@@ -113,6 +134,7 @@ fn api() -> Builder<Wry> {
         ])
         .events(collect_events![
             coding_sessions::SessionsChanged,
+            coding_sessions::SessionDraft,
             runtime::PlanningChanged,
             runtime::SnapshotCaptured,
             runtime::MonitorsChecked,
@@ -145,9 +167,10 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(api.invoke_handler())
         .setup(move |app| {
             let data_dir = runtime::data_directory(app.handle())?;
-            let (state, reports) = tauri::async_runtime::block_on(AppState::new(&data_dir))?;
+            let (state, streams) = tauri::async_runtime::block_on(AppState::new(&data_dir))?;
+            crate::coding_sessions::start_change_feed(app.handle());
             app.manage(state);
-            runtime::start_session_reports(app.handle(), reports);
+            runtime::start_session_streams(app.handle(), streams);
             api.mount_events(app);
             tray::install(app.handle())?;
             if show_on_launch {

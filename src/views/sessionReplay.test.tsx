@@ -4,14 +4,14 @@ import { reduceSessionEvents } from "./sessionReplay";
 
 const approval: SessionApproval = {
   id: "a", project_id: "p", session_id: "s", run_id: "r", revision: 1,
-  provider_request_id: "request", action: "Inspect", resources: [], state: "pending",
+  provider_request_id: "request", action: "Inspect", resources: [], state: "pending", detail: null,
 };
 
 function snapshot(approvals: SessionApproval[] = []): SessionSnapshot {
   return {
     session: {
       id: "s", project_id: "p", run_id: "r", provider: "fake", external_id: null, root: "D:/fixture",
-      grant_generation: "g", revision: 4, state: "running", outcome: "none",
+      grant_generation: "g", revision: 4, state: "running", outcome: "none", conversation_started: false,
     },
     approvals,
     cursor: {
@@ -82,6 +82,41 @@ it("keeps a pending approval while the outcome is unknown", () => {
   expect(next.approvals.map((item) => item.state)).toEqual(["pending"]);
 });
 
+const detailed: SessionApproval = {
+  ...approval,
+  detail: {
+    tool: "Edit", path: "a.txt", before: "old", after: "new", place: null, replace_all: false, creates_file: false,
+    risks: [], expires_at: "2026-12-22T12:10:00Z",
+  },
+};
+
+it.each<SessionEvent["payload"]>([
+  { type: "approval_resolved", approval_id: "a", decision: "once" },
+  { type: "approval_withdrawn", approval_id: "a", reason: "target_changed" },
+  { type: "state_changed", state: "interrupted", outcome: "cancelled" },
+  { type: "state_changed", state: "unknown", outcome: "unknown" },
+])("drops the proposed change once nobody can answer it: %o", (payload) => {
+  const [closed] = reduceSessionEvents(snapshot([detailed]), [event("9007199254740993", payload)]).approvals;
+  expect(closed.state).not.toBe("pending");
+  expect(closed.detail).toBeNull();
+});
+
+it("closes a Claude request that arrived as an event when the outcome is unknown", () => {
+  const current = snapshot();
+  current.session.provider = "claude";
+  const next = reduceSessionEvents(current, [
+    event("9007199254740993", { type: "approval_asked", approval }),
+    event("9007199254740994", { type: "state_changed", state: "unknown", outcome: "unknown" }),
+  ]);
+  expect(next.approvals.map((item) => item.state)).toEqual(["unavailable"]);
+});
+
+it("remembers that the conversation exists", () => {
+  const next = reduceSessionEvents(snapshot([detailed]), [event("9007199254740993", { type: "conversation_started" })]);
+  expect(next.session).toMatchObject({ conversation_started: true, state: "running" });
+  expect(next.approvals).toEqual([detailed]);
+});
+
 it("accepts activity without changing the run's state or approvals", () => {
   const activity: SessionEvent["payload"][] = [
     { type: "output_added", text: "Reading" },
@@ -98,7 +133,7 @@ it("accepts activity without changing the run's state or approvals", () => {
 
 it("reads events that an older version recorded", () => {
   const current = snapshot();
-  current.cursor.schema_version = 2;
+  current.cursor.schema_version = 3;
   expect(reduceSessionEvents(current, [event("9007199254740993", idle)]).session.state).toBe("idle");
 });
 

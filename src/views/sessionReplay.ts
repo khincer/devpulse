@@ -1,4 +1,4 @@
-import type { SessionEvent, SessionSnapshot } from "../desktop";
+import type { SessionApproval, SessionEvent, SessionSnapshot } from "../desktop";
 
 const settledStates = ["idle", "interrupted", "failed"];
 
@@ -6,6 +6,10 @@ const settledStates = ["idle", "interrupted", "failed"];
 export function isSettled(state: string) {
   return settledStates.includes(state);
 }
+
+/** A closed request keeps its place in the history, but not the change it proposed. */
+const close = (approval: SessionApproval, state: "resolved" | "unavailable"): SessionApproval =>
+  ({ ...approval, state, detail: null });
 
 /**
  * Projects events newer than the snapshot cursor onto it. Sequences are compared as BigInt, and gaps are
@@ -32,7 +36,12 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
       session.outcome = payload.outcome;
       if (isSettled(payload.state)) {
         next.approvals = next.approvals.map((item) =>
-          item.state === "pending" ? { ...item, state: "unavailable" } : item);
+          item.state === "pending" ? close(item, "unavailable") : item);
+      } else if (payload.state === "unknown") {
+        // Nobody can answer now, so storage has already deleted any proposed change. A Claude
+        // request that arrived as an event never had one here, but is closed all the same.
+        next.approvals = next.approvals.map((item) =>
+          item.state === "pending" && (item.detail || session.provider === "claude") ? close(item, "unavailable") : item);
       }
     } else if (payload.type === "approval_asked") {
       const { approval } = payload;
@@ -41,11 +50,13 @@ export function reduceSessionEvents(snapshot: SessionSnapshot, events: SessionEv
     } else if (payload.type === "approval_resolved") {
       const { approval_id } = payload;
       next.approvals = next.approvals.map((item) =>
-        item.id === approval_id ? { ...item, state: "resolved" } : item);
+        item.id === approval_id ? close(item, "resolved") : item);
     } else if (payload.type === "approval_withdrawn") {
       const { approval_id } = payload;
       next.approvals = next.approvals.map((item) =>
-        item.id === approval_id ? { ...item, state: "unavailable" } : item);
+        item.id === approval_id ? close(item, "unavailable") : item);
+    } else if (payload.type === "conversation_started") {
+      session.conversation_started = true;
     }
     cursor.after_seq = event.seq;
   }

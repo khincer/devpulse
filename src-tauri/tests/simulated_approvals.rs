@@ -284,7 +284,7 @@ async fn an_unanswered_request_expires_without_a_change() {
     let sim = Sim::with(Scenario::Normal, Duration::from_millis(300), |_| {}).await;
     let started = sim.start().await;
     let done = sim.settled(started.id).await;
-    assert_eq!(done.outcome, RunOutcome::Denied);
+    assert_eq!(done.outcome, RunOutcome::Refused);
     assert_eq!(
         sim.withdrawn(started.id).await,
         Some(WithdrawnReason::Expired)
@@ -354,7 +354,7 @@ async fn a_repeated_request_id_is_denied_without_asking_again() {
         .await
         .unwrap();
     let done = sim.settled(started.id).await;
-    assert_eq!(done.outcome, RunOutcome::Denied);
+    assert_eq!(done.outcome, RunOutcome::Refused);
     assert_eq!(sim.asked(started.id).await, 1);
     // The repeat asked for a different change.
     assert_eq!(sim.file(started.run_id), EDITED);
@@ -402,7 +402,7 @@ async fn requests_that_cannot_be_shown_are_denied_and_never_offered() {
         let sim = Sim::new(scenario).await;
         let started = sim.start().await;
         let done = sim.settled(started.id).await;
-        assert_eq!(done.outcome, RunOutcome::Denied, "{scenario:?}");
+        assert_eq!(done.outcome, RunOutcome::Refused, "{scenario:?}");
         assert_eq!(sim.asked(started.id).await, 0, "{scenario:?}");
         sim.assert_untouched(started.run_id);
     }

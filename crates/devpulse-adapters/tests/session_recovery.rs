@@ -1,3 +1,7 @@
+// What the desktop does when trust is removed, here with a database that can be damaged.
+#[allow(dead_code)]
+#[path = "../../../src-tauri/src/session_runtime.rs"]
+mod session_runtime;
 mod support;
 use devpulse_adapters::FakeSessionProvider;
 use devpulse_core::*;
@@ -16,7 +20,13 @@ async fn interrupted_old_run_never_alters_a_resumed_run() {
     restarted.recover(now()).await.unwrap();
     let session = f.snapshot(lost.session_id).await.session;
     assert_eq!(session.state, SessionState::Interrupted);
-    assert!(f.repo.pending_operations().await.unwrap().is_empty());
+    assert!(
+        f.repo
+            .pending_operations(SessionProviderKind::Simulation)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let resumed = f
         .run(&restarted, session.id, resume("Continue"))
@@ -97,7 +107,7 @@ async fn undelivered_reply_needs_a_fresh_decision_on_a_durable_provider() {
     restarted.recover(now()).await.unwrap();
     assert!(
         f.repo
-            .pending_operations()
+            .pending_operations(SessionProviderKind::Simulation)
             .await
             .unwrap()
             .iter()
@@ -395,4 +405,117 @@ async fn a_report_survives_a_short_storage_failure() {
     recorded.unwrap();
     let after = f.snapshot(session.id).await.session;
     assert_eq!(after.outcome, RunOutcome::Succeeded);
+}
+
+const DAMAGE: [&str; 3] = [
+    "UPDATE coding_sessions SET payload='broken' WHERE id=?",
+    "UPDATE coding_sessions SET payload='{}' WHERE id=?",
+    "UPDATE coding_sessions SET payload=json_remove(payload,'$.state') WHERE id=?",
+];
+
+/// Active sessions of both providers, one of them damaged.
+struct Damaged {
+    f: Fixture,
+    readable: CodingSession,
+    simulated: CodingSession,
+}
+
+fn scripted(claude: bool) -> ScriptedProvider {
+    let provider = ScriptedProvider::durable();
+    provider.script(|s| s.claude = claude);
+    provider
+}
+
+async fn damaged(damage: &str) -> Damaged {
+    use SessionProviderKind::Claude;
+    let f = Fixture::new().await;
+    let root: String = f.dir.path().to_string_lossy().into();
+    let consent = f
+        .repo
+        .set_grant(f.project, Claude, true, root, CLAUDE_DISCLOSURE_VERSION);
+    consent.await.unwrap().unwrap();
+    // Both sessions of Claude have a command that must be reconciled.
+    let claude = scripted(true);
+    claude.script(|s| s.lose_ack = true);
+    let service = f.service(claude);
+    for _ in 0..2 {
+        let key = Uuid::new_v4();
+        let started = service.execute(f.project, Some(f.task), None, key, start("Go"), now());
+        started.await.unwrap_err();
+    }
+    let simulated = f.start(&f.service(scripted(false))).await;
+    let sessions = f.repo.list_sessions(f.project, None).await.unwrap();
+    let mut real = sessions.into_iter().filter(|s| s.provider == Claude);
+    let (broken, readable) = (real.next().unwrap(), real.next().unwrap());
+    let options = SqliteConnectOptions::new().filename(f.dir.path().join("sessions.db"));
+    let pool = SqlitePool::connect_with(options).await.unwrap();
+    let id = broken.id.to_string();
+    sqlx::query(damage).bind(id).execute(&pool).await.unwrap();
+    Damaged {
+        f,
+        readable,
+        simulated,
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_claude_session_does_not_block_the_simulation() {
+    use SessionProviderKind::{Claude, Simulation};
+    for damage in DAMAGE {
+        let Damaged {
+            f,
+            readable,
+            simulated,
+        } = damaged(damage).await;
+        // Devpulse starts again.
+        let simulation = SessionService::awaiting_recovery(f.repo.clone(), scripted(false));
+        assert_eq!(simulation.recover(now()).await, Ok(()), "{damage}");
+        assert!(f.snapshot(simulated.id).await.session.state.is_settled());
+        let claude = SessionService::awaiting_recovery(f.repo.clone(), scripted(true));
+        assert_eq!(claude.recover(now()).await, Err(SessionError::Storage));
+        // The other session of Claude is not left behind either.
+        let recovered = f.snapshot(readable.id).await.session;
+        assert!(recovered.state.is_settled(), "{damage}");
+
+        let next = f.start(&simulation).await;
+        assert_eq!(f.repo.list_approvals().await.unwrap().len(), 1);
+        let active = f.repo.active_sessions(Simulation, Some(f.project)).await;
+        let active = active.unwrap();
+        assert_eq!((active.sessions.len(), active.unreadable), (1, 0));
+        let active = f.repo.active_sessions(Claude, Some(f.project)).await;
+        assert_eq!(active.unwrap().unreadable, 1);
+        let elsewhere = f.repo.active_sessions(Claude, Some(Uuid::new_v4())).await;
+        assert_eq!(elsewhere, Ok(ActiveSessions::default()));
+        let stopped = f.run(&simulation, next.id, CommandKind::Stop).await;
+        assert!(stopped.unwrap().state.is_settled());
+
+        for provider in [Simulation, Claude] {
+            let withdrawn = f
+                .repo
+                .set_grant(f.project, provider, false, String::new(), 0);
+            assert_eq!(withdrawn.await, Ok(None), "{damage}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn removing_trust_stops_every_session_that_can_be_read() {
+    for damage in DAMAGE {
+        let Damaged {
+            f,
+            readable,
+            simulated,
+        } = damaged(damage).await;
+        f.repo.set_trust(f.project, false).await.unwrap();
+        let simulation = f.service(scripted(false));
+        let stopped = session_runtime::stop_active(&simulation, f.project).await;
+        assert_eq!(stopped, Ok(()), "{damage}");
+        let claude = f.service(scripted(true));
+        let stopped = session_runtime::stop_active(&claude, f.project).await;
+        assert_eq!(stopped, Err(SessionError::Storage), "{damage}");
+        for session in [readable, simulated] {
+            let session = f.snapshot(session.id).await.session;
+            assert_eq!(session.outcome, RunOutcome::Cancelled, "{damage}");
+        }
+    }
 }

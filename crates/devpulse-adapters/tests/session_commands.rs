@@ -114,7 +114,11 @@ async fn invalid_provider_output_leaves_the_command_unknown() {
         .unwrap()
         .remove(0);
     assert_eq!(session.state, SessionState::Unknown);
-    let pending = f.repo.pending_operations().await.unwrap();
+    let pending = f
+        .repo
+        .pending_operations(SessionProviderKind::Simulation)
+        .await
+        .unwrap();
     assert_eq!(pending[0].state, CommandState::Unknown);
     let history = serde_json::to_string(&f.history(session.id).await).unwrap();
     assert!(!history.contains("xxxx"));
@@ -166,6 +170,7 @@ async fn revoking_consent_voids_pending_but_keeps_resolved_history() {
             SessionProviderKind::Simulation,
             false,
             f.grant.root.clone(),
+            0,
         )
         .await
         .unwrap();
@@ -249,6 +254,7 @@ async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts(
         SessionProviderKind::Simulation,
         true,
         "D:/old".into(),
+        0,
     )
     .await
     .unwrap();
@@ -272,6 +278,7 @@ async fn upgrade_from_planning_keeps_plans_and_project_deletion_removes_prompts(
         "coding_sessions",
         "session_commands",
         "session_events",
+        "session_approval_details",
         "session_approvals",
         "task_session_links",
     ] {

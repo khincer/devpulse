@@ -7,8 +7,9 @@ use crate::terraform_discovery::resolve_terraform_directory;
 
 pub struct LocalProjectRoot;
 
+/// Whether `path` is on a fixed or removable drive of this computer.
 #[cfg(windows)]
-pub(crate) fn local_drive(path: &Path) -> bool {
+pub fn local_drive(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 

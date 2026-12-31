@@ -114,6 +114,17 @@ async fn events_from_an_ended_or_replaced_run_are_rejected() {
         ingest(&f, &session, vec![late(&session)]).await,
         Err(SessionError::Conflict)
     );
+    // Only that its conversation exists is still news.
+    let stopped = f.snapshot(session.id).await.session;
+    assert!(!stopped.conversation_started);
+    let known = event(&session, SessionEventPayload::ConversationStarted);
+    ingest(&f, &session, vec![known]).await.unwrap();
+    let known = f.snapshot(session.id).await.session;
+    assert!(known.conversation_started);
+    assert_eq!(
+        (known.state, known.outcome),
+        (stopped.state, stopped.outcome)
+    );
     let resumed = f.run(&service, session.id, resume("Again")).await.unwrap();
     assert_eq!(
         ingest(&f, &session, vec![late(&session)]).await,
@@ -133,6 +144,7 @@ async fn an_approval_request_needs_the_consent_the_run_started_with() {
                 SessionProviderKind::Simulation,
                 renew,
                 f.grant.root.clone(),
+                0,
             )
             .await
             .unwrap();

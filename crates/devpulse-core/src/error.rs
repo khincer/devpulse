@@ -13,6 +13,10 @@ pub enum CoreError {
     ProjectNotFound,
     #[error("Stop this project's active sessions before removing it.")]
     ProjectSessionsActive,
+    #[error("The project could not be removed. Its sessions were turned off.")]
+    ProjectRemovalFailed,
+    #[error("The project could not be removed. Its sessions may still be turned on.")]
+    ProjectRemovalUnconfirmed,
     #[error("The project folder changed. Retry the action for the new folder.")]
     ProjectFolderChanged,
     #[error("Project notes cannot exceed 2,000 characters.")]

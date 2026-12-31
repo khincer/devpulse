@@ -52,6 +52,7 @@ impl SessionProvider for FakeSessionProvider {
                         action: "Simulated file inspection (no command executes)".into(),
                         resources: vec!["example.txt".into()],
                         state: ApprovalState::Pending,
+                        detail: None,
                     },
                 });
             }

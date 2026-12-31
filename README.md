@@ -18,7 +18,7 @@ From the window, choose **Add folder** to register a Git worktree. Registration 
 
 If a project moves, open **Project settings** from Overview and use **Change folder**. Devpulse updates the registration without moving files or deleting notes and history. Trust the new folder separately before running project tools.
 
-To stop tracking a project, open **Project settings** from Overview and use **Remove project**. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Stop any active session first.
+To stop tracking a project, open **Project settings** from Overview and use **Remove project**. After you confirm, Devpulse permanently deletes its saved history, notes, tasks, reminders and sessions. The folder and its files are not changed, and removal works even if the folder no longer exists. Any active session is stopped first.
 
 Devpulse attempts a snapshot every five minutes for trusted projects, with backoff on failures. Git ahead and behind counts reflect local tracking refs; Devpulse does not fetch or treat a missing ref as zero drift. Closing the window leaves Devpulse in the system tray. Use **Show / Hide**, **Refresh All**, and **Quit** from the tray menu.
 
@@ -34,11 +34,13 @@ The global **Reminders** view keeps due reminders until you dismiss or snooze th
 
 ## Simulated coding sessions
 
-From a task in **Plan**, enable simulated sessions separately from folder trust and agent sharing. Review the folder and prompt before starting. A local simulator process then asks to edit an example file in a private folder that belongs to that run, and makes the edit only if you approve it. It changes no project files, contacts no AI provider, and consumes no AI credits. This consent covers the simulator only, never a real provider.
+Choose **New session** in a task in **Plan** or in **Sessions**, and enable simulated sessions separately from folder trust and agent sharing. Review the folder, task, tools and prompt before starting. A local simulator process then asks to edit an example file in a private folder that belongs to that run, and makes the edit only if you approve it. It changes no project files, contacts no AI provider, and consumes no AI credits. This consent covers the simulator only, never a real provider.
 
-The project **Sessions** tab keeps local activity and separate session state/outcomes. Activity includes what the run says, its tool calls, usage and errors. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. A request that nobody answers expires after 25 minutes and is denied. You can stop a session at any time, including while it is still starting. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. Session contents are not shared over MCP.
+The project **Sessions** tab keeps local activity and separate session state/outcomes. Activity includes what the run says, its tool calls, usage and errors. The global **Approvals** inbox offers **Approve once** or **Deny** after refreshing the request. A request that nobody answers expires after 25 minutes and is denied. You can stop a session at any time, including while it is still starting. Task status and project health never change automatically from session outcomes. Changing folders or revoking consent blocks future actions; saved history remains local. To remove a session that has ended, choose **Delete session** in its menu; simulated sessions stay until you do. After a restart Devpulse starts nothing by itself: a session that was still active is shown as interrupted, and its open requests can't be approved anymore. **Quit** refuses while a session is active. Session contents are not shared over MCP.
 
-Real providers, history migration and standalone Tsukuru retirement remain later gated work.
+Claude Code sessions are built but turned off in this version, and no setting turns them on. The rules for their history already apply: Devpulse removes a Claude session 30 days after its last activity, when it starts and once a day while it runs. It never removes one that may still be active. Deleting a session, or letting it expire, removes the conversation from Devpulse's history only. Claude Code keeps its own copy on the computer, and approved edits stay in the project.
+
+History migration and standalone Tsukuru retirement remain later gated work.
 
 ## Git history and pull requests
 

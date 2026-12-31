@@ -1,16 +1,22 @@
 //! Decides whether a permission request can be shown to the user completely. Anything that
 //! cannot is denied; nothing is shortened and then offered for approval.
+use devpulse_core::ApprovalDetail;
 use serde_json::{Map, Value};
 
-use crate::approval_ipc::ApprovalRequest;
+use crate::{approval_ipc::ApprovalRequest, claude_policy::TargetState, hidden_text::is_hidden};
 
 const LINE_LIMIT: usize = 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shown {
     pub action: String,
-    /// One `field: JSON value` line for every field of the request.
+    /// Kept in the event log. The simulator has one `field: JSON value` line for every field
+    /// of the request, and Claude the path only.
     pub resources: Vec<String>,
+    /// The change itself, which never enters the event log.
+    pub detail: Option<ApprovalDetail>,
+    /// What the change was shown for. It must be the same when the change is approved.
+    pub target: Option<TargetState>,
 }
 
 pub fn present(request: &ApprovalRequest) -> Result<Shown, &'static str> {
@@ -52,33 +58,26 @@ pub fn present(request: &ApprovalRequest) -> Result<Shown, &'static str> {
     Ok(Shown {
         action: format!("Simulated {} of a private file", request.tool_name),
         resources,
+        detail: None,
+        target: None,
     })
 }
 
-fn is_plain_relative(path: &str) -> bool {
+pub(crate) fn is_plain_relative(path: &str) -> bool {
     path.split(['/', '\\']).all(|part| {
         let stem = part.split('.').next().unwrap_or_default().trim_end();
         let device = matches!(
             stem.to_ascii_uppercase().as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || (stem.chars().count() == 4
-            && ["COM", "LPT"]
-                .iter()
-                .any(|name| stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(name))));
+        ) || stem.split_at_checked(3).is_some_and(|(name, number)| {
+            let mut number = number.chars();
+            ["COM", "LPT"].iter().any(|s| s.eq_ignore_ascii_case(name))
+                && matches!(number.next(), Some('0'..='9' | '¹' | '²' | '³'))
+                && number.next().is_none()
+        });
         !part.is_empty()
             && !part.ends_with(['.', ' '])
             && !part.contains(|c: char| c.is_control() || "<>:\"|?*".contains(c))
             && !device
     })
-}
-
-/// Characters that would make the text on screen look different from the text that is applied,
-/// including spaces that cannot be told apart from an ordinary one.
-fn is_hidden(c: char) -> bool {
-    (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-        || matches!(c,
-            '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{1680}' | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}'
-            | '\u{205f}'..='\u{206f}' | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-            | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }

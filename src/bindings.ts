@@ -21,19 +21,23 @@ export const commands = {
 	getGitChanges: (projectId: string, options?: InvokeOptions) => typedError<GitChanges_Serialize, CoreError>(__TAURI_INVOKE("get_git_changes", { projectId }, options)),
 	listOpenPullRequests: (projectId: string, cursor: PullRequestCursor | null, options?: InvokeOptions) => typedError<PullRequestPage_Serialize, CoreError>(__TAURI_INVOKE("list_open_pull_requests", { projectId, cursor }, options)),
 	openPullRequest: (projectId: string, number: number, expectedUrl: string, options?: InvokeOptions) => typedError<null, CoreError>(__TAURI_INVOKE("open_pull_request", { projectId, number, expectedUrl }, options)),
-	getSessionGrant: (projectId: string, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId }, options)),
-	setSessionEnabled: (projectId: string, enabled: boolean, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, enabled }, options)),
+	getClaudeReadiness: (options?: InvokeOptions) => __TAURI_INVOKE<ClaudeReadiness_Serialize>("get_claude_readiness", undefined, options),
+	/**  Fails with `DisclosureOutdated` if the user agreed to other terms than the current ones. */
+	getSessionGrant: (projectId: string, provider: SessionProviderKind, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("get_session_grant", { projectId, provider }, options)),
+	/**  Returns the consent that counts now, so `None` means not enabled. */
+	setSessionEnabled: (projectId: string, provider: SessionProviderKind, enabled: boolean, disclosureVersion: number, options?: InvokeOptions) => typedError<SessionGrant | null, SessionError>(__TAURI_INVOKE("set_session_enabled", { projectId, provider, enabled, disclosureVersion }, options)),
 	listCodingSessions: (projectId: string, taskId: string | null, options?: InvokeOptions) => typedError<CodingSession_Serialize[], SessionError>(__TAURI_INVOKE("list_coding_sessions", { projectId, taskId }, options)),
 	linkTaskSession: (projectId: string, taskId: string, sessionId: string, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("link_task_session", { projectId, taskId, sessionId }, options)),
-	startSimulatedSession: (projectId: string, taskId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("start_simulated_session", { projectId, taskId, key, prompt }, options)),
-	resumeSimulatedSession: (projectId: string, sessionId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("resume_simulated_session", { projectId, sessionId, key, prompt }, options)),
+	startCodingSession: (projectId: string, taskId: string, provider: SessionProviderKind, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("start_coding_session", { projectId, taskId, provider, key, prompt }, options)),
+	resumeCodingSession: (projectId: string, sessionId: string, key: string, prompt: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("resume_coding_session", { projectId, sessionId, key, prompt }, options)),
 	stopCodingSession: (projectId: string, sessionId: string, key: string, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("stop_coding_session", { projectId, sessionId, key }, options)),
+	deleteCodingSession: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<null, SessionError>(__TAURI_INVOKE("delete_coding_session", { projectId, sessionId }, options)),
 	getSessionSnapshot: (projectId: string, sessionId: string, options?: InvokeOptions) => typedError<SessionSnapshot_Serialize, SessionError>(__TAURI_INVOKE("get_session_snapshot", { projectId, sessionId }, options)),
 	getSessionEvents: (projectId: string, cursor: SessionCursor, limit: number, options?: InvokeOptions) => typedError<SessionPage_Serialize, SessionError>(__TAURI_INVOKE("get_session_events", { projectId, cursor, limit }, options)),
 	getSessionPrompts: (projectId: string, sessionId: string, after: string | null, limit: number, options?: InvokeOptions) => typedError<SessionPromptPage, SessionError>(__TAURI_INVOKE("get_session_prompts", { projectId, sessionId, after, limit }, options)),
-	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
-	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
-	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<CodingSession_Serialize, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
+	listSessionTitles: (projectId: string, options?: InvokeOptions) => typedError<SessionTitle_Serialize[], SessionError>(__TAURI_INVOKE("list_session_titles", { projectId }, options)),
+	listSessionApprovals: (options?: InvokeOptions) => typedError<SessionApproval_Serialize[], SessionError>(__TAURI_INVOKE("list_session_approvals", undefined, options)),
+	replySessionApproval: (projectId: string, sessionId: string, approvalId: string, expectedRevision: number, key: string, decision: Decision, options?: InvokeOptions) => typedError<ReplyOutcome, SessionError>(__TAURI_INVOKE("reply_session_approval", { projectId, sessionId, approvalId, expectedRevision, key, decision }, options)),
 	getProjectPlan: (projectId: string, options?: InvokeOptions) => typedError<ProjectPlan_Serialize, PlanningError>(__TAURI_INVOKE("get_project_plan", { projectId }, options)),
 	saveProjectTask: (projectId: string, id: string | null, expectedRevision: number | null, input: TaskInput_Deserialize, options?: InvokeOptions) => typedError<ProjectTask_Serialize, PlanningError>(__TAURI_INVOKE("save_project_task", { projectId, id, expectedRevision, input }, options)),
 	deleteProjectTask: (projectId: string, id: string, expectedRevision: number, options?: InvokeOptions) => typedError<null, PlanningError>(__TAURI_INVOKE("delete_project_task", { projectId, id, expectedRevision }, options)),
@@ -74,6 +78,7 @@ export const commands = {
 export const events = {
 	monitorsChecked: makeEvent<MonitorsChecked, MonitorsChecked>("monitors-checked"),
 	planningChanged: makeEvent<PlanningChanged_Serialize, PlanningChanged_Deserialize>("planning-changed"),
+	sessionDraft: makeEvent<SessionDraft, SessionDraft>("session-draft"),
 	sessionsChanged: makeEvent<SessionsChanged_Serialize, SessionsChanged_Deserialize>("sessions-changed"),
 	snapshotCaptured: makeEvent<SnapshotCaptured, SnapshotCaptured>("snapshot-captured"),
 	terraformCheckChanged: makeEvent<TerraformCheckChanged, TerraformCheckChanged>("terraform-check-changed"),
@@ -138,7 +143,87 @@ export type ActivityStatus_Deserialize = { kind: "idle" } | { kind: "pr_ci"; run
 
 export type ActivityStatus_Serialize = { kind: "idle" } | { kind: "pr_ci"; run: ActionsRunRef_Serialize } | { kind: "deployment_ci"; run: ActionsRunRef_Serialize } | { kind: "deploying"; run: ActionsRunRef_Serialize; target: string | null; step: string | null } | { kind: "unavailable" };
 
+/**
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
+ */
+export type ApprovalDetail = ApprovalDetail_Serialize | ApprovalDetail_Deserialize;
+
+/**
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
+ */
+export type ApprovalDetail_Deserialize = {
+	/**  `Edit` or `Write`. */
+	tool: string,
+	/**  Relative to the project. */
+	path: string,
+	/**  The text to replace, or the current text of a file that would be rewritten. */
+	before?: string | null,
+	after: string,
+	/**  Missing if the whole file is written. */
+	place?: EditPlace_Deserialize | null,
+	replace_all: boolean,
+	creates_file: boolean,
+	risks: ApprovalRisk[],
+	/**  RFC 3339, in UTC. */
+	expires_at: string,
+};
+
+/**
+ *  The change a request proposes. `before`, `after` and the text around them can hold secrets:
+ *  they are shown only while the request waits and never enter the event log.
+ */
+export type ApprovalDetail_Serialize = {
+	/**  `Edit` or `Write`. */
+	tool: string,
+	/**  Relative to the project. */
+	path: string,
+	/**  The text to replace, or the current text of a file that would be rewritten. */
+	before: string | null,
+	after: string,
+	/**  Missing if the whole file is written. */
+	place: EditPlace_Serialize | null,
+	replace_all: boolean,
+	creates_file: boolean,
+	risks: ApprovalRisk[],
+	/**  RFC 3339, in UTC. */
+	expires_at: string,
+};
+
+/**  Something about a proposed change that the user should notice. */
+export type ApprovalRisk = "runs_code" | "replaces_whole_file" | "replaces_all_matches";
+
 export type ApprovalState = "pending" | "resolved" | "unavailable";
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness = ClaudeReadiness_Serialize | ClaudeReadiness_Deserialize;
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness_Deserialize = {
+	state: ReadinessState,
+	/**  The installed version, once a trusted program reported it. */
+	version?: string | null,
+	verified_version: string,
+	/**
+	 *  The names of set variables for the network that Claude Code is not given. Never a value,
+	 *  which can contain a password.
+	 */
+	not_passed_on: string[],
+};
+
+/**  Never contains the email, organization, plan or path of the program. */
+export type ClaudeReadiness_Serialize = {
+	state: ReadinessState,
+	/**  The installed version, once a trusted program reported it. */
+	version: string | null,
+	verified_version: string,
+	/**
+	 *  The names of set variables for the network that Claude Code is not given. Never a value,
+	 *  which can contain a password.
+	 */
+	not_passed_on: string[],
+};
 
 export type CliProbeState = "available" | "unavailable" | "not_checked" | "failed";
 
@@ -185,6 +270,8 @@ export type CodingSession_Deserialize = {
 	revision: number,
 	state: SessionState,
 	outcome: RunOutcome,
+	/**  False until the provider confirms that the conversation exists.  */
+	conversation_started?: boolean,
 };
 
 export type CodingSession_Serialize = {
@@ -199,11 +286,13 @@ export type CodingSession_Serialize = {
 	revision: number,
 	state: SessionState,
 	outcome: RunOutcome,
+	/**  False until the provider confirms that the conversation exists.  */
+	conversation_started: boolean,
 };
 
 export type CommandState = "prepared" | "dispatching" | "acknowledged" | "failed" | "unknown" | "cancelled";
 
-export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "terraform_directory_required" | "terraform_directory_unavailable" | "terraform_directory_too_long" | "terraform_directory_changed" | "storage";
+export type CoreError = "invalid_project_folder" | "already_registered" | "project_not_found" | "project_sessions_active" | "project_removal_failed" | "project_removal_unconfirmed" | "project_folder_changed" | "project_note_too_long" | "not_trusted" | "cli_not_found" | "not_git_root" | "cli_execution_failed" | "cli_timeout" | "git_history_changed" | "invalid_monitor_config" | "activity_unavailable" | "activity_not_configured" | "terraform_busy" | "terraform_directory_required" | "terraform_directory_unavailable" | "terraform_directory_too_long" | "terraform_directory_changed" | "storage";
 
 export type Decision = "once" | "reject";
 
@@ -231,6 +320,29 @@ export type DeploymentRecord_Serialize = {
 	environment: string | null,
 	revision: string | null,
 	url: string | null,
+};
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace = EditPlace_Serialize | EditPlace_Deserialize;
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace_Deserialize = {
+	/**  The line of the file in which the replaced text begins, counted from 1. */
+	line: number,
+	/**  How many places are changed. */
+	matches: number,
+	/**  Missing if the text around the change cannot be shown exactly. */
+	around?: UnchangedText | null,
+};
+
+/**  Where an edit changes a file. For more than one match, this is about the first. */
+export type EditPlace_Serialize = {
+	/**  The line of the file in which the replaced text begins, counted from 1. */
+	line: number,
+	/**  How many places are changed. */
+	matches: number,
+	/**  Missing if the text around the change cannot be shown exactly. */
+	around: UnchangedText | null,
 };
 
 export type EnvEntry = {
@@ -553,6 +665,13 @@ export type PullRequestSummary_Serialize = {
 
 export type PullRequestUnavailable = "not_configured" | "cli_not_found" | "auth_required" | "request_failed" | "invalid_response" | "timed_out" | "stale_cursor";
 
+export type ReadinessState = "gate_closed" | "not_installed" | "unsupported_install" | "untrusted_executable" | "version_not_verified" | "not_signed_in" | "unsupported_sign_in" | "helper_missing" | 
+/**
+ *  `CLAUDE_CONFIG_DIR` names a folder that Devpulse cannot use. Ignoring it would select
+ *  another sign-in than the user configured.
+ */
+"unsupported_config_folder" | "check_failed" | "ready";
+
 export type ReminderInput = {
 	at: string,
 	zone: string,
@@ -585,9 +704,24 @@ export type ReminderOccurrence_Serialize = {
 	actionable: boolean,
 };
 
-export type RunOutcome = "none" | "succeeded" | "denied" | "cancelled" | "failed" | "unknown";
+/**  What became of a user's answer to a request. */
+export type ReplyOutcome = 
+/**  The approval was passed on.  */
+{ status: "applied" } | 
+/**  The denial was passed on.  */
+{ status: "denied" } | 
+/**  The request had ended, or could not be approved any more. Nothing was allowed.  */
+{ status: "not_applied"; reason: WithdrawnReason };
 
-export type SessionApproval = {
+export type RunOutcome = "none" | "succeeded" | 
+/**  The user denied a request.  */
+"denied" | 
+/**  The user denied nothing, but not every request was allowed.  */
+"refused" | "cancelled" | "failed" | "unknown";
+
+export type SessionApproval = SessionApproval_Serialize | SessionApproval_Deserialize;
+
+export type SessionApproval_Deserialize = {
 	id: string,
 	project_id: string,
 	session_id: string,
@@ -597,6 +731,22 @@ export type SessionApproval = {
 	action: string,
 	resources: string[],
 	state: ApprovalState,
+	/**  The proposed change. Present only while the request waits, and never in an event read from the log.  */
+	detail?: ApprovalDetail_Deserialize | null,
+};
+
+export type SessionApproval_Serialize = {
+	id: string,
+	project_id: string,
+	session_id: string,
+	run_id: string,
+	revision: number,
+	provider_request_id: string,
+	action: string,
+	resources: string[],
+	state: ApprovalState,
+	/**  The proposed change. Present only while the request waits, and never in an event read from the log.  */
+	detail: ApprovalDetail_Serialize | null,
 };
 
 export type SessionCursor = {
@@ -607,15 +757,35 @@ export type SessionCursor = {
 	as_of_seq: string,
 };
 
-export type SessionError = "not_found" | "not_trusted" | "consent_required" | "conflict" | "invalid_input" | "unavailable" | "cursor_reset" | "recovering" | "storage";
+/**  Text that a run is still writing. It replaces the draft before it and is never stored. */
+export type SessionDraft = {
+	session_id: string,
+	run_id: string,
+	message_id: string,
+	text: string,
+};
+
+export type SessionError = "not_found" | "not_trusted" | "consent_required" | "conflict" | "invalid_input" | "unavailable" | "cursor_reset" | "recovering" | "storage" | 
+/**  Devpulse does not offer this provider yet.  */
+"gate_closed" | 
+/**  The accepted disclosure is not the current one.  */
+"disclosure_outdated";
 
 export type SessionEvent = SessionEvent_Serialize | SessionEvent_Deserialize;
 
 export type SessionEventPayload = SessionEventPayload_Serialize | SessionEventPayload_Deserialize;
 
-export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string };
+export type SessionEventPayload_Deserialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Deserialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
+/**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd?: number | null } | { type: "error_reported"; message: string } | 
+/**  The provider is asking its model again after a request failed.  */
+{ type: "retry_reported" } | { type: "conversation_started" };
 
-export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string };
+export type SessionEventPayload_Serialize = { type: "session_created" } | { type: "state_changed"; state: SessionState; outcome: RunOutcome } | { type: "approval_asked"; approval: SessionApproval_Serialize } | { type: "approval_resolved"; approval_id: string; decision: Decision } | { type: "approval_withdrawn"; approval_id: string; reason: WithdrawnReason } | 
+/**  Devpulse denied a request without asking the user. The reason is one of its own fixed texts.  */
+{ type: "request_refused"; reason: string } | { type: "command_changed"; operation_id: string; state: CommandState } | { type: "recovery_blocked"; code: string } | { type: "output_added"; text: string } | { type: "tool_started"; call_id: string; tool: string; target: string } | { type: "tool_finished"; call_id: string; outcome: ToolOutcome } | { type: "usage_reported"; input_tokens: number; output_tokens: number; cost_microusd: number | null } | { type: "error_reported"; message: string } | 
+/**  The provider is asking its model again after a request failed.  */
+{ type: "retry_reported" } | { type: "conversation_started" };
 
 export type SessionEvent_Deserialize = {
 	id: string,
@@ -684,22 +854,35 @@ export type SessionSnapshot = SessionSnapshot_Serialize | SessionSnapshot_Deseri
 
 export type SessionSnapshot_Deserialize = {
 	session: CodingSession_Deserialize,
-	approvals: SessionApproval[],
+	approvals: SessionApproval_Deserialize[],
 	cursor: SessionCursor,
 };
 
 export type SessionSnapshot_Serialize = {
 	session: CodingSession_Serialize,
-	approvals: SessionApproval[],
+	approvals: SessionApproval_Serialize[],
 	cursor: SessionCursor,
 };
 
 export type SessionState = "starting" | "running" | "awaiting_approval" | "idle" | "interrupted" | "failed" | "unknown";
 
-/**  The start of a session's first prompt. */
-export type SessionTitle = {
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle = SessionTitle_Serialize | SessionTitle_Deserialize;
+
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle_Deserialize = {
 	session_id: string,
 	title: string,
+	/**  When the session began, in RFC 3339.  */
+	started_at?: string | null,
+};
+
+/**  The start of a session's first prompt, and when that was sent. */
+export type SessionTitle_Serialize = {
+	session_id: string,
+	title: string,
+	/**  When the session began, in RFC 3339.  */
+	started_at: string | null,
 };
 
 export type SessionsChanged = SessionsChanged_Serialize | SessionsChanged_Deserialize;
@@ -880,8 +1063,19 @@ export type TerraformTopologyWarning = "unsupported_files" | "unreadable_file" |
 /**  How a tool call ended, as the provider reported it. */
 export type ToolOutcome = "succeeded" | "failed";
 
+/**
+ *  What stays as it is right before and right after a replaced text: up to three lines on each
+ *  side, and the rest of the line in which the replaced text begins or ends.
+ */
+export type UnchangedText = {
+	above: string,
+	below: string,
+};
+
 /**  Why a request ended without a user's decision. */
-export type WithdrawnReason = "expired" | "connection_lost";
+export type WithdrawnReason = "expired" | "connection_lost" | "target_changed" | 
+/**  It could not be checked whether the user still allows the session to work.  */
+"check_failed";
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

@@ -11,14 +11,16 @@ use std::{
 use tokio::sync::{MutexGuard, RwLock, oneshot, watch};
 use uuid::Uuid;
 
-const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a provider may take to answer, unless [`SessionProvider::launch_timeout`] says more.
+pub const PROVIDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// Milliseconds between attempts to save a report. A run reports its end only once.
 const STORAGE_RETRIES: [u64; 4] = [100, 200, 400, 800];
 
 async fn bounded<T>(
+    limit: Duration,
     request: impl Future<Output = Result<T, SessionError>>,
 ) -> Result<T, SessionError> {
-    tokio::time::timeout(PROVIDER_TIMEOUT, request)
+    tokio::time::timeout(limit, request)
         .await
         .unwrap_or(Err(SessionError::Unavailable))
 }
@@ -52,13 +54,14 @@ impl SessionTurn {
     /// that like a timeout: the provider may or may not have acted.
     async fn unless_stopped<T>(
         &self,
+        limit: Duration,
         request: impl Future<Output = Result<T, SessionError>>,
     ) -> Result<T, SessionError> {
         let mut stops = self.waiting_stops.subscribe();
         tokio::select! {
             biased;
             _ = stops.wait_for(|stops| *stops > 0) => Err(SessionError::Unavailable),
-            result = bounded(request) => result,
+            result = bounded(limit, request) => result,
         }
     }
 }
@@ -178,6 +181,12 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         };
         // For a start, this reads back what happened to its intent while it waited.
         let operation = prepare().await?;
+        if operation.session_id != id {
+            // The session was stopped and deleted meanwhile, which freed the key. What was just
+            // prepared is a second session that nobody asked for.
+            self.discard(&operation, now).await?;
+            return Err(SessionError::Conflict);
+        }
         match operation.state {
             CommandState::Acknowledged => return self.current(&operation).await,
             CommandState::Prepared => {}
@@ -197,10 +206,16 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         recorded();
         let session = self.current(&operation).await?;
         let dispatch = self.provider.dispatch(operation.clone(), session);
+        let limit = match kind {
+            CommandKind::Start { .. } | CommandKind::Resume { .. } => {
+                self.provider.launch_timeout()
+            }
+            _ => PROVIDER_TIMEOUT,
+        };
         let answer = if stop {
-            bounded(dispatch).await
+            bounded(limit, dispatch).await
         } else {
-            turn.unless_stopped(dispatch).await
+            turn.unless_stopped(limit, dispatch).await
         };
         let result = match answer {
             Ok(events) => {
@@ -245,6 +260,29 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
         attempt().await
     }
 
+    /// Deletes a settled session. Waits for the command that holds it, so that none can find it
+    /// gone halfway.
+    pub async fn delete(&self, project_id: Uuid, session_id: Uuid) -> Result<(), SessionError> {
+        let listed = self.repository.snapshot(project_id, session_id).await?;
+        if !listed.session.state.is_settled() {
+            // Refused at once, because its start can hold the turn for long.
+            return Err(SessionError::Conflict);
+        }
+        let turn = self.turn(session_id);
+        let _turn = turn.take().await;
+        self.repository.delete_session(project_id, session_id).await
+    }
+
+    /// Removes a session whose start was only prepared, with its prompt.
+    async fn discard(&self, operation: &SessionOperation, now: String) -> Result<(), SessionError> {
+        let turn = self.turn(operation.session_id);
+        let _turn = turn.take().await;
+        self.repository.cancel_prepared(operation.id, now).await?;
+        self.repository
+            .delete_session(operation.project_id, operation.session_id)
+            .await
+    }
+
     pub async fn recover(&self, now: String) -> Result<(), SessionError> {
         let _recovery = self.recovery.write().await;
         self.reconcile(&now).await
@@ -277,21 +315,20 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
     }
 
     /// Asks the provider what happened. Never dispatches. Bad provider answers only
-    /// affect their own session; storage failures abort the pass. Stops can run between
+    /// affect their own session; storage failures abort the pass, and a session that cannot be
+    /// read fails it once the others are done. Stops can run between
     /// and during these queries, so each item is read again once its turn is held.
     async fn reconcile(&self, now: &str) -> Result<(), SessionError> {
-        for listed in self.repository.pending_operations().await? {
+        let kind = self.provider.kind();
+        for listed in self.repository.pending_operations(kind).await? {
             let id = listed.id;
             let turn = self.turn(listed.session_id);
             let _turn = turn.take().await;
-            let pending = self.repository.pending_operations().await?;
+            let pending = self.repository.pending_operations(kind).await?;
             let Some(operation) = pending.into_iter().find(|o| o.id == id) else {
                 continue;
             };
             let session = self.current(&operation).await?;
-            if session.provider != self.provider.kind() {
-                continue;
-            }
             if operation.state == CommandState::Prepared {
                 self.repository.cancel_prepared(id, now.into()).await?;
                 continue;
@@ -302,7 +339,7 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 continue;
             }
             let inspect = self.provider.inspect(operation, session);
-            match turn.unless_stopped(inspect).await {
+            match turn.unless_stopped(PROVIDER_TIMEOUT, inspect).await {
                 Ok(truth) if truth.status == TruthStatus::Applied => {
                     match self.repository.apply(id, truth.events, now.into()).await {
                         Err(SessionError::Storage) => return Err(SessionError::Storage),
@@ -320,14 +357,12 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 _ => self.repository.mark_uncertain(id, now.into()).await?,
             }
         }
-        for listed in self.repository.recovery_sessions().await? {
-            if listed.provider != self.provider.kind() {
-                continue;
-            }
+        let active = self.repository.active_sessions(kind, None).await?;
+        for listed in active.sessions {
             let id = listed.id;
             let turn = self.turn(id);
             let _turn = turn.take().await;
-            let active = self.repository.recovery_sessions().await?;
+            let active = self.repository.active_sessions(kind, None).await?.sessions;
             let Some(session) = active.into_iter().find(|s| s.id == id) else {
                 continue;
             };
@@ -336,7 +371,7 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 events: vec![],
             };
             let truth = turn
-                .unless_stopped(self.provider.inspect_session(session))
+                .unless_stopped(PROVIDER_TIMEOUT, self.provider.inspect_session(session))
                 .await
                 .unwrap_or_else(|_| unknown());
             match self
@@ -352,6 +387,10 @@ impl<R: SessionRepository, P: SessionProvider> SessionService<R, P> {
                 }
                 Ok(()) => {}
             }
+        }
+        if active.unreadable > 0 {
+            // Any of them may have a run that nobody has asked about.
+            return Err(SessionError::Storage);
         }
         self.recovered.store(true, Ordering::Release);
         Ok(())

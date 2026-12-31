@@ -14,7 +14,8 @@ import { MonitorHistory } from "./views/MonitorHistory";
 import { OpenPullRequests } from "./views/OpenPullRequests";
 import { agentSharingKey } from "./views/ProjectAgentSharing";
 import { ProjectOverview, snapshotsKey } from "./views/ProjectOverview";
-import { ProjectPlan, planKey } from "./views/ProjectPlan";
+import { ProjectPlan } from "./views/ProjectPlan";
+import { planKey } from "./views/planView";
 import { ProjectSettings } from "./views/ProjectSettings";
 import { projectsKey } from "./views/projectAccess";
 import { ReminderInbox, inboxKey } from "./views/ReminderInbox";
@@ -162,10 +163,12 @@ export function App() {
 
   useEffect(() => {
     let stopped = false; let dispose: (() => void) | undefined;
-    void desktop.onSessionsChanged(() => {
+    void desktop.onSessionsChanged((projectId) => {
       if (stopped) return;
-      for (const key of ["coding-sessions", "session-grant", "session-snapshot", "session-approvals"]) {
-        const filter = { queryKey: [key] };
+      const own = ["coding-sessions", "session-grant", "session-snapshot"].map((key) => projectId ? [key, projectId] : [key]);
+      // One list has the approvals of every project.
+      for (const queryKey of [...own, ["session-approvals"]]) {
+        const filter = { queryKey };
         void client.cancelQueries(filter).then(() => { if (!stopped) void client.invalidateQueries(filter); });
       }
     }).then((fn: () => void) => { if (stopped) fn(); else dispose = fn; }, () => undefined);
