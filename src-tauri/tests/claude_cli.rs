@@ -526,6 +526,7 @@ async fn a_subscription_is_ready() {
         state: ReadinessState::Ready,
         version: Some("2.1.350".into()),
         verified_version: "2.1.350, 2.1.358".into(),
+        not_passed_on: vec![],
     };
     assert_eq!(checks.readiness(&machine.lookup).await, expected);
     // The sign-in is asked every time.
@@ -611,11 +612,13 @@ fn readiness_is_serialized_for_the_window() {
         state: ReadinessState::UnsupportedSignIn,
         version: None,
         verified_version: VERIFIED_VERSIONS[0].into(),
+        not_passed_on: vec!["HTTPS_PROXY".into()],
     };
     assert_eq!(
         serde_json::to_value(readiness).unwrap(),
         serde_json::json!({
-            "state": "unsupported_sign_in", "version": null, "verified_version": "2.1.350"
+            "state": "unsupported_sign_in", "version": null, "verified_version": "2.1.350",
+            "not_passed_on": ["HTTPS_PROXY"]
         })
     );
 }
@@ -660,6 +663,10 @@ async fn the_environment_is_an_allowlist() {
         "GIT_CONFIG_VALUE_0",
         "disable_autoupdater",
         "SOMETHING_NEW",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "No_Proxy",
+        "NODE_EXTRA_CA_CERTS",
     ] {
         machine.set(name, "planted");
     }
@@ -691,6 +698,57 @@ async fn the_environment_is_an_allowlist() {
         env
     };
     assert_eq!(sorted(env), sorted(expected));
+}
+
+#[tokio::test]
+async fn network_settings_are_named_but_never_shown_or_passed_on() {
+    let (mut machine, program) = Machine::with_stand_in();
+    machine.set(
+        "https_proxy",
+        "http://someone:hunter2@proxy.example.com:8080",
+    );
+    machine.set("HTTP_PROXY", "");
+    machine.set("NO_PROXY", "intranet.example.com");
+    machine.set("Node_Extra_CA_Certs", r"C:\certificates\example.com.pem");
+    let named = ["HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"];
+
+    let ready = trusting().readiness(&machine.lookup).await;
+    fs::write(
+        program.with_file_name("version.txt"),
+        "2.1.351 (Claude Code)",
+    )
+    .unwrap();
+    let unverified = trusting().readiness(&machine.lookup).await;
+    let env = environment_of_checks(&program);
+    fs::remove_file(&program).unwrap();
+    let missing = trusting().readiness(&machine.lookup).await;
+
+    for (readiness, state) in [
+        (ready, ReadinessState::Ready),
+        (unverified, ReadinessState::VersionNotVerified),
+        (missing, ReadinessState::NotInstalled),
+    ] {
+        assert_eq!(readiness.state, state);
+        assert_eq!(readiness.not_passed_on, named, "{state:?}");
+        let json = serde_json::to_string(&readiness).unwrap();
+        let shown = format!("{readiness:?} {json}");
+        for private in ["someone", "hunter2", "example.com", "8080", "certificates"] {
+            assert!(!shown.contains(private), "{private}");
+        }
+    }
+    for name in named {
+        assert!(!env.contains(&name.to_string()), "{name}");
+    }
+}
+
+/// The names of all variables that any check gave to the program, in capital letters.
+fn environment_of_checks(program: &Path) -> Vec<String> {
+    let runs = runs(program);
+    assert!(!runs.is_empty());
+    let names = runs
+        .iter()
+        .flat_map(|run| run.rsplit('|').next().unwrap().split(','));
+    names.map(str::to_uppercase).collect()
 }
 
 #[tokio::test]

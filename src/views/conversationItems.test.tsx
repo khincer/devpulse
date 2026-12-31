@@ -76,10 +76,11 @@ it("offers a pending approval in place and replaces it with the decision", () =>
 
 it("explains why an unanswered approval is gone", () => {
   const asked = event({ type: "approval_asked", approval: approval("a") });
-  const withdrawn = (reason: "expired" | "connection_lost" | "target_changed") =>
+  const withdrawn = (reason: "expired" | "connection_lost" | "target_changed" | "check_failed") =>
     notes([asked, event({ type: "approval_withdrawn", approval_id: "a", reason })]);
   expect(withdrawn("expired")).toEqual(["Approval request expired without a decision: Edit a file (a  b.txt)"]);
   expect(withdrawn("connection_lost")).toEqual(["Approval request withdrawn, connection lost: Edit a file (a  b.txt)"]);
+  expect(withdrawn("check_failed")).toEqual(["Approval request withdrawn, Devpulse couldn't confirm that Claude is still allowed: Edit a file (a  b.txt)"]);
   expect(withdrawn("target_changed")).toEqual(["Approval request withdrawn, the file changed: Edit a file (a  b.txt)"]);
   expect(build([asked, ended("interrupted", "cancelled")], [approval("a", "unavailable")]))
     .toMatchObject([{ text: "Approval request closed without a decision: Edit a file (a  b.txt)" }, { text: "Run stopped" }]);

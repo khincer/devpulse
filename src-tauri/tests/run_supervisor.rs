@@ -40,6 +40,13 @@ struct Calls {
     blocking: Mutex<Vec<ThreadId>>,
 }
 
+#[derive(Clone, Copy)]
+enum Consent {
+    Withdrawn,
+    Unreadable,
+    Stalled,
+}
+
 struct TestAdapter {
     calls: Arc<Calls>,
     folder: PathBuf,
@@ -58,6 +65,8 @@ struct TestAdapter {
     release: Duration,
     /// Checks an approved request again. Without it, every request is denied.
     recheck: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// What checking the consent finds, instead of finding that it is still given.
+    consent: Option<Consent>,
     /// Notified when the file of an approved request is checked, which is the last check.
     rechecked: Arc<Notify>,
 }
@@ -76,6 +85,7 @@ impl TestAdapter {
             resumable: false,
             release: Duration::ZERO,
             recheck: None,
+            consent: None,
             rechecked: Arc::default(),
         }
     }
@@ -164,9 +174,14 @@ impl RunAdapter for TestAdapter {
         self.recheck.as_ref().is_some_and(|check| check())
     }
 
-    async fn still_allowed(&self, _: &CodingSession) -> bool {
-        // Only the request was looked at so far, and not the file again.
-        self.calls.blocking.lock().unwrap().len() == 1
+    async fn still_allowed(&self, _: &CodingSession) -> Result<bool, Refusal> {
+        match self.consent {
+            Some(Consent::Withdrawn) => Ok(false),
+            Some(Consent::Unreadable) => Err(Refusal::new("the consent could not be read")),
+            Some(Consent::Stalled) => std::future::pending().await,
+            // Only the request was looked at so far, and not the file again.
+            None => Ok(self.calls.blocking.lock().unwrap().len() == 1),
+        }
     }
 
     fn ended(
@@ -511,12 +526,21 @@ impl Asked {
         config: SupervisorConfig,
         recheck: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
+        Self::with_consent(config, recheck, None).await
+    }
+
+    async fn with_consent(
+        config: SupervisorConfig,
+        recheck: impl Fn() -> bool + Send + Sync + 'static,
+        consent: Option<Consent>,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("example.txt"), ORIGINAL).unwrap();
         let calls = Arc::new(Calls::default());
         let mut adapter = TestAdapter::new(&calls, &folder, &unhalted());
         adapter.scenario = Scenario::Normal;
         adapter.recheck = Some(Box::new(recheck));
+        adapter.consent = consent;
         let rechecked = adapter.rechecked.clone();
         let (provider, mut reports) = SupervisedProvider::with_adapter(adapter, config);
         let session = session(Uuid::new_v4());
@@ -630,6 +654,23 @@ async fn an_approval_that_cannot_be_checked_is_not_passed_on() {
         let changed = asked.withdrawn(WithdrawnReason::TargetChanged);
         let answered = timeout(PROVIDER_TIMEOUT, asked.approve()).await;
         assert_eq!(answered.unwrap().unwrap(), changed);
+        asked.assert_unchanged().await;
+    }
+}
+
+#[tokio::test]
+async fn consent_that_is_withdrawn_is_told_from_consent_that_cannot_be_checked() {
+    for (consent, reason) in [
+        (Consent::Withdrawn, WithdrawnReason::ConnectionLost),
+        (Consent::Unreadable, WithdrawnReason::CheckFailed),
+        (Consent::Stalled, WithdrawnReason::CheckFailed),
+    ] {
+        let asked = Asked::with_consent(limits(), || true, Some(consent)).await;
+        let withdrawn = asked.withdrawn(reason);
+        let answered = timeout(PROVIDER_TIMEOUT, asked.approve()).await;
+        assert_eq!(answered.unwrap().unwrap(), withdrawn);
+        // The file is not even looked at.
+        assert_eq!(asked.calls.blocking.lock().unwrap().len(), 1);
         asked.assert_unchanged().await;
     }
 }

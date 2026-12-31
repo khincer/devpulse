@@ -37,7 +37,8 @@ const DEFAULT_LAUNCH = Object.freeze([
 const DENY_RULES = [
   'Read(**/.env)', 'Read(**/.env.*)', 'Read(**/*.pem)', 'Read(**/*.key)', 'Read(**/*.pfx)',
   'Read(**/id_rsa*)', 'Read(**/id_ed25519*)', 'Read(**/.npmrc)', 'Read(**/.netrc)',
-  'Read(**/*.tfstate)', 'Read(**/*.tfvars)', 'Read(**/credentials*.json)', 'Read(**/*.p12)',
+  'Read(**/*.tfstate*)', 'Read(**/*.tfvars)', 'Read(**/*.tfvars.json)',
+  'Read(**/credentials*.json)', 'Read(**/*.p12)',
   'Read(**/id_ecdsa*)', 'Read(**/.pypirc)', 'Read(**/.git-credentials)', 'Read(**/.aws/credentials)',
   'Read(**/.git/config)',
 ];
@@ -46,7 +47,8 @@ const SECRET_FILES = [
   ['sub/.env', 'upper/.ENV'], ['.env.local', 'sub/.Env.Production'], ['a.pem', 'sub/A.PEM'],
   ['server.key', 'sub/Server.KEY'], ['cert.pfx', 'sub/Cert.Pfx'], ['id_rsa', 'sub/ID_RSA.old'],
   ['id_ed25519', 'sub/Id_Ed25519.bak'], ['.npmrc', 'sub/.NPMRC'], ['.netrc', 'sub/.NetRC'],
-  ['terraform.tfstate', 'sub/Terraform.TFSTATE'], ['prod.tfvars', 'sub/Prod.TfVars'],
+  ['terraform.tfstate', 'sub/Terraform.TFSTATE', 'terraform.tfstate.backup', 'sub/Terraform.TfState.1735600000.BACKUP'],
+  ['prod.tfvars', 'sub/Prod.TfVars'], ['prod.tfvars.json', 'sub/Prod.Auto.TFVARS.Json'],
   ['credentials.json', 'sub/Credentials-prod.JSON'], ['cert.p12', 'sub/Cert.P12'],
   ['id_ecdsa', 'sub/ID_ECDSA.old'], ['.pypirc', 'sub/.PyPIrc'],
   ['.git-credentials', 'sub/.Git-Credentials'], ['.aws/credentials', 'sub/.AWS/Credentials'],

@@ -6,7 +6,7 @@ import type { ClaudeReadiness, CodingSession } from "../desktop";
 import { CodingSessions } from "./CodingSessions";
 import { TaskSessions } from "./TaskSessions";
 
-const ready: ClaudeReadiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350" };
+const ready: ClaudeReadiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] };
 const backend = vi.hoisted(() => ({
   trusted: true,
   readiness: null as ClaudeReadiness | null,

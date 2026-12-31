@@ -7,7 +7,7 @@ import { ClaudeAccess, useClaudeReadiness } from "./ClaudeAccess";
 import { useSessionConsent } from "./sessionConsent";
 
 const backend = vi.hoisted(() => ({
-  readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" } as ClaudeReadiness,
+  readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] } as ClaudeReadiness,
   checks: 0,
   release: null as (() => void) | null,
   hold: false,
@@ -41,7 +41,7 @@ vi.mock("../desktop", () => ({ desktop: {
 } }));
 
 beforeEach(() => Object.assign(backend, {
-  readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" },
+  readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] },
   checks: 0, release: null, hold: false, broken: false, granted: false, outdated: false, refusal: null, ignored: false, consents: [],
 }));
 afterEach(cleanup);
@@ -74,21 +74,45 @@ it.each<[ClaudeReadiness["state"], string | null, string]>([
   ["helper_missing", null, "Part of Devpulse is missing, so it can't run Claude. Reinstall Devpulse."],
   ["check_failed", null, "The check of Claude Code didn't finish. Check again."],
 ])("explains %s and offers only another check", async (state, version, copy) => {
-  backend.readiness = { state, version, verified_version: "2.1.350" };
+  backend.readiness = { state, version, verified_version: "2.1.350", not_passed_on: [] };
   mount();
   await waitFor(() => expect(status()).toBe(copy));
   expect(screen.getAllByRole("button").map((item) => item.textContent)).toEqual(["Check again"]);
 });
 
 it("names every verified version", async () => {
-  backend.readiness = { state: "version_not_verified", version: "2.2.0", verified_version: "2.1.350, 2.1.358" };
+  backend.readiness = { state: "version_not_verified", version: "2.2.0", verified_version: "2.1.350, 2.1.358", not_passed_on: [] };
   mount();
   await waitFor(() => expect(status()).toBe(
     "Claude Code 2.2.0 hasn't been verified with Devpulse yet. Verified versions: 2.1.350, 2.1.358."));
 });
 
+const network = /doesn't pass/;
+
+it.each<ClaudeReadiness["state"]>(["ready", "check_failed"])("names a network setting that Claude Code doesn't get: %s", async (state) => {
+  backend.readiness = { ...backend.readiness, state, not_passed_on: ["HTTPS_PROXY"] };
+  mount();
+  const note = await screen.findByText(network);
+  expect(note.textContent).toBe(
+    "HTTPS_PROXY is set on this computer, but Devpulse doesn't pass it to Claude Code. If your network needs it, Claude may not be able to connect.");
+  expect([...note.querySelectorAll("code")].map((name) => name.textContent)).toEqual(["HTTPS_PROXY"]);
+});
+
+it("names every network setting that Claude Code doesn't get", async () => {
+  backend.readiness = { ...backend.readiness, not_passed_on: ["HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"] };
+  mount();
+  expect((await screen.findByText(network)).textContent).toBe(
+    "HTTPS_PROXY, NO_PROXY and NODE_EXTRA_CA_CERTS are set on this computer, but Devpulse doesn't pass them to Claude Code. If your network needs them, Claude may not be able to connect.");
+});
+
+it("says nothing about the network when no setting is left out", async () => {
+  mount();
+  await allow();
+  expect(screen.queryByText(network)).toBeNull();
+});
+
 it("checks once, and again only when asked", async () => {
-  backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350" };
+  backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350", not_passed_on: [] };
   mount();
   const again = await screen.findByRole("button", { name: "Check again" });
   window.dispatchEvent(new Event("focus"));
@@ -100,7 +124,7 @@ it("checks once, and again only when asked", async () => {
   await waitFor(() => expect(status()).toBe("Checking Claude Code…"));
   expect(backend.checks).toBe(2);
   expect((screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement).disabled).toBe(true);
-  backend.readiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350" };
+  backend.readiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] };
   backend.release?.();
   expect(await allow()).toBeTruthy();
 });
@@ -156,7 +180,7 @@ it("stays off without an error when the user declines the confirmation", async (
 });
 
 it("reports a check that fails after it was asked for again", async () => {
-  backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350" };
+  backend.readiness = { state: "not_installed", version: null, verified_version: "2.1.350", not_passed_on: [] };
   mount();
   const again = await screen.findByRole("button", { name: "Check again" });
   backend.broken = true;
@@ -164,7 +188,7 @@ it("reports a check that fails after it was asked for again", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("The desktop backend is unavailable.");
   expect(screen.queryByText(/isn't installed/)).toBeNull();
   backend.broken = false;
-  backend.readiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350" };
+  backend.readiness = { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] };
   await userEvent.click(screen.getByRole("button", { name: "Check again" }));
   await allow();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -196,7 +220,7 @@ it("says before turning Claude off that its running sessions stop", async () => 
 
 it("can withdraw consent even when Claude can't be used", async () => {
   backend.granted = true;
-  backend.readiness = { state: "not_signed_in", version: "2.1.350", verified_version: "2.1.350" };
+  backend.readiness = { state: "not_signed_in", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] };
   mount();
   await userEvent.click(await screen.findByRole("button", { name: "Turn off Claude for this project" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Turn off Claude for this project" })).toBeNull());

@@ -189,8 +189,8 @@ impl RunAdapter for SimulatedAdapter {
     }
 
     /// It never touches the project. Consent is checked when a decision is recorded.
-    async fn still_allowed(&self, _: &CodingSession) -> bool {
-        true
+    async fn still_allowed(&self, _: &CodingSession) -> Result<bool, Refusal> {
+        Ok(true)
     }
 
     fn ended(

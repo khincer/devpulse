@@ -9,11 +9,15 @@ mod session_runtime;
 mod support;
 
 use devpulse_core::*;
-use devpulse_desktop::run_supervisor::{APPROVAL_DEADLINE, SupervisorConfig};
+use devpulse_desktop::{
+    claude_provider::StoredProjects,
+    run_supervisor::{APPROVAL_DEADLINE, Refusal, SupervisorConfig},
+};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use support::*;
@@ -548,6 +552,78 @@ async fn consent_is_checked_again_before_a_change_is_allowed() {
         let ended = world.settled(&started).await;
         assert_eq!(ending(&ended), UNKNOWN);
         assert_eq!(world.file(), ORIGINAL);
+        world.assert_nothing_left().await;
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Failure {
+    Projects,
+    Consent,
+    /// No answer in time.
+    Stalled,
+}
+
+/// What is stored, which cannot be read once.
+struct Unreadable {
+    stored: Arc<dyn StoredProjects>,
+    failure: Arc<Mutex<Option<Failure>>>,
+}
+
+#[async_trait::async_trait]
+impl StoredProjects for Unreadable {
+    async fn projects(&self) -> Result<Vec<devpulse_core::Project>, Refusal> {
+        let is_now = |failure: &mut Failure| matches!(failure, Failure::Projects);
+        if self.failure.lock().unwrap().take_if(is_now).is_some() {
+            return Err(Refusal::new("the projects could not be read"));
+        }
+        self.stored.projects().await
+    }
+
+    async fn consent(&self, project_id: Uuid) -> Result<Option<SessionGrant>, Refusal> {
+        let failure = self.failure.lock().unwrap().take();
+        match failure {
+            Some(Failure::Stalled) => std::future::pending().await,
+            Some(_) => Err(Refusal::new("the consent could not be read")),
+            None => self.stored.consent(project_id).await,
+        }
+    }
+}
+
+/// A check that fails says nothing about the consent. It denies one request, and no more.
+#[tokio::test]
+async fn consent_that_cannot_be_checked_denies_only_that_request() {
+    for what in [Failure::Projects, Failure::Consent, Failure::Stalled] {
+        let failure = Arc::new(Mutex::new(None));
+        let fails = failure.clone();
+        let world = World::with(1, limits(), |config| {
+            let stored = config.stored.clone();
+            config.stored = Arc::new(Unreadable {
+                stored,
+                failure: fails,
+            });
+        })
+        .await;
+        let started = world.start("two_edits").await;
+        let first = world.asked(&started).await;
+        *failure.lock().unwrap() = Some(what);
+
+        let answered = world.reply(&first, Decision::Once).await.unwrap();
+
+        assert_eq!(answered.state, SessionState::Running, "{what:?}");
+        assert!(failure.lock().unwrap().is_none(), "{what:?} was not met");
+        let unchecked = [WithdrawnReason::CheckFailed];
+        assert_eq!(world.withdrawn(&started).await, unchecked, "{what:?}");
+        assert_eq!(world.file(), ORIGINAL);
+
+        // The run goes on, and its next request is checked anew.
+        let next = world.asked(&started).await;
+        assert_ne!(next.id, first.id);
+        world.reply(&next, Decision::Once).await.unwrap();
+        assert_eq!(ending(&world.settled(&started).await), REFUSED);
+        assert_eq!(world.file(), PUBLISHED);
+        assert_eq!(world.withdrawn(&started).await, unchecked);
+        assert_eq!(world.decisions(&started).await, [Decision::Once]);
         world.assert_nothing_left().await;
     }
 }

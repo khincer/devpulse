@@ -88,6 +88,7 @@ it("does not reuse an approval key for the opposite decision", async () => {
 it.each([
   ["expired", "Your answer was not applied because the request had expired. Nothing was approved."],
   ["connection_lost", "Your answer was not applied because the run was ending. Nothing was approved."],
+  ["check_failed", "Your answer was not applied because Devpulse couldn't confirm that Claude is still allowed in this project. Nothing was approved."],
   ["target_changed", "Your answer was not applied because the file changed after it was shown. Nothing was approved."],
 ])("says that an answer was not applied: %s", async (reason, message) => {
   state.outcome = { status: "not_applied", reason };

@@ -505,7 +505,7 @@ If Devpulse itself crashes between creation and assignment, a suspended process 
 - [ ] **Step 4:** Implement.
   - Before launch, canonicalize the granted root again and require the same path on a local drive. Pass the folder without the `\\?\` prefix.
   - Write `mcp.json` and `settings.json` in `<data>/claude-runs/<run_id>/`. `mcp.json` holds the helper path, pipe name and run ID; no secret. Remove leftover folders at startup, as for simulated runs.
-  - `settings.json` has only deny rules, for `Read` of `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/*.pfx`, `**/id_rsa*`, `**/id_ed25519*`, `**/.npmrc`, `**/.netrc`, `**/*.tfstate`, `**/*.tfvars` and `**/credentials*.json`. Add a Task 0 case for each.
+  - `settings.json` has only deny rules, for `Read` of `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/*.pfx`, `**/id_rsa*`, `**/id_ed25519*`, `**/.npmrc`, `**/.netrc`, `**/*.tfstate*`, `**/*.tfvars`, `**/*.tfvars.json` and `**/credentials*.json`. Add a Task 0 case for each.
   - `init` must show exactly the five tools, only `devpulse_approvals` connected, permission mode `default`, the checked version, the expected folder and ID, and `apiKeySource: "none"`. Then emit `ConversationStarted`. Otherwise end the run with "Claude started with settings Devpulse did not expect."
   - "Session ID … is already in use" on stderr also emits `ConversationStarted`, so the next message resumes.
   - Limits: one live run per project, three in the app.
@@ -788,7 +788,7 @@ Where these differ from the text above, these are what was built.
 - CRLF files can be edited, as far as the conformance cases prove what Claude Code writes.
 - Right-to-left text is drawn in stored order with a notice, not refused.
 - Files that configure other agents are refused. More file types are marked as able to run code, and every other file says that the user's tools may still run it.
-- There are 18 deny rules for secret files.
+- There are 19 deny rules for secret files.
 
 **Storage**
 

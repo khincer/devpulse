@@ -107,7 +107,7 @@ beforeEach(() => {
   vi.mocked(buildConversation).mockClear();
   Object.assign(backend, {
     sessions: [session("s")], approvals: [], events: [], generation: "g", outdated: false, unreadable: false,
-    readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350" }, checks: 0,
+    readiness: { state: "ready", version: "2.1.350", verified_version: "2.1.350", not_passed_on: [] }, checks: 0,
     resumes: [], resumed: null, reply: { status: "applied" }, replies: [], replied: [],
   });
   backend.listeners.clear();
@@ -316,6 +316,7 @@ it("offers approval only once the snapshot brings the whole change", async () =>
 it.each([
   ["expired", /the request had expired\. Nothing was approved/, /expired without a decision/],
   ["connection_lost", /the run was ending\. Nothing was approved/, /connection lost/],
+  ["check_failed", /couldn't confirm that Claude is still allowed in this project\. Nothing was approved/, /couldn't confirm that Claude is still allowed: Edit/],
   ["target_changed", /the file changed after it was shown\. Nothing was approved/, /the file changed: Edit/],
 ] as const)("never shows an answer that was not applied as approved: %s", async (reason, message, note) => {
   Object.assign(backend.sessions[0], { state: "awaiting_approval", outcome: "none" });

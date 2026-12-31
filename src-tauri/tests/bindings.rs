@@ -90,7 +90,7 @@ fn rust_command_contract_generates_current_typescript_bindings() {
     for (kind, expected) in [
         (
             "ClaudeReadiness_Serialize",
-            vec!["state", "version", "verified_version"],
+            vec!["state", "version", "verified_version", "not_passed_on"],
         ),
         (
             "SessionDraft",

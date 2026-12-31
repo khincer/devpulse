@@ -76,7 +76,7 @@ const SETTINGS_FILE: &str = "settings.json";
 const TOOLS: [&str; 5] = ["Edit", "Glob", "Grep", "Read", "Write"];
 /// Files that often hold secrets. Claude Code ignores case here, and applies the rules to
 /// `Grep` too.
-pub(crate) const DENIED: [&str; 18] = [
+pub(crate) const DENIED: [&str; 19] = [
     "**/.env",
     "**/.env.*",
     "**/*.pem",
@@ -86,8 +86,9 @@ pub(crate) const DENIED: [&str; 18] = [
     "**/id_ed25519*",
     "**/.npmrc",
     "**/.netrc",
-    "**/*.tfstate",
+    "**/*.tfstate*",
     "**/*.tfvars",
+    "**/*.tfvars.json",
     "**/credentials*.json",
     "**/*.p12",
     "**/id_ecdsa*",
@@ -258,7 +259,10 @@ impl ClaudeAdapter {
         let mut preparing = self.begin(session);
         let conversation = conversation(session)?;
         let projects = self.config.stored.projects().await?;
-        let root = self.allowed_root(session, &projects).await?;
+        let root = self
+            .allowed_root(session, &projects)
+            .await?
+            .ok_or_else(|| refusal("the project has no current consent", NOT_ALLOWED))?;
         let opened = spawn_blocking(move || open_root(&root)).await;
         let (folder, held_folder) =
             opened.map_err(|_| Refusal::new("the folder check failed"))??;
@@ -538,11 +542,10 @@ impl RunAdapter for ClaudeAdapter {
         claude_policy::still_valid(granted_root(session), shown)
     }
 
-    async fn still_allowed(&self, session: &CodingSession) -> bool {
-        let Ok(projects) = self.config.stored.projects().await else {
-            return false;
-        };
-        self.allowed_root(session, &projects).await.is_ok()
+    async fn still_allowed(&self, session: &CodingSession) -> Result<bool, Refusal> {
+        let projects = self.config.stored.projects().await?;
+        let root = self.allowed_root(session, &projects).await?;
+        Ok(root.is_some())
     }
 
     /// Claude Code would go on without being able to ask, and report success.
@@ -608,7 +611,7 @@ impl ClaudeAdapter {
         &self,
         session: &CodingSession,
         projects: &[Project],
-    ) -> Result<PathBuf, Refusal> {
+    ) -> Result<Option<PathBuf>, Refusal> {
         let consent = self.config.stored.consent(session.project_id).await?;
         let consent = consent.filter(|consent| {
             consent.generation == session.grant_generation && consent.root == session.root
@@ -616,12 +619,12 @@ impl ClaudeAdapter {
         let project = projects
             .iter()
             .find(|project| project.id == session.project_id && project.trusted);
-        match (consent, project) {
+        Ok(match (consent, project) {
             (Some(consent), Some(project)) if project.root_path == Path::new(&consent.root) => {
-                Ok(project.root_path.clone())
+                Some(project.root_path.clone())
             }
-            _ => Err(refusal("the project has no current consent", NOT_ALLOWED)),
-        }
+            _ => None,
+        })
     }
 }
 

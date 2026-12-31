@@ -430,7 +430,7 @@ fn is_below(path: &str, known: &[&str]) -> bool {
         .any(|known| path.ends_with(known) || known.ends_with('/') && path.contains(known))
 }
 
-/// For the patterns of [`DENIED`]: names after `**/`, each with one `*` at most.
+/// For the patterns of [`DENIED`]: names after `**/`, in which `*` is any text.
 fn matches_denied(pattern: &str, parts: &[&str]) -> bool {
     let names: Vec<_> = pattern.trim_start_matches("**/").split('/').collect();
     parts.windows(names.len()).any(|found| {
@@ -441,12 +441,21 @@ fn matches_denied(pattern: &str, parts: &[&str]) -> bool {
 
 fn matches_name(pattern: &str, name: &str) -> bool {
     let (pattern, name) = (pattern.to_ascii_lowercase(), name.to_ascii_lowercase());
-    match pattern.split_once('*') {
-        None => name == pattern,
-        Some((start, end)) => name
-            .strip_prefix(start)
-            .is_some_and(|rest| rest.ends_with(end)),
+    let Some((start, rest)) = pattern.split_once('*') else {
+        return name == pattern;
+    };
+    let Some(mut name) = name.strip_prefix(start) else {
+        return false;
+    };
+    let (between, end) = rest.rsplit_once('*').unwrap_or(("", rest));
+    // The first place leaves the most text for what follows.
+    for part in between.split('*') {
+        match name.split_once(part) {
+            Some((_, after)) => name = after,
+            None => return false,
+        }
     }
+    name.ends_with(end)
 }
 
 fn runs_code(path: &str) -> bool {
@@ -584,4 +593,32 @@ fn sha256(content: &[u8]) -> Result<[u8; 32], &'static str> {
         )
     };
     if status == 0 { Ok(hash) } else { Err(FILE) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_name;
+
+    #[test]
+    fn a_star_matches_any_text_and_parts_never_overlap() {
+        for (pattern, name) in [
+            ("*.x*", "a.x"),
+            ("*.x*", "a.x.old"),
+            ("*.x*", ".X"),
+            ("a*b*c", "abc"),
+            ("a*b*c", "a-b-b-c"),
+            ("a*a", "aa"),
+        ] {
+            assert!(matches_name(pattern, name), "{pattern} {name}");
+        }
+        for (pattern, name) in [
+            ("*.x*", "a.y"),
+            ("*.x*", "x"),
+            ("a*b*c", "acb"),
+            ("a*a", "a"),
+            ("a*ab*b", "aab"),
+        ] {
+            assert!(!matches_name(pattern, name), "{pattern} {name}");
+        }
+    }
 }

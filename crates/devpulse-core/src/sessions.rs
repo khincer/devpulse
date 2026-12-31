@@ -33,7 +33,7 @@ pub struct SessionOperation {pub id:Uuid,pub project_id:Uuid,pub session_id:Uuid
 /// How a tool call ended, as the provider reported it.
 #[serde(rename_all="snake_case")] pub enum ToolOutcome {Succeeded,Failed}
 /// Why a request ended without a user's decision.
-#[serde(rename_all="snake_case")] pub enum WithdrawnReason {Expired,ConnectionLost,TargetChanged}
+#[serde(rename_all="snake_case")] pub enum WithdrawnReason {Expired,ConnectionLost,TargetChanged,/** It could not be checked whether the user still allows the session to work. */ CheckFailed}
 /// What became of a user's answer to a request.
 #[serde(tag="status",rename_all="snake_case")] pub enum ReplyOutcome {/** The approval was passed on. */ Applied,/** The denial was passed on. */ Denied,/** The request had ended, or could not be approved any more. Nothing was allowed. */ NotApplied{reason:WithdrawnReason}}
 // Requests are rare and short-lived, so their size does not justify a box in the contract.

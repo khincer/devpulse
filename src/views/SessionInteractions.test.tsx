@@ -21,7 +21,7 @@ vi.mock("../desktop", () => ({desktop: {
     simulation.enabled = enabled;
     return enabled ? {project_id: "p", generation: "g", root: "D:/fixture"} : null;
   },
-  getClaudeReadiness: async () => ({state: "gate_closed", version: null, verified_version: "2.1.350"}),
+  getClaudeReadiness: async () => ({state: "gate_closed", version: null, verified_version: "2.1.350", not_passed_on: []}),
   getProjectPlan: async () => ({milestones: [], tasks: ["t", "other-task"].map((id) => ({id, input: {title: `Task ${id}`}}))}),
   listCodingSessions: async (_p: string, task: string | null) => simulation.sessions.filter(s => !task || s.task === task),
   startCodingSession: async (_p: string, task: string, provider: string, key: string) => {

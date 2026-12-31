@@ -475,6 +475,11 @@ fn control_files_are_refused() {
         ".netrc",
         "prod.tfstate",
         "prod.TFVARS",
+        "terraform.tfstate.backup",
+        "sub/Terraform.TFSTATE.1735600000.Backup",
+        ".terraform.tfstate.lock.info",
+        "prod.tfvars.json",
+        "sub/Prod.auto.TfVars.JSON",
         "credentials.json",
         "Credentials-prod.JSON",
         ".env/a.txt",
@@ -508,6 +513,10 @@ fn control_files_are_refused() {
         "docs/copilot-instructions.md",
         "mcp.json",
         "codex/a.md",
+        "tfstate.md",
+        "terraform.tfstat",
+        "prod.tfvars.md",
+        "tfvars.json",
     ] {
         project.shows(&project.write(path, "x"));
     }
